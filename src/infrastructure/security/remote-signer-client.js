@@ -9,7 +9,7 @@
  * The enclave MUST independently verify the authorization JWS and transaction
  * message before deriving a child key and signing.
  */
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { PublicKey } from '@solana/web3.js';
 
 const MAX_MESSAGE_BYTES = 1232;
@@ -163,6 +163,21 @@ export function createRemoteSignerClient({
       });
     } catch (cause) {
       throw signerUnavailable(cause);
+    }
+
+    const verificationKey = createPublicKey({
+      key: Buffer.concat([
+        Buffer.from('302a300506032b6570032100', 'hex'),
+        new PublicKey(input.publicKey).toBuffer()
+      ]),
+      format: 'der',
+      type: 'spki'
+    });
+    if (!verify(null, message, verificationKey, signature)) {
+      const error = new Error('Remote signer returned an invalid Ed25519 signature');
+      error.statusCode = 502;
+      error.code = 'REMOTE_SIGNER_INVALID_SIGNATURE';
+      throw error;
     }
 
     return Object.freeze({

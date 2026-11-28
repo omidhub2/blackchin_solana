@@ -36,7 +36,7 @@ jobs:
       - name: Set up stable Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Test HD derivation and Ed25519 signing core
-        run: cargo test --manifest-path nitro/signer-core/Cargo.toml
+        run: cargo test --locked --manifest-path nitro/signer-core/Cargo.toml
 
   vault-transit-integration:
     name: Vault Transit live integration

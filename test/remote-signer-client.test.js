@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { PublicKey } from '@solana/web3.js';
 import { createRemoteSignerClient } from '../src/infrastructure/security/remote-signer-client.js';
 
 const MESSAGE = Buffer.from('canonical-solana-message');
 const MESSAGE_B64 = MESSAGE.toString('base64');
 const HASH = createHash('sha256').update(MESSAGE).digest('hex');
-const PUBLIC_KEY = '11111111111111111111111111111111';
-const SIGNATURE = Buffer.alloc(64, 7).toString('base64');
+const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+const PUBLIC_KEY = new PublicKey(publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)).toBase58();
+const SIGNATURE = sign(null, MESSAGE, privateKey).toString('base64');
 const BASE = {
   tenantId: '42',
   hdWalletId: '7',
@@ -131,4 +133,26 @@ test('remote signer treats authorization failure as service unavailable without 
     () => client.signMessage(BASE),
     (error) => error.code === 'REMOTE_SIGNER_AUTH_FAILED' && !error.message.includes('secret internal detail')
   );
+});
+
+test('remote signer rejects forged, altered-message and wrong-key signatures', async () => {
+  const otherKey = generateKeyPairSync('ed25519').privateKey;
+  const signatures = [
+    Buffer.alloc(64, 7),
+    sign(null, Buffer.from('different message'), privateKey),
+    sign(null, MESSAGE, otherKey)
+  ];
+  for (const signature of signatures) {
+    const client = createRemoteSignerClient({
+      endpoint: 'https://signer.internal',
+      bearerToken: 't'.repeat(48),
+      requestId: () => uuid,
+      fetchImpl: async () => response(200, {
+        requestId: uuid, publicKey: PUBLIC_KEY, messageSha256: HASH,
+        signature: signature.toString('base64')
+      })
+    });
+    await assert.rejects(() => client.signMessage(BASE),
+      (error) => error.code === 'REMOTE_SIGNER_INVALID_SIGNATURE');
+  }
 });
