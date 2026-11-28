@@ -138,6 +138,27 @@ pub fn sign_solana_message(
     Ok(signature)
 }
 
+/// Derive a Solana public key without exporting private material.
+pub fn derive_solana_public_key(
+    mnemonic_phrase: &mut [u8],
+    account_index: u32,
+) -> Result<[u8; 32], SignerCoreError> {
+    if account_index > MAX_ACCOUNT_INDEX {
+        mnemonic_phrase.zeroize();
+        return Err(SignerCoreError::InvalidAccountIndex);
+    }
+    let parsed = std::str::from_utf8(mnemonic_phrase)
+        .ok()
+        .and_then(|phrase| Mnemonic::parse(phrase).ok());
+    mnemonic_phrase.zeroize();
+    let mnemonic = parsed.ok_or(SignerCoreError::InvalidMnemonic)?;
+    let mut seed = mnemonic.to_seed("");
+    drop(mnemonic);
+    let node = derive_account_node(&seed, account_index);
+    seed.zeroize();
+    Ok(SigningKey::from_bytes(&node.key).verifying_key().to_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +232,37 @@ mod tests {
             hex(&node.chain_code),
             "90046a93de5380a72b5e45010748567d5ea02bbf6522f979e05c0d8d8ca9fffb"
         );
+    }
+
+    #[test]
+    fn public_derivation_matches_registered_addresses() {
+        let expected = [
+            (0u32, "3Cy3YNTFywCmxoxt8n7UH6hg6dLo5uACowX3CFceaSnx"),
+            (1u32, "5frqxtii9LeGq2bz3dSNokvZcEooF483MzeU24JrhcTA"),
+            (2u32, "3SuKj3MZU9dMZ9oR1R7afttihZFkWpfUmduuv9rmfMa1"),
+        ];
+        for (index, address) in expected {
+            let mut phrase = MNEMONIC.as_bytes().to_vec();
+            let public_key = derive_solana_public_key(&mut phrase, index).unwrap();
+            assert_eq!(bs58::encode(public_key).into_string(), address);
+            assert!(phrase.iter().all(|byte| *byte == 0));
+        }
+    }
+
+    #[test]
+    fn public_derivation_rejects_invalid_inputs_and_clears_input() {
+        let mut invalid = b"not a mnemonic".to_vec();
+        assert_eq!(
+            derive_solana_public_key(&mut invalid, 0),
+            Err(SignerCoreError::InvalidMnemonic)
+        );
+        assert!(invalid.iter().all(|byte| *byte == 0));
+        let mut phrase = MNEMONIC.as_bytes().to_vec();
+        assert_eq!(
+            derive_solana_public_key(&mut phrase, u32::MAX),
+            Err(SignerCoreError::InvalidAccountIndex)
+        );
+        assert!(phrase.iter().all(|byte| *byte == 0));
     }
 
     fn hex(bytes: &[u8]) -> String {
