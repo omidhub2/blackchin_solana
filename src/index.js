@@ -476,6 +476,7 @@ try {
 
   const health = createHealthService({
     pool,
+    custodyProbes: services.deps.custodyProbes,
     additionalPools: { tenant: tenantPool, depositWorker: depositWorkerPool, sweeper: sweeperPool },
     metrics,
     rpc: services.deps.rpc,

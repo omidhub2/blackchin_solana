@@ -1,0 +1,50 @@
+rule_files:
+  - prometheus-custody.rules.yml
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'blackchin_custody_up{component="signer"}'
+        values: '1 1 0 0 0 0 0'
+      - series: 'blackchin_custody_up{component="authority"}'
+        values: '1+0x6'
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: BlackchinCustodyUnavailable
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: BlackchinCustodyUnavailable
+        exp_alerts:
+          - exp_labels:
+              component: signer
+              severity: critical
+            exp_annotations:
+              summary: BLACKCHIN signer is unavailable
+  - interval: 30s
+    input_series:
+      - series: 'blackchin_custody_up{component="signer"}'
+        values: '1+0x12'
+      - series: 'blackchin_custody_up{component="authority"}'
+        values: '1+0x12'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: BlackchinCustodyUnavailable
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: BlackchinCustodyMetricsMissing
+        exp_alerts: []
+  - interval: 30s
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: BlackchinCustodyMetricsMissing
+        exp_alerts:
+          - exp_labels:
+              component: signer
+              severity: warning
+            exp_annotations:
+              summary: BLACKCHIN signer health metrics are missing
+          - exp_labels:
+              component: authority
+              severity: warning
+            exp_annotations:
+              summary: BLACKCHIN authority health metrics are missing

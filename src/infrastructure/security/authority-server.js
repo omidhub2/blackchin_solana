@@ -2,7 +2,7 @@ import { createServer } from 'node:net';
 import { timingSafeEqual } from 'node:crypto';
 import { chmodSync } from 'node:fs';
 
-export function createAuthorityServer({ socketPath, token, authorize, audit = () => {} }) {
+export function createAuthorityServer({ socketPath, token, authorize, health = null, audit = () => {} }) {
   if (typeof token !== 'string' || token.length < 32) throw new TypeError('Authority transport token is required');
   const expected = Buffer.from(token);
   const server = createServer((socket) => {
@@ -26,6 +26,13 @@ export function createAuthorityServer({ socketPath, token, authorize, audit = ()
         const frame = JSON.parse(bytes.toString('utf8'));
         const supplied = Buffer.from(typeof frame.token === 'string' ? frame.token : '');
         if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new Error();
+        if (frame.probe !== undefined) {
+          if (frame.probe !== 'health-v1' || Object.keys(frame).length !== 2 || typeof health !== 'function') throw new Error();
+          await health();
+          audit('authority_health_checked');
+          socket.end('{"ok":true,"result":{"ready":true}}\n');
+          return;
+        }
         const result = await authorize(frame.request);
         audit('authority_grant_committed');
         socket.end(JSON.stringify({ ok: true, result }) + '\n');

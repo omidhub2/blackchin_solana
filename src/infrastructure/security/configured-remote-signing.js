@@ -1,3 +1,4 @@
+import { createCustodyProbe } from './custody-probe.js';
 import { createUnixSignerClient } from './unix-signer-client.js';
 import { createAuthorityClient } from './authority-client.js';
 import { createRemoteWalletSigner } from './remote-wallet-signer.js';
@@ -9,6 +10,10 @@ export function createConfiguredRemoteSigning(env = process.env) {
   const signer = createUnixSignerClient({ socketPath: env.SIGNER_SOCKET_PATH, bearerToken: env.SIGNER_TRANSPORT_TOKEN });
   const authorize = createAuthorityClient({ socketPath: env.AUTHORITY_SOCKET_PATH, token: env.AUTHORITY_TRANSPORT_TOKEN });
   return {
+    custodyProbes: Object.freeze({
+      signer: createCustodyProbe({ socketPath: env.SIGNER_SOCKET_PATH, token: env.SIGNER_TRANSPORT_TOKEN }),
+      authority: createCustodyProbe({ socketPath: env.AUTHORITY_SOCKET_PATH, token: env.AUTHORITY_TRANSPORT_TOKEN })
+    }),
     remoteWalletSigner: createRemoteWalletSigner({ signer, authorize }),
     remoteWalletCustody: Object.freeze({
       async execute(context) {

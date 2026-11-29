@@ -126,3 +126,28 @@ test('readiness reports webhook worker health and stale state without leaking it
   assert.ok(result.body.degraded.includes('webhookDelivery_degraded'));
   assert.equal(JSON.stringify(result.body).includes('sensitive internal details'), false);
 });
+
+test('remote custody readiness reports dependency failure and a sanitized alert signal', async () => {
+  const gauges = [];
+  const health = createHealthService({ pool: pool(), custodyProbes: {
+    signer: async () => { throw new Error('secret-file-path-and-token'); }, authority: async () => true
+  }, metrics: { setGauge(...args) { gauges.push(args); } } });
+  const result = await health.ready();
+  assert.equal(result.statusCode, 503);
+  assert.equal(result.body.checks.signer, 'unavailable');
+  assert.equal(result.body.checks.authority, 'ok');
+  assert.ok(result.body.degraded.includes('signer_unavailable'));
+  assert.doesNotMatch(JSON.stringify(result), /secret-file-path-and-token/);
+  assert.ok(gauges.some(([name, value, labels]) => name === 'blackchin_custody_up' && value === 0 && labels.component === 'signer'));
+});
+
+test('configured remote custody cannot be ready with a missing probe', async () => {
+  const result = await createHealthService({ pool: pool(), custodyProbes: { signer: async () => true } }).ready();
+  assert.equal(result.statusCode, 503);
+  assert.equal(result.body.checks.authority, 'unavailable');
+});
+
+test('healthy authenticated custody probes permit readiness', async () => {
+  const result = await createHealthService({ pool: pool(), custodyProbes: { signer: async () => true, authority: async () => true } }).ready();
+  assert.equal(result.statusCode, 200);
+});

@@ -275,6 +275,13 @@ jobs:
       - name: Check backend imports
         run: npm run check:imports
 
+      - name: Test custody alert rules
+        run: >-
+          docker run --rm
+          --mount type=bind,src=${{ github.workspace }}/infra/vps,dst=/rules,readonly
+          --entrypoint /bin/promtool quay.io/prometheus/prometheus:v3.5.0
+          test rules /rules/prometheus-custody.test.yml
+
   dashboard-web:
     name: Dashboard typecheck and production build
     runs-on: ubuntu-latest

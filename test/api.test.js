@@ -540,3 +540,18 @@ test('status routes accept only known lifecycle values', async () => {
     await app.close();
   }
 });
+
+test('authorized metrics scrapes refresh dependency readiness before rendering gauges', async () => {
+  let checked = 0;
+  const app = buildServer({ logger: { level: 'silent' },
+    health: { async ready() { checked++; return {statusCode:503,body:{ready:false}}; } },
+    metrics: { recordHttpRequest() {}, render() { return `blackchin_test_probe_count ${checked}\n`; } }
+  });
+  try {
+    assert.equal((await app.inject({method:'GET',url:'/metrics'})).statusCode,401);
+    assert.equal(checked,0);
+    const result=await app.inject({method:'GET',url:'/metrics',headers:{'x-api-key':process.env.API_ACCESS_KEY}});
+    assert.equal(result.statusCode,200);
+    assert.match(result.body,/blackchin_test_probe_count 1/);
+  } finally { await app.close(); }
+});

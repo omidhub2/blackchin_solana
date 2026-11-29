@@ -3,7 +3,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use blackchin_signer_core::{
     derive_solana_public_key,
-    envelope::{self, Envelope},
+    envelope::{self, Envelope, KeyProvider},
     sign_solana_message,
     vault::VaultTransit,
 };
@@ -96,12 +96,38 @@ fn validate_transfer(message: &[u8], from: &[u8; 32], to: &[u8; 32], lamports: u
 }
 
 impl Service {
-    fn execute(&mut self, frame: &Frame) -> Result<Value> {
-        if frame.token.len() != self.token.trim().len()
-            || !bool::from(frame.token.as_bytes().ct_eq(self.token.trim().as_bytes()))
+    fn authenticate(&self, supplied: &str) -> Result<()> {
+        if supplied.len() != self.token.trim().len()
+            || !bool::from(supplied.as_bytes().ct_eq(self.token.trim().as_bytes()))
         {
             return reject();
         }
+        Ok(())
+    }
+
+    fn health(&mut self, token: &str) -> Result<Value> {
+        self.authenticate(token)?;
+        if self.db.is_closed() {
+            self.db = self.db_config.connect(NoTls)?;
+        }
+        let mut tx = self.db.transaction()?;
+        tx.batch_execute("SET LOCAL statement_timeout='2s'")?;
+        tx.query_one("SELECT 1", &[])?;
+        tx.rollback()?;
+        // Exercise both Vault capabilities using a disposable challenge. No
+        // wallet, authority grant, nonce or business intent is touched.
+        let mut challenge = Zeroizing::new([0u8; 32]);
+        fs::File::open("/dev/urandom")?.read_exact(&mut *challenge)?;
+        let wrapped = self.vault.wrap(&challenge)?;
+        let recovered = self.vault.unwrap(&wrapped)?;
+        if !bool::from(challenge.as_slice().ct_eq(recovered.as_slice())) {
+            return reject();
+        }
+        Ok(json!({"ready": true}))
+    }
+
+    fn execute(&mut self, frame: &Frame) -> Result<Value> {
+        self.authenticate(&frame.token)?;
         let payload = STANDARD.decode(&frame.payload)?;
         if STANDARD.encode(&payload) != frame.payload || payload.len() > 16384 {
             return reject();
@@ -353,10 +379,27 @@ fn handle(stream: &mut UnixStream, service: &mut Service) -> Result<()> {
     {
         return reject();
     }
-    let mut frame: Frame = serde_json::from_slice(&bytes)?;
-    let result = service.execute(&frame);
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Probe {
+        token: String,
+        probe: String,
+    }
     use zeroize::Zeroize;
-    frame.token.zeroize();
+    let result = if let Ok(mut probe) = serde_json::from_slice::<Probe>(&bytes) {
+        let result = if probe.probe == "health-v1" {
+            service.health(&probe.token)
+        } else {
+            reject()
+        };
+        probe.token.zeroize();
+        result
+    } else {
+        let mut frame: Frame = serde_json::from_slice(&bytes)?;
+        let result = service.execute(&frame);
+        frame.token.zeroize();
+        result
+    };
     let accepted = result.is_ok();
     let response = match result {
         Ok(value) => json!({"ok": true, "result": value}),

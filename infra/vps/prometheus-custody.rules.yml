@@ -1,0 +1,17 @@
+groups:
+  - name: blackchin-custody
+    rules:
+      - alert: BlackchinCustodyUnavailable
+        expr: blackchin_custody_up{component=~"signer|authority"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'BLACKCHIN {{ $labels.component }} is unavailable'
+      - alert: BlackchinCustodyMetricsMissing
+        expr: absent(blackchin_custody_up{component="signer"}) or absent(blackchin_custody_up{component="authority"})
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'BLACKCHIN {{ $labels.component }} health metrics are missing'

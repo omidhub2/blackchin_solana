@@ -62,6 +62,7 @@ function workerSnapshot(worker) {
 export function createHealthService({
   pool,
   additionalPools = {},
+  custodyProbes = null,
   metrics = null,
   rpc = null,
   rpcRequired = false,
@@ -133,6 +134,15 @@ export function createHealthService({
       } else if (rpcRequired) {
         checks.rpc = 'not_configured';
         ready = false;
+      }
+
+      if (custodyProbes) {
+        await Promise.all(['signer', 'authority'].map(async (component) => {
+          const probe = await timedProbe(() => custodyProbes[component](), probeTimeoutMs, now);
+          checks[component] = probe.ok && probe.value === true ? 'ok' : probe.code ?? 'error';
+          if (checks[component] !== 'ok') { ready = false; degraded.push(`${component}_unavailable`); }
+          metrics?.setGauge('blackchin_custody_up', checks[component] === 'ok' ? 1 : 0, { component });
+        }));
       }
 
       const poolStats = poolSnapshot(pool);

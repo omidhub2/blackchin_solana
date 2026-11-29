@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createCustodyProbe } from '../src/infrastructure/security/custody-probe.js';
 import { exerciseCustodyHttp } from './helpers/custody-http.js';
 import { exerciseVaultAgent } from './helpers/custody-vault-agent.js';
 import { exerciseCrashAndConcurrency } from './helpers/custody-crash.js';
@@ -157,6 +158,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
       async getFeeForMessage() { return { value: fee }; }
     };
     authorityServer = createAuthorityServer({ socketPath: authoritySocket, token: authorityToken,
+      health: async () => { await authorityDb.query('SELECT 1'); },
       authorize: createIndependentAuthority({ db: authorityDb, privateKey: authority.privateKey, rpc: authorityRpc }) });
     authorityServer.listen(authoritySocket);
     await once(authorityServer, 'listening');
@@ -175,6 +177,13 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     };
     await start();
     const client = createUnixSignerClient({ socketPath, bearerToken: token });
+    const signerProbe = createCustodyProbe({ socketPath, token });
+    const authorityProbe = createCustodyProbe({ socketPath: authoritySocket, token: authorityToken });
+    assert.equal(await signerProbe(), true);
+    assert.equal(await authorityProbe(), true);
+    await assert.rejects(createCustodyProbe({ socketPath, token: 'x'.repeat(64) }));
+    await assert.rejects(createCustodyProbe({ socketPath: authoritySocket, token: 'x'.repeat(64) }));
+    assert.equal(docker('exec', pgName, 'psql', '-U', 'postgres', '-Atc', 'SELECT count(*) FROM signer_requests'), '0');
     const authorize = (overrides = {}) => {
       const payload = Buffer.from(JSON.stringify({ version: 1, nonce: randomUUID(), expiresAt: Math.floor(Date.now() / 1000) + 100,
         operation: 'create', tenantId: '42', hdWalletId: '7', network: 'devnet', accountIndex: 0, ...overrides }));
@@ -321,6 +330,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     authorityAdmin = restored.authorityAdmin;
     writeFileSync(join(directory, 'database'), `host=${socketDirectory} user=postgres dbname=signer_restored connect_timeout=3`, { mode: 0o600 });
     authorityServer = createAuthorityServer({ socketPath: authoritySocket, token: authorityToken,
+      health: async () => { await authorityDb.query('SELECT 1'); },
       authorize: createIndependentAuthority({ db: authorityDb, privateKey: authority.privateKey, rpc: authorityRpc }) });
     authorityServer.listen(authoritySocket);
     await once(authorityServer, 'listening');
@@ -338,6 +348,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
     docker('exec', pgName, 'psql', '-U', 'postgres', '-d', 'signer_restored', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=true WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
     docker('stop', pgName);
+    await assert.rejects(signerProbe);
+    await assert.rejects(authorityProbe);
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
     docker('start', pgName);
     await wait(() => docker('exec', pgName, 'pg_isready', '-U', 'postgres').includes('accepting connections'));
@@ -362,6 +374,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     // Consumed approval cannot authorize a changed message after restore.
     await assert.rejects(() => requestAuthorization({ ...approvedTransfer, message, approvalReference: 'transfer-approval-0002' }));
     await assert.rejects(() => client.execute(authorize({ ...original, nonce: randomUUID(), expiresAt: Math.floor(Date.now()/1000)+90 })));
+    assert.equal(await signerProbe(), true);
+    assert.equal(await authorityProbe(), true);
     const { nonce, version, expiresAt, message: originalMessage, ...originalIdentity } = original;
     const expiringIdentity = { ...originalIdentity, intentId: 'expired-intent-recovery-0001' };
     const expiringGrant = authorize({ ...expiringIdentity, message: originalMessage, expiresAt: Math.floor(Date.now() / 1000) + 2 });
@@ -369,6 +383,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await new Promise((resolve) => setTimeout(resolve, 2100));
     await assert.rejects(() => client.execute(expiringGrant));
     docker('stop', vaultName);
+    await assert.rejects(signerProbe);
+    assert.equal(await authorityProbe(), true);
     const expiredLookup = { ...expiringIdentity, operation: 'lookup-intent' };
     await approve('recover-expired-intent-0001', expiredLookup);
     assert.deepEqual(await client.execute(await requestAuthorization({ ...expiredLookup, message: originalMessage,

@@ -130,6 +130,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
     if (!metrics) {
       return reply.code(503).send('metrics_unavailable\\n');
     }
+    if (health) await health.ready();
     reply.type('text/plain; version=0.0.4; charset=utf-8');
     return metrics.render();
   });
