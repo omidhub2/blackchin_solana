@@ -31,7 +31,7 @@ auto_auth {
 }`, { mode: 0o600 });
     const uid = execFileSync('id', ['-u'], { encoding: 'utf8' }).trim();
     const gid = execFileSync('id', ['-g'], { encoding: 'utf8' }).trim();
-    docker('run', '-d', '--name', name, '--network', `container:${vaultName}`, '--user', `${uid}:${gid}`,
+    docker('run', '-d', '--name', name, ...(process.env.CUSTODY_TEST_RUN_ID ? ['--label', `blackchin.test.run=${process.env.CUSTODY_TEST_RUN_ID}`] : []), ...(process.env.CUSTODY_TEST_LIMITS === '1' ? ['--cpus', '0.1', '--memory', '128m'] : []), '--network', `container:${vaultName}`, '--user', `${uid}:${gid}`,
       '--mount', `type=bind,src=${directory},dst=/test`, '--entrypoint', 'vault', 'hashicorp/vault:1.20',
       'agent', '-config=/test/agent.hcl');
     await wait(() => existsSync(sink) && readFileSync(sink, 'utf8') !== original);

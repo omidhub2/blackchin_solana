@@ -19,7 +19,7 @@ export async function startPersistentTestVault({ docker, name, wait, archive, un
   await once(reservation, 'listening');
   const hostPort = reservation.address().port;
   await new Promise((resolve) => reservation.close(resolve));
-  docker('create', '--name', name, '-p', `127.0.0.1:${hostPort}:8200`, '-e', `VAULT_LOCAL_CONFIG=${CONFIG}`,
+  docker('create', '--name', name, ...(process.env.CUSTODY_TEST_RUN_ID ? ['--label', `blackchin.test.run=${process.env.CUSTODY_TEST_RUN_ID}`] : []), ...(process.env.CUSTODY_TEST_LIMITS === '1' ? ['--cpus', '0.4', '--memory', '512m'] : []), '-p', `127.0.0.1:${hostPort}:8200`, '-e', `VAULT_LOCAL_CONFIG=${CONFIG}`,
     'hashicorp/vault:1.20', 'server');
   if (archive) binaryDocker(['cp', '-', `${name}:/vault/file`], archive);
   docker('start', name);

@@ -87,6 +87,27 @@ export async function exerciseCrashAndConcurrency({ directory, socketDirectory, 
     assert.equal(new Set(capabilities.map((value) => value.payload)).size, 1);
     const authorityResults = await Promise.all(capabilities.map((capability, i) => (i % 2 ? alternate : client).execute(capability)));
     assert.equal(new Set(authorityResults.map((value) => value.signature.toString('hex'))).size, 1);
+    if (process.env.RUN_SIGNER_LOAD === '1') {
+      const latencies = [];
+      const started = performance.now();
+      let next = 0;
+      await Promise.all(Array.from({ length: 8 }, (_, worker) => (async () => {
+        while (next < 200) {
+          const index = next++;
+          const time = performance.now();
+          await (worker % 2 ? alternate : client).execute(authorize({ ...identity, intentId: `load-test-business-intent-${index}` }));
+          latencies.push(performance.now() - time);
+        }
+      })()));
+      const elapsedMs = performance.now() - started;
+      latencies.sort((a,b) => a-b);
+      assert.equal(latencies.length, 200);
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM signer_intents WHERE intent_id LIKE 'load-test-business-intent-%'")).rows[0].n, 200);
+      console.log(JSON.stringify({ custodyLoad: 'passed', operations: 200, concurrency: 8,
+        elapsedMs: Math.round(elapsedMs), operationsPerSecond: Number((200000/elapsedMs).toFixed(2)),
+        p50Ms: Math.round(latencies[99]), p95Ms: Math.round(latencies[189]), p99Ms: Math.round(latencies[197]),
+        limitsEnabled: process.env.CUSTODY_TEST_LIMITS === '1', broadcasts: 0 }));
+    }
     console.log(JSON.stringify({ crashRecovery: 'passed', preCommitRolledBack: true, lostCommitResponseRecovered: true,
       signerProcesses: 2, identicalRequests: 16, competingNonces: 12, competingWinners: 1, authorityRequests: 12 }));
   } finally {

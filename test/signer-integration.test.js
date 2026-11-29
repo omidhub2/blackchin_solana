@@ -33,6 +33,11 @@ function devnetConnection(endpoint) {
     fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(10000), redirect: 'error' }) });
 }
 test(liveDevnet ? 'disposable Devnet transfer through the independent authority and Rust signer' : 'independent signer with disposable PostgreSQL, Vault, authority and Unix socket', { skip: !enabled, timeout: 300000 }, async () => {
+  if (process.env.CUSTODY_TEST_LIMITS === '1') {
+    assert.equal(readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim(), '1073741824');
+    const [quota, period] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\s+/).map(Number);
+    assert.equal(quota / period, 1);
+  }
   const directory = mkdtempSync(join(tmpdir(), 'blackchin-signer-'));
   const socketDirectory = join(directory, 'pg');
   mkdirSync(socketDirectory);
@@ -62,7 +67,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await exited;
   };
   try {
-    docker('run', '-d', '--name', pgName, '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
+    docker('run', '-d', '--name', pgName, ...(process.env.CUSTODY_TEST_RUN_ID ? ['--label', `blackchin.test.run=${process.env.CUSTODY_TEST_RUN_ID}`] : []), ...(process.env.CUSTODY_TEST_LIMITS === '1' ? ['--cpus', '0.5', '--memory', '768m'] : []), '-e', 'POSTGRES_HOST_AUTH_METHOD=trust',
       '--mount', `type=bind,src=${socketDirectory},dst=/var/run/postgresql`,
       'postgres:16', 'postgres', '-c', 'listen_addresses=', '-c', 'unix_socket_permissions=0777');
     await wait(() => docker('exec', pgName, 'cat', '/proc/1/comm') === 'postgres' && docker('exec', pgName, 'pg_isready', '-U', 'postgres').includes('accepting connections'));
@@ -357,6 +362,9 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     const recovered = await client.execute(await requestAuthorization({ ...lookup, message: originalMessage, approvalReference: 'recover-signed-intent-0001' }));
     assert.deepEqual(recovered, results[0]);
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
+    if (process.env.CUSTODY_TEST_LIMITS === '1') console.log(JSON.stringify({ resourceLimitsVerified: true,
+      mainMemoryPeakBytes: Number(readFileSync('/sys/fs/cgroup/memory.peak', 'utf8').trim()),
+      aggregateCpuQuota: 2, aggregateMemoryLimitMiB: 2432, scope: 'test runner, signers, PostgreSQL, Vault and Agent' }));
   } finally {
     await stop();
     if (authorityServer) await new Promise((resolve) => authorityServer.close(resolve));
