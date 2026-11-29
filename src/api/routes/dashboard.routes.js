@@ -195,6 +195,8 @@ export async function dashboardRoutes(app) {
     status: request.query.status ?? null
   }));
 
+  app.get('/webhooks/status', { preHandler: authHook }, async (request) => services(request).dashboard.webhookStatus());
+
   app.get('/webhooks/endpoints', { preHandler: authHook }, async (request) => {
     const tenantId = parseTenantId(request.query.tenantId);
     return {

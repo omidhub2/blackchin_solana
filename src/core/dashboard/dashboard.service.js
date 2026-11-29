@@ -84,6 +84,16 @@ export function createDashboardService({
   }
 
   return Object.freeze({
+    webhookStatus() {
+      const worker = webhookWorkerRef?.current ?? webhookWorker;
+      const health = worker?.health?.();
+      return { status: !worker ? 'disabled' : health?.state ?? 'running',
+        lastRunAt: worker?.metrics?.lastRunAt ?? null,
+        delivered: Number(worker?.metrics?.delivered ?? 0),
+        retried: Number(worker?.metrics?.retried ?? 0),
+        blocked: Number(worker?.metrics?.blocked ?? 0),
+        discarded: Number(worker?.metrics?.discarded ?? 0) };
+    },
     async overview({ range } = {}) {
       const parsed = parseRange(range, now);
       const [stats, series, scanner, rpcHealth, recentEvents, lastEventId] = await Promise.all([

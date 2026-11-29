@@ -1,4 +1,7 @@
 import { exerciseCustodyBrowser } from './custody-browser.js';
+import { exerciseWebhookDelivery } from './webhook-flow.js';
+import { createWebhookEndpointService } from '../../src/core/webhooks/webhook-endpoint.service.js';
+import { createCipher } from '../../src/infrastructure/security/hd-envelope.js';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
@@ -21,7 +24,8 @@ export async function exerciseCustodyHttp({ db, socketDirectory, client, request
   const wallets = (database) => createTenantWalletService({ db: database, network: 'devnet', keyProvider, remoteWalletCustody,
     cipher: { encrypt() { throw new Error('HTTP remote custody must not encrypt locally'); }, decrypt() { throw new Error('HTTP remote custody must not decrypt locally'); } } });
   const auth = createDashboardAuthService({ db });
-  const services = { deps: { db }, tenantWallets: wallets(db), dashboardAuth: auth,
+  const webhookEndpoints = createWebhookEndpointService({db,cipher:createCipher(keyProvider)});
+  const services = { webhookEndpoints, deps: { db }, tenantWallets: wallets(db), dashboardAuth: auth,
     dashboard: createDashboardService({ db, network: 'devnet' }) };
   const app = buildServer({ services, logger: { level: 'silent' }, tenantPool,
     tenantContextSigner: createTenantContextSigner(hmac), createTenantServices: (database) => ({ deps: { db: database }, tenantWallets: wallets(database) }) });
@@ -58,6 +62,8 @@ export async function exerciseCustodyHttp({ db, socketDirectory, client, request
     };
     const admin = await login('admin');
     const viewer = await login('viewer');
+    assert.equal((await call(`${dashboard}/webhooks/status`,{headers:viewer})).data.status,'disabled');
+    await exerciseWebhookDelivery({db,webhookEndpoints,call,admin,viewer});
     const creation = `${dashboard}/tenants/42/hd-wallets`;
     assert.equal((await call(creation,{method:'POST',headers:{cookie:admin.cookie},body:{}})).status,403);
     assert.equal((await call(creation,{method:'POST',headers:viewer,body:{}})).status,403);

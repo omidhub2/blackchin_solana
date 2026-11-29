@@ -30,6 +30,8 @@ export default function WebhooksPage() {
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const delivery = useQuery({ queryKey: ['webhooks', 'status'], queryFn: () => api.get<{status:string; delivered:number; retried:number}>('/webhooks/status'), refetchInterval: 10000 });
+
   const events = useQuery({
     queryKey: ['webhooks', 'events'],
     queryFn: () => api.get<ListResponse<WebhookEvent>>('/webhooks', { limit: 200 })
@@ -124,6 +126,10 @@ export default function WebhooksPage() {
         }
       />
 
+      <Panel className="space-y-2 p-4" >
+        <p role="status" className="text-sm text-slate-200">{t('webhooks.delivery')}: {delivery.isLoading ? '…' : delivery.error ? t('webhooks.statusUnavailable') : delivery.data?.status === 'running' ? t('webhooks.deliveryRunning') : t('webhooks.deliveryDisabled')}</p>
+        <p className="text-sm text-slate-400">{t('webhooks.destinationGuidance')}</p>
+      </Panel>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
           {(['events', 'endpoints'] as const).map((item) => (
