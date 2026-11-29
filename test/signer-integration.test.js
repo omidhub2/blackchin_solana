@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { exerciseCustodyHttp } from './helpers/custody-http.js';
 import { exerciseVaultAgent } from './helpers/custody-vault-agent.js';
 import { exerciseCrashAndConcurrency } from './helpers/custody-crash.js';
 import { startPersistentTestVault, exerciseRecovery } from './helpers/custody-recovery.js';
@@ -356,6 +357,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     }
     if (!liveDevnet) await exerciseVaultAgent({ directory, docker, vaultName, address, rootToken, unsealKey, wait,
       async derive() { assert.equal((await client.execute(authorize({ operation: 'derive' }))).publicKey, created.publicKey); } });
+    if (!liveDevnet) await exerciseCustodyHttp({ db: appDb, socketDirectory, client, requestAuthorization, approve,
+      keyProvider: createEnvKeyProvider({ ENCRYPTION_KEY: '9'.repeat(64) }) });
     // Consumed approval cannot authorize a changed message after restore.
     await assert.rejects(() => requestAuthorization({ ...approvedTransfer, message, approvalReference: 'transfer-approval-0002' }));
     await assert.rejects(() => client.execute(authorize({ ...original, nonce: randomUUID(), expiresAt: Math.floor(Date.now()/1000)+90 })));
@@ -381,9 +384,9 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
   } finally {
     await stop();
     if (authorityServer) await new Promise((resolve) => authorityServer.close(resolve));
-    await appDb?.end();
-    await authorityDb?.end();
-    await authorityAdmin?.end();
+    if (appDb && !appDb.ending) await appDb.end();
+    if (authorityDb && !authorityDb.ending) await authorityDb.end();
+    if (authorityAdmin && !authorityAdmin.ending) await authorityAdmin.end();
     try { docker('exec', pgName, 'chmod', '0777', '/var/run/postgresql'); } catch {}
     for (const name of [pgName, ...vaultContainers]) { try { docker('rm', '-f', '-v', name); } catch {} }
     rmSync(directory, { recursive: true, force: true });
