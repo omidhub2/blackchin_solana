@@ -198,7 +198,7 @@ export async function claimDueEvents(db, { limit = 20 } = {}) {
           updated_at = NOW()
       FROM due
       WHERE o.id = due.id
-      RETURNING ${OUTBOX_COLUMNS}
+      RETURNING ${OUTBOX_COLUMNS.split(',').map(column => 'o.' + column.trim()).join(', ')}
     `,
     [limit]
   );
