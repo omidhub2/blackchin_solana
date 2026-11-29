@@ -177,6 +177,9 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     });
     const start = async () => {
       child = spawn(resolve('nitro/signer-server/target/debug/blackchin-signer-server'), [], { stdio: ['ignore', 'pipe', 'pipe'], env: environment() });
+      // Drain audit output continuously: an unread pipe blocks a long-lived signer.
+      child.stdout.resume();
+      child.stderr.resume();
       await wait(() => { if (child.exitCode !== null) throw new Error('signer exited'); return existsSync(socketPath); });
     };
     await start();

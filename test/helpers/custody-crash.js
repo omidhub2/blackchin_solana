@@ -70,6 +70,8 @@ export async function exerciseCrashAndConcurrency({ directory, socketDirectory, 
 
     second = spawn(resolve('nitro/signer-server/target/debug/blackchin-signer-server'), [], {
       env: { ...environment(), SIGNER_SOCKET_PATH: secondSocket }, stdio: ['ignore', 'pipe', 'pipe'] });
+    second.stdout.resume();
+    second.stderr.resume();
     await wait(() => existsSync(secondSocket) && second.exitCode === null);
     const alternate = createUnixSignerClient({ socketPath: secondSocket, bearerToken: token });
     const parallel = authorize({ ...identity, intentId: 'parallel-business-intent-0001' });

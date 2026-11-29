@@ -150,3 +150,5 @@ A coordinated rotation regression stops both security services and replaces the 
 ## Sustained local load command
 
 `CUSTODY_LOAD_SECONDS=300 npm run test:custody:constrained` runs signing at concurrency 8 for at least five minutes and at least 200 operations. The duration is bounded to 0 through 900 seconds. Every completed operation must have one durable business intent; any failed operation fails the test. Thirty-second progress and cgroup memory samples supplement latency/throughput measurements. CI uses the five-minute duration. This is a bounded soak regression, not a multi-day endurance or production capacity claim.
+
+The first extended run exposed a test-harness backpressure defect: captured Rust audit-output pipes were not drained, eventually blocking the signer at the pipe buffer limit. Both test signer processes now continuously drain those pipes. Production audit emission is unchanged; deployed journal/log consumers must also continue draining output. The failed run was retained in CI history rather than counted as a successful soak test.
