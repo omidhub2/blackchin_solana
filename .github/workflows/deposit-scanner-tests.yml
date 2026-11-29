@@ -47,10 +47,10 @@ jobs:
       - run: cargo build --locked --manifest-path nitro/signer-server/Cargo.toml
       - run: docker pull postgres:16
       - run: docker pull hashicorp/vault:1.20
-      - run: RUN_SIGNER_INTEGRATION=1 node --test test/signer-integration.test.js
       - run: docker pull node:24-trixie-slim
+      - run: RUN_SIGNER_INTEGRATION=1 node --test test/signer-integration.test.js
       - name: Constrained custody recovery and load
-        run: node scripts/test-constrained-custody.mjs
+        run: node scripts/run-constrained-custody.mjs
 
   nitro-signer-core:
     name: Nitro signer core (Rust)

@@ -32,7 +32,7 @@
     "vault:local:down": "docker compose -f infra/local/vault/docker-compose.yml down",
     "vault:local:bootstrap": "powershell -NoProfile -ExecutionPolicy Bypass -File infra/local/vault/bootstrap.ps1",
     "test:security:vault-live": "node --test test/vault-transit-live.test.js",
-    "test:custody:constrained": "node scripts/test-constrained-custody.mjs"
+    "test:custody:constrained": "node scripts/run-constrained-custody.mjs"
   },
   "dependencies": {
     "@scure/bip39": "^2.4.0",
