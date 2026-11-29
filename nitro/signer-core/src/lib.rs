@@ -5,6 +5,9 @@
 //! Those boundaries must be implemented before production use. No API
 //! returns mnemonic, seed, chain code, or private-key bytes.
 
+pub mod envelope;
+pub mod vault;
+
 use bip39::Mnemonic;
 use ed25519_dalek::{Signer, SigningKey};
 use hmac::{Hmac, Mac};

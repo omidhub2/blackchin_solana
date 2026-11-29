@@ -50,6 +50,7 @@ function mapWithdrawalRecord(row) {
 export function createTenantWithdrawalService({
   db, rpc, network, commitment, cipher,
   tenantWithdrawalPolicy = null,
+  remoteWalletSigner = null,
   hotWallets = null,
   log = () => {}
 }) {
@@ -258,10 +259,9 @@ export function createTenantWithdrawalService({
       let signaturePersisted = false;
       let sent;
       try {
-        sent = await withTenantSigningKey(db, tenantId, fromPublicKey, async ({ keypair }) =>
-          rpc.sendSolWithSigner({
+        const send = (signerOptions) => rpc.sendSolWithSigner({
             fromPublicKey, toPublicKey, amountSol,
-            getKeypair: () => keypair,
+            ...signerOptions,
             commitment,
             onSigned: async ({ signature }) => {
               const persisted = await db.query(
@@ -277,8 +277,18 @@ export function createTenantWithdrawalService({
               }
               signaturePersisted = true;
             }
-          }), { cipher, deploymentNetwork: network }
-        );
+          });
+        if (remoteWalletSigner) {
+          sent = await send({ signMessage: remoteWalletSigner.forWallet({
+            tenantId, hdWalletId: wallet.hdWalletId, accountIndex: wallet.accountIndex,
+            publicKey: fromPublicKey, network, toPublicKey, amountLamports,
+            intentId: idempotencyKey
+          }) });
+        } else {
+          sent = await withTenantSigningKey(db, tenantId, fromPublicKey,
+            ({ keypair }) => send({ getKeypair: () => keypair }),
+            { cipher, deploymentNetwork: network });
+        }
       } catch (error) {
         if (!signaturePersisted) {
           await failReservation(tenantId, idempotencyKey);

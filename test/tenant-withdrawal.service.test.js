@@ -180,3 +180,36 @@ test('tenant withdrawal maps wallet-level in-flight uniqueness to a conflict wit
   }), (error) => error.code === 'WALLET_WITHDRAWAL_IN_PROGRESS' && error.statusCode === 409);
   assert.equal(signCalls, 0);
 });
+
+test('remote tenant withdrawal uses public context and propagates signer failure without local decryption', async () => {
+  const db = walletDb();
+  const failure = new Error('independent signer unavailable');
+  let signed = false;
+  const service = createTenantWithdrawalService({
+    db, network: 'devnet', commitment: 'confirmed', cipher: {
+      decrypt() { throw new Error('remote custody must not decrypt in Node'); }
+    },
+    tenantWithdrawalPolicy: { async authorize() { return true; } },
+    remoteWalletSigner: {
+      forWallet(context) {
+        assert.equal(context.tenantId, '42');
+        assert.equal(context.hdWalletId, '7');
+        assert.equal(context.intentId, 'tenant-withdrawal-key-001');
+        return async () => { signed = true; throw failure; };
+      }
+    },
+    rpc: {
+      async estimateTransfer() { return {}; },
+      async sendSolWithSigner(options) {
+        assert.equal(options.getKeypair, undefined);
+        return options.signMessage(Buffer.from('public message'));
+      }
+    }
+  });
+  await assert.rejects(() => service.submit({
+    tenantId: '42', credentialId: '1', idempotencyKey: 'tenant-withdrawal-key-001',
+    fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1',
+    approvalReference: 'partner-approval-001'
+  }), (error) => error === failure);
+  assert.equal(signed, true);
+});

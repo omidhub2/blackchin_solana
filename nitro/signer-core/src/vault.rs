@@ -1,0 +1,125 @@
+//! Vault Transit provider. Tokens and unwrapped keys never implement Debug.
+use crate::envelope::{key_version, EnvelopeError, KeyProvider};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use reqwest::{blocking::Client, redirect::Policy, Url};
+use serde_json::{json, Value};
+use std::{io::Read, time::Duration};
+use zeroize::Zeroizing;
+
+pub struct VaultTransit {
+    client: Client,
+    origin: Url,
+    token_file: std::path::PathBuf,
+    key_name: String,
+}
+
+impl VaultTransit {
+    /// The token file is re-read for each operation so Vault Agent can rotate it.
+    /// Agent authentication and renewal run under the signer OS identity.
+    pub fn new(
+        address: &str,
+        token_file: &std::path::Path,
+        key_name: &str,
+    ) -> Result<Self, EnvelopeError> {
+        let origin = Url::parse(address).map_err(|_| EnvelopeError)?;
+        if !["http", "https"].contains(&origin.scheme())
+            || !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+            || origin.path() != "/"
+            || (origin.scheme() == "http"
+                && ![Some("localhost"), Some("127.0.0.1"), Some("[::1]")]
+                    .contains(&origin.host_str()))
+            || key_name.is_empty()
+            || key_name.len() > 64
+            || !key_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err(EnvelopeError);
+        }
+        let client = Client::builder()
+            .timeout(Duration::from_secs(3))
+            .connect_timeout(Duration::from_secs(2))
+            .redirect(Policy::none())
+            .no_proxy()
+            .build()
+            .map_err(|_| EnvelopeError)?;
+        Ok(Self {
+            client,
+            origin,
+            token_file: token_file.into(),
+            key_name: key_name.into(),
+        })
+    }
+
+    fn request(&self, operation: &str, body: Value) -> Result<Value, EnvelopeError> {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::metadata(&self.token_file).map_err(|_| EnvelopeError)?;
+        if !metadata.is_file()
+            || metadata.len() > 4096
+            || metadata.permissions().mode() & 0o077 != 0
+        {
+            return Err(EnvelopeError);
+        }
+        let token =
+            Zeroizing::new(std::fs::read_to_string(&self.token_file).map_err(|_| EnvelopeError)?);
+        if token.trim().len() < 16 {
+            return Err(EnvelopeError);
+        }
+        let endpoint = self
+            .origin
+            .join(&format!("/v1/transit/{}/{}", operation, self.key_name))
+            .map_err(|_| EnvelopeError)?;
+        let response = self
+            .client
+            .post(endpoint)
+            .header("X-Vault-Token", token.trim())
+            .json(&body)
+            .send()
+            .map_err(|_| EnvelopeError)?;
+        if !response.status().is_success() {
+            return Err(EnvelopeError);
+        }
+        let mut bytes = Zeroizing::new(Vec::new());
+        response
+            .take(16385)
+            .read_to_end(&mut bytes)
+            .map_err(|_| EnvelopeError)?;
+        if bytes.len() > 16384 {
+            return Err(EnvelopeError);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| EnvelopeError)
+    }
+}
+
+impl KeyProvider for VaultTransit {
+    fn wrap(&self, key: &[u8; 32]) -> Result<String, EnvelopeError> {
+        let response = self.request("encrypt", json!({"plaintext": STANDARD.encode(key)}))?;
+        let wrapped = response["data"]["ciphertext"]
+            .as_str()
+            .ok_or(EnvelopeError)?;
+        key_version(wrapped)?;
+        Ok(wrapped.into())
+    }
+    fn unwrap(&self, wrapped: &str) -> Result<Zeroizing<[u8; 32]>, EnvelopeError> {
+        key_version(wrapped)?;
+        let mut response = self.request("decrypt", json!({"ciphertext": wrapped}))?;
+        let encoded = match response["data"]["plaintext"].take() {
+            Value::String(value) => Zeroizing::new(value),
+            _ => return Err(EnvelopeError),
+        };
+        let bytes = Zeroizing::new(
+            STANDARD
+                .decode(encoded.as_bytes())
+                .map_err(|_| EnvelopeError)?,
+        );
+        if bytes.len() != 32 || STANDARD.encode(bytes.as_slice()) != encoded.as_str() {
+            return Err(EnvelopeError);
+        }
+        let mut key = Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(&bytes);
+        Ok(key)
+    }
+}

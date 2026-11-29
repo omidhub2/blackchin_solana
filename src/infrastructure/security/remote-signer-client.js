@@ -10,6 +10,7 @@
  * message before deriving a child key and signing.
  */
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
+import { createUnixSignerClient } from './unix-signer-client.js';
 import { PublicKey } from '@solana/web3.js';
 
 const MAX_MESSAGE_BYTES = 1232;
@@ -43,12 +44,14 @@ function signerUnavailable(cause) {
 }
 
 export function createRemoteSignerClient({
+  socketPath = process.env.SIGNER_SOCKET_PATH,
   endpoint = process.env.NITRO_SIGNER_URL,
-  bearerToken = process.env.NITRO_SIGNER_TOKEN,
+  bearerToken = process.env.SIGNER_TRANSPORT_TOKEN ?? process.env.NITRO_SIGNER_TOKEN,
   fetchImpl = globalThis.fetch,
   timeoutMs = 5_000,
   requestId = randomUUID
 } = {}) {
+  if (socketPath !== undefined) return createUnixSignerClient({ socketPath, bearerToken, timeoutMs });
   if (typeof endpoint !== 'string') {
     throw new TypeError('NITRO_SIGNER_URL must be configured');
   }

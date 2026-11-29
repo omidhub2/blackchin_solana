@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "algorithm": "aes-256-gcm",
+  "ciphertext": "44f7ebe7cdddad00ce05be59818f8eabb1c317de508f83a1",
+  "iv": "090909090909090909090909",
+  "authTag": "685b182ece9ee25da2e674ac0c89d6f6",
+  "wrappedKey": "vault:v1:AA==",
+  "keyVersion": 1
+}

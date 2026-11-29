@@ -26,6 +26,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  independent-signer:
+    name: Independent Rust signer and durable replay integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SOLANA_NETWORK: devnet
+      SOLANA_RPC_URL: https://api.devnet.solana.com
+      ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      DATABASE_URL: postgresql://unused:unused@127.0.0.1:1/unused
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: cargo test --locked --manifest-path nitro/signer-server/Cargo.toml
+      - run: cargo build --locked --manifest-path nitro/signer-server/Cargo.toml
+      - run: docker pull postgres:16
+      - run: docker pull hashicorp/vault:1.20
+      - run: RUN_SIGNER_INTEGRATION=1 node --test test/signer-integration.test.js
+
   nitro-signer-core:
     name: Nitro signer core (Rust)
     runs-on: ubuntu-latest

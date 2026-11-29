@@ -30,3 +30,5 @@ infra/local/vault/*.env
 infra/local/vault/data/
 infra/local/vault/logs/
 nitro/signer-core/target/
+
+nitro/signer-server/target/

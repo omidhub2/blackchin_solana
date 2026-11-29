@@ -755,12 +755,13 @@ export async function sendSolWithSigner({
   toPublicKey,
   amountSol,
   getKeypair,
+  signMessage,
   onSigned,
   commitment: requestedCommitment = defaultCommitment,
   rpcConnection = connection
 }) {
-  if (typeof getKeypair !== 'function') {
-    throw new TypeError('A signing key provider is required');
+  if (typeof signMessage !== 'function' && typeof getKeypair !== 'function') {
+    throw new TypeError('A message signer or signing key provider is required');
   }
 
   const senderAddress = parsePublicKey(fromPublicKey, 'fromPublicKey');
@@ -772,9 +773,9 @@ export async function sendSolWithSigner({
     throw new Error('Sending SOL to the same wallet is not allowed');
   }
 
-  const senderKeypair = getKeypair();
+  const senderKeypair = typeof signMessage === 'function' ? null : getKeypair();
 
-  if (!senderKeypair?.publicKey?.equals?.(senderAddress)) {
+  if (typeof signMessage !== 'function' && !senderKeypair?.publicKey?.equals?.(senderAddress)) {
     throw new Error('Signing key does not match the sender address');
   }
 
@@ -813,7 +814,18 @@ export async function sendSolWithSigner({
     );
   }
 
-  transaction.sign(senderKeypair);
+  if (typeof signMessage === 'function') {
+    const result = await signMessage(transaction.serializeMessage());
+    if (!Buffer.isBuffer(result?.signature) || result.signature.length !== 64) {
+      throw new Error('Message signer returned an invalid signature');
+    }
+    transaction.addSignature(senderAddress, result.signature);
+    if (!transaction.verifySignatures()) {
+      throw new Error('Message signer returned an invalid Ed25519 signature');
+    }
+  } else {
+    transaction.sign(senderKeypair);
+  }
 
   if (!transaction.signature || transaction.signature.length !== 64) {
     throw new Error('Unable to derive the signed transaction signature');

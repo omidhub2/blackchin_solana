@@ -1,0 +1,373 @@
+//! Independent Unix-domain signer. All operations require an Ed25519 authority
+//! grant. The API holds only the socket token and authority public key.
+use base64::{engine::general_purpose::STANDARD, Engine};
+use blackchin_signer_core::{
+    derive_solana_public_key,
+    envelope::{self, Envelope},
+    sign_solana_message,
+    vault::VaultTransit,
+};
+use ed25519_dalek::{Signature, VerifyingKey};
+use postgres::{Client, NoTls};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+fn reject<T>() -> Result<T> {
+    Err("request rejected".into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Frame {
+    token: String,
+    payload: String,
+    signature: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Grant {
+    version: u32,
+    nonce: String,
+    expires_at: u64,
+    operation: String,
+    tenant_id: String,
+    hd_wallet_id: String,
+    network: String,
+    account_index: u32,
+    public_key: Option<String>,
+    message: Option<String>,
+    to_public_key: Option<String>,
+    lamports: Option<u64>,
+    intent_id: Option<String>,
+}
+
+struct Service {
+    db: Client,
+    vault: VaultTransit,
+    authority: VerifyingKey,
+    token: Zeroizing<String>,
+}
+
+fn public_key(value: &str) -> Result<[u8; 32]> {
+    let bytes = bs58::decode(value).into_vec()?;
+    let key: [u8; 32] = bytes.try_into().map_err(|_| "invalid public key")?;
+    if bs58::encode(key).into_string() != value {
+        return reject();
+    }
+    Ok(key)
+}
+
+/// Accept only the canonical legacy native SOL transfer with the sender as
+/// fee payer. Versioned messages, lookup tables and extra instructions fail.
+fn validate_transfer(message: &[u8], from: &[u8; 32], to: &[u8; 32], lamports: u64) -> Result<()> {
+    if message.len() != 150
+        || message[..4] != [1, 0, 1, 3]
+        || message[4..36] != *from
+        || message[36..68] != *to
+        || message[68..100] != [0; 32]
+        || message[100..132] == [0; 32]
+        || message[132..138] != [1, 2, 2, 0, 1, 12]
+        || message[138..142] != [2, 0, 0, 0]
+        || message[142..150] != lamports.to_le_bytes()
+        || lamports == 0
+        || from == to
+        || to == &[0; 32]
+    {
+        return reject();
+    }
+    Ok(())
+}
+
+impl Service {
+    fn execute(&mut self, frame: &Frame) -> Result<Value> {
+        if frame.token.len() != self.token.trim().len()
+            || !bool::from(frame.token.as_bytes().ct_eq(self.token.trim().as_bytes()))
+        {
+            return reject();
+        }
+        let payload = STANDARD.decode(&frame.payload)?;
+        if STANDARD.encode(&payload) != frame.payload || payload.len() > 16384 {
+            return reject();
+        }
+        let signature = Signature::from_slice(&STANDARD.decode(&frame.signature)?)?;
+        self.authority.verify_strict(&payload, &signature)?;
+        let grant: Grant = serde_json::from_slice(&payload)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        if grant.version != 1
+            || grant.network != "devnet"
+            || grant.expires_at <= now
+            || grant.expires_at > now + 120
+            || grant.nonce.len() < 16
+            || grant.nonce.len() > 128
+            || !grant
+                .nonce
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            || grant.account_index > 0x7fffffff
+        {
+            return reject();
+        }
+        let aad = envelope::wallet_aad(&grant.tenant_id, &grant.hd_wallet_id, &grant.network)?;
+        let hash = hex::encode(Sha256::digest(&payload));
+        let mut tx = self.db.transaction()?;
+        tx.batch_execute("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'")?;
+        tx.execute(
+            "INSERT INTO signer_requests(nonce,payload_hash) VALUES($1,$2) ON CONFLICT DO NOTHING",
+            &[&grant.nonce, &hash],
+        )?;
+        let previous = tx.query_one(
+            "SELECT payload_hash,response FROM signer_requests WHERE nonce=$1 FOR UPDATE",
+            &[&grant.nonce],
+        )?;
+        if previous.get::<_, String>(0) != hash {
+            return reject();
+        }
+        if let Some(response) = previous.get::<_, Option<String>>(1) {
+            let result = serde_json::from_str(&response)?;
+            tx.commit()?;
+            return Ok(result);
+        }
+        let result = match grant.operation.as_str() {
+            "create" => {
+                if grant.account_index != 0
+                    || grant.message.is_some()
+                    || grant.public_key.is_some()
+                    || grant.to_public_key.is_some()
+                    || grant.lamports.is_some()
+                    || grant.intent_id.is_some()
+                {
+                    return reject();
+                }
+                let mnemonic = bip39::Mnemonic::generate(24)?;
+                let mut phrase = Zeroizing::new(mnemonic.to_string().into_bytes());
+                drop(mnemonic);
+                let encrypted = envelope::encrypt(&self.vault, &phrase, &aad)?;
+                let key = derive_solana_public_key(&mut phrase, 0)?;
+                let serialized = serde_json::to_string(&encrypted)?;
+                tx.execute("INSERT INTO signer_roots(tenant_id,wallet_id,network,envelope) VALUES($1,$2,$3,$4::text::jsonb)",
+                    &[&grant.tenant_id, &grant.hd_wallet_id, &grant.network, &serialized])?;
+                let address = bs58::encode(key).into_string();
+                tx.execute("INSERT INTO signer_children(tenant_id,wallet_id,account_index,public_key) VALUES($1,$2,0,$3)",
+                    &[&grant.tenant_id, &grant.hd_wallet_id, &address])?;
+                json!({"publicKey": address})
+            }
+            "derive" | "sign" => {
+                let row = tx.query_one("SELECT envelope::text FROM signer_roots WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3 AND active FOR SHARE",
+                    &[&grant.tenant_id, &grant.hd_wallet_id, &grant.network])?;
+                let encrypted: Envelope = serde_json::from_str(&row.get::<_, String>(0))?;
+                let mut phrase = envelope::decrypt(&self.vault, &encrypted, &aad)?;
+                if grant.operation == "derive" {
+                    if grant.message.is_some()
+                        || grant.public_key.is_some()
+                        || grant.to_public_key.is_some()
+                        || grant.lamports.is_some()
+                        || grant.intent_id.is_some()
+                    {
+                        return reject();
+                    }
+                    let key = derive_solana_public_key(&mut phrase, grant.account_index)?;
+                    let address = bs58::encode(key).into_string();
+                    let index = i64::from(grant.account_index);
+                    tx.execute("INSERT INTO signer_children(tenant_id,wallet_id,account_index,public_key) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &index, &address])?;
+                    let child = tx.query_one("SELECT public_key,active FROM signer_children WHERE tenant_id=$1 AND wallet_id=$2 AND account_index=$3 FOR SHARE",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &index])?;
+                    if child.get::<_, String>(0) != address || !child.get::<_, bool>(1) {
+                        return reject();
+                    }
+                    json!({"publicKey": address})
+                } else {
+                    let from = public_key(grant.public_key.as_deref().ok_or("missing sender")?)?;
+                    let to = public_key(
+                        grant
+                            .to_public_key
+                            .as_deref()
+                            .ok_or("missing destination")?,
+                    )?;
+                    let encoded = grant.message.as_deref().ok_or("missing message")?;
+                    let message = STANDARD.decode(encoded)?;
+                    if STANDARD.encode(&message) != encoded {
+                        return reject();
+                    }
+                    validate_transfer(
+                        &message,
+                        &from,
+                        &to,
+                        grant.lamports.ok_or("missing amount")?,
+                    )?;
+                    let index = i64::from(grant.account_index);
+                    let child = tx.query_one("SELECT public_key FROM signer_children WHERE tenant_id=$1 AND wallet_id=$2 AND account_index=$3 AND active FOR SHARE",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &index])?;
+                    if child.get::<_, String>(0)
+                        != grant.public_key.as_deref().ok_or("missing sender")?
+                    {
+                        return reject();
+                    }
+                    let intent = grant.intent_id.as_deref().ok_or("missing intent")?;
+                    if intent.len() < 16
+                        || intent.len() > 128
+                        || !intent
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+                    {
+                        return reject();
+                    }
+                    // An authority reissuing a grant with another nonce or blockhash
+                    // cannot sign a second transaction for the same business intent.
+                    tx.execute(
+                        "INSERT INTO signer_intents(tenant_id,intent_id,nonce) VALUES($1,$2,$3)",
+                        &[&grant.tenant_id, &intent, &grant.nonce],
+                    )?;
+                    let signature =
+                        sign_solana_message(&mut phrase, grant.account_index, &from, &message)?;
+                    json!({"publicKey": grant.public_key, "messageSha256": hex::encode(Sha256::digest(&message)), "signature": STANDARD.encode(signature)})
+                }
+            }
+            _ => return reject(),
+        };
+        let response = serde_json::to_string(&result)?;
+        tx.execute(
+            "UPDATE signer_requests SET response=$2 WHERE nonce=$1",
+            &[&grant.nonce, &response],
+        )?;
+        // Return a signature only after the durable nonce/result transaction commits.
+        tx.commit()?;
+        Ok(result)
+    }
+}
+
+fn handle(stream: &mut UnixStream, service: &mut Service) -> Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    let mut bytes = Zeroizing::new(Vec::new());
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let remaining = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .ok_or("request timed out")?;
+        stream.set_read_timeout(Some(remaining))?;
+        let mut chunk = [0u8; 1024];
+        let count = stream.read(&mut chunk)?;
+        if count == 0 {
+            return reject();
+        }
+        bytes.extend_from_slice(&chunk[..count]);
+        if bytes.len() > 32768 {
+            return reject();
+        }
+        if bytes.contains(&b'\n') {
+            break;
+        }
+    }
+    if bytes.len() > 32768
+        || bytes.last() != Some(&b'\n')
+        || bytes[..bytes.len() - 1].contains(&b'\n')
+    {
+        return reject();
+    }
+    let mut frame: Frame = serde_json::from_slice(&bytes)?;
+    let result = service.execute(&frame);
+    use zeroize::Zeroize;
+    frame.token.zeroize();
+    let response = match result {
+        Ok(value) => json!({"ok": true, "result": value}),
+        Err(_) => json!({"ok": false, "error": "SIGNER_REQUEST_REJECTED"}),
+    };
+    writeln!(stream, "{}", response)?;
+    Ok(())
+}
+
+fn secret_file(name: &str) -> Result<Zeroizing<String>> {
+    let path = PathBuf::from(std::env::var(name)?);
+    let metadata = fs::metadata(&path)?;
+    if !metadata.is_file() || metadata.len() > 4096 || metadata.permissions().mode() & 0o077 != 0 {
+        return reject();
+    }
+    Ok(Zeroizing::new(fs::read_to_string(path)?))
+}
+
+fn run() -> Result<()> {
+    let path = PathBuf::from(std::env::var("SIGNER_SOCKET_PATH")?);
+    if !path.is_absolute() {
+        return reject();
+    }
+    // Refuse to unlink any existing path. Operators verify stale sockets before removal.
+    let listener = UnixListener::bind(&path)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o660))?;
+    let token = secret_file("SIGNER_TOKEN_FILE")?;
+    if token.trim().len() < 32 {
+        return reject();
+    }
+    let db_config = secret_file("SIGNER_DATABASE_CONFIG_FILE")?;
+    let config: postgres::Config = db_config.trim().parse()?;
+    if config.get_hosts().len() != 1
+        || !matches!(&config.get_hosts()[0], postgres::config::Host::Unix(_))
+    {
+        return reject();
+    }
+    let db = config.connect(NoTls)?;
+    let authority =
+        VerifyingKey::from_bytes(&public_key(&std::env::var("SIGNER_AUTHORITY_PUBLIC_KEY")?)?)?;
+    let vault = VaultTransit::new(
+        &std::env::var("VAULT_ADDR")?,
+        &PathBuf::from(std::env::var("VAULT_SIGNER_TOKEN_FILE")?),
+        "blackchin-envelope",
+    )?;
+    let mut service = Service {
+        db,
+        vault,
+        authority,
+        token,
+    };
+    for mut stream in listener.incoming().flatten() {
+        // Request errors are deliberately sanitized and carry no secret diagnostics.
+        let _ = handle(&mut stream, &mut service);
+    }
+    Ok(())
+}
+
+fn main() {
+    if run().is_err() {
+        eprintln!("signer startup or runtime failure");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn transfer_policy_rejects_extra_instructions_and_changed_intent() {
+        let from = [7; 32];
+        let to = [8; 32];
+        let mut message = vec![1, 0, 1, 3];
+        message.extend(from);
+        message.extend(to);
+        message.extend([0; 32]);
+        message.extend([9; 32]);
+        message.extend([1, 2, 2, 0, 1, 12, 2, 0, 0, 0]);
+        message.extend(42u64.to_le_bytes());
+        assert!(validate_transfer(&message, &from, &to, 42).is_ok());
+        assert!(validate_transfer(&message, &from, &to, 43).is_err());
+        assert!(validate_transfer(&message, &from, &[4; 32], 42).is_err());
+        message.push(0);
+        assert!(validate_transfer(&message, &from, &to, 42).is_err());
+        message.truncate(10);
+        assert!(validate_transfer(&message, &from, &to, 42).is_err());
+    }
+}
