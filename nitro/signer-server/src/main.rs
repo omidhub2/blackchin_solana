@@ -58,6 +58,7 @@ struct Grant {
 
 struct Service {
     db: Client,
+    db_config: postgres::Config,
     vault: VaultTransit,
     authority: VerifyingKey,
     token: Zeroizing<String>,
@@ -124,6 +125,9 @@ impl Service {
         }
         let aad = envelope::wallet_aad(&grant.tenant_id, &grant.hd_wallet_id, &grant.network)?;
         let hash = hex::encode(Sha256::digest(&payload));
+        if self.db.is_closed() {
+            self.db = self.db_config.connect(NoTls)?;
+        }
         let mut tx = self.db.transaction()?;
         tx.batch_execute("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'")?;
         tx.execute(
@@ -314,12 +318,13 @@ fn run() -> Result<()> {
         return reject();
     }
     let db_config = secret_file("SIGNER_DATABASE_CONFIG_FILE")?;
-    let config: postgres::Config = db_config.trim().parse()?;
+    let mut config: postgres::Config = db_config.trim().parse()?;
     if config.get_hosts().len() != 1
         || !matches!(&config.get_hosts()[0], postgres::config::Host::Unix(_))
     {
         return reject();
     }
+    config.connect_timeout(Duration::from_secs(3));
     let db = config.connect(NoTls)?;
     let authority =
         VerifyingKey::from_bytes(&public_key(&std::env::var("SIGNER_AUTHORITY_PUBLIC_KEY")?)?)?;
@@ -330,6 +335,7 @@ fn run() -> Result<()> {
     )?;
     let mut service = Service {
         db,
+        db_config: config,
         vault,
         authority,
         token,

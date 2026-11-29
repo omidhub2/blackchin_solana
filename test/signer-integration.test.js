@@ -126,6 +126,14 @@ test('independent signer with disposable PostgreSQL, Vault, authority and Unix s
     unlinkSync(socketPath);
     await start();
     assert.deepEqual(await client.execute(grant), results[0]);
+    docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', 'UPDATE signer_children SET active=false');
+    await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
+    docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', 'UPDATE signer_children SET active=true');
+    docker('stop', pgName);
+    await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
+    docker('start', pgName);
+    await wait(() => docker('exec', pgName, 'pg_isready', '-U', 'postgres').includes('accepting connections'));
+    assert.equal((await client.execute(authorize({ operation: 'derive' }))).publicKey, created.publicKey);
     docker('stop', vaultName);
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
   } finally {

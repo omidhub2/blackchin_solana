@@ -52,7 +52,7 @@ Back up the signer database, nonce history, intent history and Vault storage con
 
 After signer failure, reconcile all persisted application signatures and signer intents before issuing a new grant. Retain the original signed payload and nonce for response recovery. An expired grant cannot retrieve a cached result through the current protocol, so operations need a separately authorized reconciliation procedure before replacement signing is considered.
 
-The service refuses to unlink existing socket paths. After stopping it, verify that no signer process is listening and that the path is the expected Unix socket before removing a stale socket. Reconcile interrupted operations, then restart. Database loss currently requires service restart after connectivity is restored.
+The service refuses to unlink existing socket paths. After stopping it, verify that no signer process is listening and that the path is the expected Unix socket before removing a stale socket. Reconcile interrupted operations, then restart. After detecting a closed database connection, the next authenticated operation establishes a fresh connection. An in-flight failed operation returns an error and is never automatically retried.
 
 ## Remaining verification
 
