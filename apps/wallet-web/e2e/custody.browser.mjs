@@ -42,7 +42,7 @@ try{
     await page.screenshot({path:join(process.env.CUSTODY_BROWSER_ARTIFACT_DIR,'custody-desktop.png'),fullPage:true});
   }
   await page.goto('http://127.0.0.1:3001/webhooks');
-  await expect(page.getByText('Not running — registering a destination does not start delivery',{exact:true})).toBeVisible();
+  await expect(page.getByRole('status').filter({hasText:'Not running — registering a destination does not start delivery'})).toBeVisible();
   if(process.env.CUSTODY_BROWSER_ARTIFACT_DIR)await page.screenshot({path:join(process.env.CUSTODY_BROWSER_ARTIFACT_DIR,'webhook-status.png'),fullPage:true});
   await page.goto('http://127.0.0.1:3001/hd-wallets');
   await page.getByRole('button',{name:'FA',exact:true}).click();
