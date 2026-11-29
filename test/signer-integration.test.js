@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { exerciseCrashAndConcurrency } from './helpers/custody-crash.js';
 import { startPersistentTestVault, exerciseRecovery } from './helpers/custody-recovery.js';
 import { exerciseFinancialFlow } from './helpers/financial-flow.js';
 import { fundDisposableDevnetWallet } from './tools/fund-devnet-wallet.mjs';
@@ -53,7 +54,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
   let authorityAdmin;
   let appDb;
   const stop = async () => {
-    if (!child || child.exitCode !== null) return;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
     const exited = once(child, 'exit');
     child.kill('SIGTERM');
     await exited;
@@ -155,12 +156,13 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     const baseContext = { tenantId: '42', hdWalletId: '7', network: 'devnet', accountIndex: 0 };
     const authorityPublic = new PublicKey(authority.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)).toBase58();
     const socketPath = join(directory, 'signer.sock');
+    const environment = () => ({
+      PATH: process.env.PATH, SIGNER_SOCKET_PATH: socketPath, SIGNER_TOKEN_FILE: join(directory, 'token'),
+      SIGNER_DATABASE_CONFIG_FILE: join(directory, 'database'), SIGNER_AUTHORITY_PUBLIC_KEY: authorityPublic,
+      VAULT_ADDR: address, VAULT_SIGNER_TOKEN_FILE: join(directory, 'vault')
+    });
     const start = async () => {
-      child = spawn(resolve('nitro/signer-server/target/debug/blackchin-signer-server'), [], { stdio: ['ignore', 'pipe', 'pipe'], env: {
-        PATH: process.env.PATH, SIGNER_SOCKET_PATH: socketPath, SIGNER_TOKEN_FILE: join(directory, 'token'),
-        SIGNER_DATABASE_CONFIG_FILE: join(directory, 'database'), SIGNER_AUTHORITY_PUBLIC_KEY: authorityPublic,
-        VAULT_ADDR: address, VAULT_SIGNER_TOKEN_FILE: join(directory, 'vault')
-      } });
+      child = spawn(resolve('nitro/signer-server/target/debug/blackchin-signer-server'), [], { stdio: ['ignore', 'pipe', 'pipe'], env: environment() });
       await wait(() => { if (child.exitCode !== null) throw new Error('signer exited'); return existsSync(socketPath); });
     };
     await start();
@@ -319,6 +321,11 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await start();
     if (Date.now() < original.expiresAt * 1000) assert.deepEqual(await client.execute(grant), results[0]);
     else await assert.rejects(() => client.execute(grant));
+    if (!liveDevnet) await exerciseCrashAndConcurrency({ directory, socketDirectory, socketPath, token,
+      authorize, identity: Object.fromEntries(Object.entries(original).filter(([key]) => !['version','nonce','expiresAt'].includes(key))), client, wait,
+      async crash() { const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited; },
+      async restart() { if (existsSync(socketPath)) unlinkSync(socketPath); await start(); },
+      environment, requestAuthorization, approve });
     docker('exec', pgName, 'psql', '-U', 'postgres', '-d', 'signer_restored', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=false WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
     docker('exec', pgName, 'psql', '-U', 'postgres', '-d', 'signer_restored', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=true WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
