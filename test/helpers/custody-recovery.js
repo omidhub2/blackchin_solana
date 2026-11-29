@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { writeFileSync, readFileSync, statSync } from 'node:fs';
@@ -12,12 +14,17 @@ const CONFIG = JSON.stringify({ disable_mlock: true, storage: { file: { path: '/
 const binaryDocker = (args, input) => execFileSync('docker', args, { input, maxBuffer: 32 * 1024 * 1024,
   stdio: ['pipe', 'pipe', 'pipe'] });
 export async function startPersistentTestVault({ docker, name, wait, archive, unsealKey }) {
-  docker('create', '--name', name, '-p', '127.0.0.1::8200', '-e', `VAULT_LOCAL_CONFIG=${CONFIG}`,
+  const reservation = createServer();
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const hostPort = reservation.address().port;
+  await new Promise((resolve) => reservation.close(resolve));
+  docker('create', '--name', name, '-p', `127.0.0.1:${hostPort}:8200`, '-e', `VAULT_LOCAL_CONFIG=${CONFIG}`,
     'hashicorp/vault:1.20', 'server');
   if (archive) binaryDocker(['cp', '-', `${name}:/vault/file`], archive);
   docker('start', name);
   const address = `http://127.0.0.1:${docker('port', name, '8200/tcp').split(':').at(-1)}`;
-  try { await wait(async () => [200, 501, 503].includes((await fetch(`${address}/v1/sys/health`)).status)); }
+  try { await wait(async () => [200, 501, 503].includes((await fetch(`${address}/v1/sys/health`, { signal: AbortSignal.timeout(2000) })).status)); }
   catch { throw new Error('Persistent test Vault startup failed: ' + docker('logs', name)); }
   let rootToken;
   if (!archive) {
@@ -32,7 +39,7 @@ export async function startPersistentTestVault({ docker, name, wait, archive, un
   const unsealed = await fetch(`${address}/v1/sys/unseal`, { method: 'POST', body: JSON.stringify({ key: unsealKey }) });
   assert.equal(unsealed.ok, true);
   assert.equal((await unsealed.json()).sealed, false);
-  await wait(async () => (await fetch(`${address}/v1/sys/health`)).ok);
+  await wait(async () => (await fetch(`${address}/v1/sys/health`, { signal: AbortSignal.timeout(2000) })).ok);
   return { address, rootToken, unsealKey };
 }
 

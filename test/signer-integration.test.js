@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { exerciseVaultAgent } from './helpers/custody-vault-agent.js';
 import { exerciseCrashAndConcurrency } from './helpers/custody-crash.js';
 import { startPersistentTestVault, exerciseRecovery } from './helpers/custody-recovery.js';
 import { exerciseFinancialFlow } from './helpers/financial-flow.js';
@@ -42,7 +43,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
   const vaultContainers = [vaultName];
   const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
   const wait = async (check) => {
-    for (let i = 0; i < 100; i++) {
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
       try { if (await check()) return; } catch {}
       await new Promise((r) => setTimeout(r, 200));
     }
@@ -334,6 +336,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     docker('start', pgName);
     await wait(() => docker('exec', pgName, 'pg_isready', '-U', 'postgres').includes('accepting connections'));
     assert.equal((await client.execute(authorize({ operation: 'derive' }))).publicKey, created.publicKey);
+    if (!liveDevnet) await exerciseVaultAgent({ directory, docker, vaultName, address, rootToken, unsealKey, wait,
+      async derive() { assert.equal((await client.execute(authorize({ operation: 'derive' }))).publicKey, created.publicKey); } });
     // Consumed approval cannot authorize a changed message after restore.
     await assert.rejects(() => requestAuthorization({ ...approvedTransfer, message, approvalReference: 'transfer-approval-0002' }));
     await assert.rejects(() => client.execute(authorize({ ...original, nonce: randomUUID(), expiresAt: Math.floor(Date.now()/1000)+90 })));
