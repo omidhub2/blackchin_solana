@@ -1,3 +1,4 @@
+import { exerciseCustodyBrowser } from './custody-browser.js';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
@@ -32,7 +33,7 @@ export async function exerciseCustodyHttp({ db, socketDirectory, client, request
     const other = await issueApiCredential(db, '43', { scopes: ['wallets:read'] });
     const password = randomBytes(24).toString('base64url');
     for (const role of ['admin','viewer']) await auth.createUser({ email: `${role}@test.invalid`, password, displayName: role, role });
-    const base = await app.listen({ host: '127.0.0.1', port: 0 });
+    const base = await app.listen({ host: '127.0.0.1', port: process.env.RUN_CUSTODY_BROWSER === '1' ? 3000 : 0 });
     let requests = 0;
     const call = async (path, { method='GET', headers={}, body }={}) => {
       requests++;
@@ -87,6 +88,7 @@ export async function exerciseCustodyHttp({ db, socketDirectory, client, request
     assert.equal((await call(`${tenant}/hd-wallets/${id}`,{headers:tenantHeaders})).status,401);
     assert.equal((await call(`${dashboard}/auth/logout`,{method:'POST',headers:admin})).status,200);
     assert.equal((await call(`${dashboard}/auth/session`,{headers:admin})).status,401);
+    if(process.env.RUN_CUSTODY_BROWSER === '1') await exerciseCustodyBrowser({ db, approve, password });
     console.log(JSON.stringify({ custodyHttp:'passed',requests,realLoopbackHttp:true,restrictedTenantRole:true,
       rolesAndCsrf:true,tenantIsolation:true,remoteProvisionAndDerive:true,credentialAndSessionRevocation:true }));
   } finally {

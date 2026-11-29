@@ -48,7 +48,26 @@ jobs:
       - run: docker pull postgres:16
       - run: docker pull hashicorp/vault:1.20
       - run: docker pull node:24-trixie-slim
-      - run: RUN_SIGNER_INTEGRATION=1 node --test test/signer-integration.test.js
+      - run: npm ci --prefix apps/wallet-web
+      - name: Build browser fixture frontend
+        run: npm run build --prefix apps/wallet-web
+        env:
+          BLACKCHIN_API_URL: http://127.0.0.1:3000
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Install Chromium for custody browser test
+        working-directory: apps/wallet-web
+        run: npx playwright install --with-deps chromium
+      - name: Real browser, HTTP and custody integration
+        run: RUN_CUSTODY_BROWSER=1 RUN_SIGNER_INTEGRATION=1 node --test test/signer-integration.test.js
+        env:
+          CUSTODY_BROWSER_ARTIFACT_DIR: ${{ runner.temp }}/custody-browser
+      - name: Upload browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: custody-browser
+          path: ${{ runner.temp }}/custody-browser
+          if-no-files-found: ignore
       - name: Constrained custody recovery and load
         run: node scripts/run-constrained-custody.mjs
 
