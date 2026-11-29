@@ -693,7 +693,7 @@ export async function estimateSolTransfer({
  * Unlike the public legacy transfer estimator, this does not query the legacy
  * wallets table; authorization and key resolution remain the caller's job.
  */
-export async function estimateSolSweep({ fromPublicKey, toPublicKey, amountLamports, requestedCommitment = defaultCommitment }) {
+export async function estimateSolSweep({ fromPublicKey, toPublicKey, amountLamports, requestedCommitment = defaultCommitment, rpcConnection = connection }) {
   const sender = parsePublicKey(fromPublicKey, 'fromPublicKey');
   const recipient = parsePublicKey(toPublicKey, 'toPublicKey');
   const commitmentLevel = validateCommitment(requestedCommitment);
@@ -701,7 +701,7 @@ export async function estimateSolSweep({ fromPublicKey, toPublicKey, amountLampo
   if (typeof amountLamports !== 'string' || !/^\d+$/.test(amountLamports) || BigInt(amountLamports) <= 0n || BigInt(amountLamports) > MAX_SAFE_LAMPORTS) {
     throw new TypeError('amountLamports must be a positive safe integer string');
   }
-  const latestBlockhash = await connection.getLatestBlockhash(commitmentLevel);
+  const latestBlockhash = await rpcConnection.getLatestBlockhash(commitmentLevel);
   const transaction = new Transaction({
     feePayer: sender,
     recentBlockhash: latestBlockhash.blockhash
@@ -710,11 +710,11 @@ export async function estimateSolSweep({ fromPublicKey, toPublicKey, amountLampo
     toPubkey: recipient,
     lamports: Number(BigInt(amountLamports))
   }));
-  const feeLamports = await connection.getFeeForMessage(transaction.compileMessage(), commitmentLevel);
+  const feeLamports = await rpcConnection.getFeeForMessage(transaction.compileMessage(), commitmentLevel);
   if (!Number.isSafeInteger(feeLamports) || feeLamports < 0) {
     throw new Error('Unable to obtain a valid SOL sweep fee estimate');
   }
-  const balanceLamports = await connection.getBalance(sender, commitmentLevel);
+  const balanceLamports = await rpcConnection.getBalance(sender, commitmentLevel);
   if (!Number.isSafeInteger(balanceLamports) || balanceLamports < 0) {
     throw new Error('RPC returned an invalid SOL sweep balance');
   }

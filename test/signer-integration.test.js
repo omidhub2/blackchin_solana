@@ -1,5 +1,6 @@
 import test from 'node:test';
-import { fundDisposableDevnetWallet, transferRpc } from './tools/fund-devnet-wallet.mjs';
+import { exerciseFinancialFlow } from './helpers/financial-flow.js';
+import { fundDisposableDevnetWallet } from './tools/fund-devnet-wallet.mjs';
 import pg from 'pg';
 import { runMigrations, loadMigrationFiles } from '../scripts/migrate.js';
 import { createTenantWalletService } from '../src/core/tenant-wallets/tenant-wallet.service.js';
@@ -15,7 +16,6 @@ import { join, resolve } from 'node:path';
 import { generateKeyPairSync, sign, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { Connection, PublicKey, Keypair, Transaction, SystemProgram } from '@solana/web3.js';
-import { sendSolWithSigner } from '../Solana/solTransfer.js';
 import { createRemoteWalletSigner } from '../src/infrastructure/security/remote-wallet-signer.js';
 import { createEnvelopeCrypto } from '../src/infrastructure/security/envelope-crypto.js';
 import { createVaultTransitKeyProvider } from '../src/infrastructure/security/vault-transit-key-provider.js';
@@ -247,7 +247,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await approve(`hd-wallet-recover:42:${interruptedId}`, { ...createContext, hdWalletId: interruptedId, operation: 'derive' });
     assert.equal((await interruptedWallets.provisionHdWallet({ tenantId: '42', hdWalletId: interruptedId, recoverExisting: true })).wallet.status, 'active');
     assert.equal(docker('exec', pgName, 'psql', '-U', 'postgres', '-Atc', `SELECT count(*) FROM signer_roots WHERE tenant_id='42' AND wallet_id='${interruptedId}'`), '1');
-    const destination = Keypair.generate().publicKey;
+    const destination = liveDevnet && process.env.DEVNET_TEST_DESTINATION ? new PublicKey(process.env.DEVNET_TEST_DESTINATION) : Keypair.generate().publicKey;
     const tx = new Transaction({ feePayer: new PublicKey(created.publicKey), recentBlockhash: Keypair.generate().publicKey.toBase58() })
       .add(SystemProgram.transfer({ fromPubkey: new PublicKey(created.publicKey), toPubkey: destination, lamports: 42 }));
     const message = tx.serializeMessage().toString('base64');
@@ -272,6 +272,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await assert.rejects(() => requestAuthorization({ ...approvedTransfer, message, approvalReference: 'transfer-approval-0002' }));
     fee = 5000;
     const remote = createRemoteWalletSigner({ signer: client, authorize: requestAuthorization });
+    let financialFundingSignature;
     if (liveRpc) {
       const fundingRpc = process.env.DEVNET_FUNDING_RPC_URL ? devnetConnection(process.env.DEVNET_FUNDING_RPC_URL) : liveRpc;
       assert.equal(await fundingRpc.getGenesisHash(), 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG');
@@ -289,31 +290,18 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
       assert.equal(funded, true, 'Disposable Devnet funding must confirm before signing');
+      financialFundingSignature = fundingSignature;
       console.log(JSON.stringify({ devnetFundingSignature: fundingSignature, publicKey: created.publicKey }));
     }
-    let persisted;
-    const sent = await sendSolWithSigner({
-      fromPublicKey: created.publicKey, toPublicKey: destination.toBase58(), amountSol: liveDevnet ? '0.001' : '0.000000042',
-      signMessage: remote.forWallet({ tenantId: '42', hdWalletId: '7', accountIndex: 0,
-        publicKey: created.publicKey, network: 'devnet', toPublicKey: destination.toBase58(),
-        amountLamports: String(transferLamports), intentId: 'withdrawal-intent-0002', approvalReference: 'transfer-approval-0002' }),
-      getKeypair: () => { throw new Error('Remote path must not load a private key'); },
-      onSigned: async ({ signature }) => { persisted = signature; },
-      rpcConnection: liveRpc ? transferRpc(liveRpc) : {
-        async getLatestBlockhash() { return { blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 500 }; },
-        async getFeeForMessage() { return 5000; }, async getBalance() { return 100000; },
-        async sendRawTransaction(raw) { assert.ok(persisted); assert.ok(Transaction.from(raw).verifySignatures()); return persisted; },
-        async getBlockHeight() { return 100; },
-        async confirmTransaction() { return { context: { slot: 777 }, value: { err: null } }; }
-      }
-    });
-    assert.equal(sent.signature, persisted);
+    const sent = await exerciseFinancialFlow({ db: appDb, liveRpc, source: created.publicKey, destination: destination.toBase58(),
+      remote, approve, fundingSignature: financialFundingSignature, amountLamports: transferLamports });
     if (liveRpc) console.log(JSON.stringify({ devnetTransferSignature: sent.signature, from: created.publicKey, to: destination.toBase58(), amountLamports: String(transferLamports) }));
     await stop();
     // This socket belongs to the disposable child that has just exited.
     unlinkSync(socketPath);
     await start();
-    assert.deepEqual(await client.execute(grant), results[0]);
+    if (Date.now() < original.expiresAt * 1000) assert.deepEqual(await client.execute(grant), results[0]);
+    else await assert.rejects(() => client.execute(grant));
     docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=false WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
     docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=true WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
