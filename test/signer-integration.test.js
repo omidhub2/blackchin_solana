@@ -341,6 +341,19 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     docker('start', pgName);
     await wait(() => docker('exec', pgName, 'pg_isready', '-U', 'postgres').includes('accepting connections'));
     assert.equal((await client.execute(authorize({ operation: 'derive' }))).publicKey, created.publicKey);
+    if (!liveDevnet && process.env.CUSTODY_TEST_LIMITS !== '1') {
+      const isolatedName = `blackchin-isolation-${suffix}`;
+      const isolationEnv = join(directory, 'isolation.env');
+      writeFileSync(isolationEnv, `RUN_CUSTODY_OS_ISOLATION=1\nTEST_VAULT_ADDR=${address}\nTEST_VAULT_TOKEN=${restricted.auth.client_token}\nTEST_PUBLIC_KEY=${created.publicKey}\n`, { mode: 0o600 });
+      try {
+        const output = docker('run', '--name', isolatedName, '--network', 'host', '--memory', '256m', '--cpus', '0.5',
+          '--mount', `type=bind,src=${process.cwd()},dst=${process.cwd()},readonly`,
+          '--mount', `type=bind,src=${socketDirectory},dst=/pg`, '-w', process.cwd(),
+          '--env-file', isolationEnv,
+          'node:24-trixie-slim', 'node', 'test/tools/custody-isolation.mjs');
+        console.log(output);
+      } finally { try { docker('rm', '-f', '-v', isolatedName); } catch {} }
+    }
     if (!liveDevnet) await exerciseVaultAgent({ directory, docker, vaultName, address, rootToken, unsealKey, wait,
       async derive() { assert.equal((await client.execute(authorize({ operation: 'derive' }))).publicKey, created.publicKey); } });
     // Consumed approval cannot authorize a changed message after restore.
