@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 // Linux/WSL only; Docker runs solely disposable fixtures. Source is read-only.
+const duration = Number(process.env.CUSTODY_LOAD_SECONDS ?? 0);
+if (!Number.isInteger(duration) || duration < 0 || duration > 900) throw new Error('CUSTODY_LOAD_SECONDS must be between 0 and 900');
 const root = process.cwd();
 const directory = mkdtempSync(join(tmpdir(), 'blackchin-constrained-'));
 const name = `blackchin-constrained-${randomUUID()}`;
@@ -14,7 +16,7 @@ const args = ['run', '--name', name, '--network', 'host', '--cpus', '1', '--memo
   '--user', `${process.getuid()}:${process.getgid()}`, '--group-add', String(statSync(socket).gid),
   '--mount', `type=bind,src=${root},dst=${root},readonly`, '--mount', `type=bind,src=${directory},dst=${directory}`,
   '--mount', `type=bind,src=${cli},dst=/usr/local/bin/docker,readonly`, '--mount', `type=bind,src=${socket},dst=${socket}`,
-  '-w', root, '-e', `TMPDIR=${directory}`, '-e', 'CUSTODY_TEST_LIMITS=1', '-e', 'RUN_SIGNER_LOAD=1',
+  '-w', root, '-e', `TMPDIR=${directory}`, '-e', 'CUSTODY_TEST_LIMITS=1', '-e', 'RUN_SIGNER_LOAD=1', '-e', `CUSTODY_LOAD_SECONDS=${duration}`,
   '-e', `CUSTODY_TEST_RUN_ID=${name}`, '-e', 'RUN_SIGNER_INTEGRATION=1', '-e', 'SOLANA_NETWORK=devnet', '-e', 'SOLANA_RPC_URL=https://api.devnet.solana.com',
   '-e', 'DATABASE_URL=postgresql://unused:unused@127.0.0.1:1/unused', '-e', `ENCRYPTION_KEY=${'a'.repeat(64)}`,
   'node:24-trixie-slim', 'node', '--test', 'test/signer-integration.test.js'];

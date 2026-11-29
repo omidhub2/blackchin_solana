@@ -1,4 +1,4 @@
-import { createHash, randomUUID, sign } from 'node:crypto';
+import { createHash, randomUUID, sign, createPublicKey, verify } from 'node:crypto';
 import { Message, PublicKey } from '@solana/web3.js';
 
 const FIELDS = ['operation', 'tenantId', 'hdWalletId', 'network', 'accountIndex', 'publicKey', 'toPublicKey', 'lamports', 'intentId', 'active'];
@@ -41,6 +41,7 @@ async function checkTransfer(context, rpc, maxFee) {
  * The API supplies only a reference and public request context. */
 export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now() }) {
   if (privateKey?.asymmetricKeyType !== 'ed25519') throw new TypeError('An Ed25519 authority key is required');
+  const verificationKey = createPublicKey(privateKey);
   return async function authorize({ approvalReference, context }) {
     if (typeof approvalReference !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(approvalReference)) deny();
     const requestedIdentity = identity(context);
@@ -57,7 +58,8 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
       if (row.request_hash) {
         if (row.request_hash !== hash || !row.capability) deny();
         const grant = JSON.parse(Buffer.from(row.capability.payload, 'base64').toString('utf8'));
-        if (grant.expiresAt * 1000 > now()) {
+        const currentKey = verify(null, Buffer.from(row.capability.payload, 'base64'), verificationKey, Buffer.from(row.capability.signature, 'base64'));
+        if (currentKey && grant.expiresAt * 1000 > now()) {
           await client.query('COMMIT');
           return row.capability;
         }

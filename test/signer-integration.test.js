@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { exerciseAuthorityRotation } from './helpers/custody-rotation.js';
 import { exerciseMigrationRehearsal } from './helpers/custody-migration.js';
 import { createCustodyProbe } from '../src/infrastructure/security/custody-probe.js';
 import { exerciseCustodyHttp } from './helpers/custody-http.js';
@@ -29,13 +30,15 @@ import { createUnixSignerClient } from '../src/infrastructure/security/unix-sign
 
 const liveDevnet = process.env.RUN_SIGNER_DEVNET === '1';
 const enabled = process.env.RUN_SIGNER_INTEGRATION === '1' || liveDevnet;
+const loadSeconds = Number(process.env.CUSTODY_LOAD_SECONDS ?? 0);
+if (!Number.isInteger(loadSeconds) || loadSeconds < 0 || loadSeconds > 900) throw new Error('Invalid custody load duration');
 function devnetConnection(endpoint) {
   const parsed = new URL(endpoint);
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash) throw new Error('Invalid Devnet RPC configuration');
   return new Connection(endpoint, { commitment: 'confirmed', disableRetryOnRateLimit: true,
     fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(10000), redirect: 'error' }) });
 }
-test(liveDevnet ? 'disposable Devnet transfer through the independent authority and Rust signer' : 'independent signer with disposable PostgreSQL, Vault, authority and Unix socket', { skip: !enabled, timeout: 300000 }, async () => {
+test(liveDevnet ? 'disposable Devnet transfer through the independent authority and Rust signer' : 'independent signer with disposable PostgreSQL, Vault, authority and Unix socket', { skip: !enabled, timeout: 300000 + loadSeconds * 1000 }, async () => {
   if (process.env.CUSTODY_TEST_LIMITS === '1') {
     assert.equal(readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim(), '1073741824');
     const [quota, period] = readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\s+/).map(Number);
@@ -134,7 +137,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     writeFileSync(legacyPath, JSON.stringify({ ...legacySnapshot, hdWalletId: '12346' }));
     assert.throws(() => convert(legacyPath, legacyKeyPath));
     assert.equal(docker('exec', pgName, 'psql', '-U', 'postgres', '-Atc', 'SELECT count(*) FROM signer_roots'), '0');
-    const authority = generateKeyPairSync('ed25519');
+    let authority = generateKeyPairSync('ed25519');
     docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', 'CREATE DATABASE authority_test');
     execFileSync('docker', ['exec', '-i', pgName, 'psql', '-U', 'postgres', '-d', 'authority_test', '-v', 'ON_ERROR_STOP=1'], {
       input: execFileSync('cat', ['nitro/signer-server/authority-schema.sql']), stdio: ['pipe', 'pipe', 'pipe']
@@ -165,7 +168,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await once(authorityServer, 'listening');
     const requestAuthorization = createAuthorityClient({ socketPath: authoritySocket, token: authorityToken });
     const baseContext = { tenantId: '42', hdWalletId: '7', network: 'devnet', accountIndex: 0 };
-    const authorityPublic = new PublicKey(authority.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)).toBase58();
+    let authorityPublic = new PublicKey(authority.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)).toBase58();
     const socketPath = join(directory, 'signer.sock');
     const environment = () => ({
       PATH: process.env.PATH, SIGNER_SOCKET_PATH: socketPath, SIGNER_TOKEN_FILE: join(directory, 'token'),
@@ -222,9 +225,16 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await approve(reservedRoot.provisioning.approvalReference, createContext);
     const provisioned = await wallets.provisionHdWallet({ tenantId: '42', hdWalletId: rootId });
     assert.equal(provisioned.wallet.status, 'active');
-    for (const accountIndex of [0,1]) await approve(`hd-wallet-derive:42:${rootId}:${accountIndex}`, { ...createContext, operation: 'derive', accountIndex });
-    const children = await wallets.createAccounts('42', rootId, { count: 2 });
-    assert.equal(children.accounts.length, 2);
+    for (const accountIndex of [0,1,2,3,4]) await approve(`hd-wallet-derive:42:${rootId}:${accountIndex}`, { ...createContext, operation: 'derive', accountIndex });
+    const children = await wallets.createAccounts('42', rootId, { count: 5 });
+    assert.equal(children.accounts.length, 5);
+    for (const accountIndex of [5,6]) await approve(`hd-wallet-derive:42:${rootId}:${accountIndex}`, { ...createContext, operation:'derive',accountIndex });
+    const additional = await wallets.createAccounts('42', rootId, { count:2 });
+    const hierarchy = [...children.accounts,...additional.accounts];
+    assert.equal(new Set(hierarchy.map(account=>account.publicKey)).size,7);
+    assert.deepEqual(hierarchy.map(account=>account.accountIndex),[0,1,2,3,4,5,6]);
+    assert.ok(hierarchy.every(account=>String(account.hdWalletId)===String(rootId)));
+    assert.equal(String((await appDb.query('SELECT next_account_index FROM hd_wallets WHERE id=$1',[rootId])).rows[0].next_account_index),'7');
     assert.equal(children.accounts[0].publicKey, provisioned.publicKey);
     const storedRoot = (await appDb.query('SELECT mnemonic_encrypted,mnemonic_iv,mnemonic_auth_tag,custody_provider FROM hd_wallets WHERE id=$1', [rootId])).rows[0];
     assert.deepEqual(storedRoot, { mnemonic_encrypted: null, mnemonic_iv: null, mnemonic_auth_tag: null, custody_provider: 'rust-remote' });
@@ -340,6 +350,16 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await start();
     if (Date.now() < original.expiresAt * 1000) assert.deepEqual(await client.execute(grant), results[0]);
     else await assert.rejects(() => client.execute(grant));
+    for(const account of hierarchy) {
+      const context={...createContext,operation:'derive',accountIndex:account.accountIndex};
+      const reference=`hierarchy-restore:${rootId}:${account.accountIndex}`;
+      await approve(reference,context);
+      const restoredGrant=await requestAuthorization({...context,approvalReference:reference});
+      if(account.accountIndex===1) await assert.rejects(()=>client.execute(restoredGrant));
+      else assert.equal((await client.execute(restoredGrant)).publicKey,account.publicKey);
+    }
+    console.log(JSON.stringify({hdHierarchy:'passed',rootId,children:7,uniqueAddresses:7,
+      indices:[0,1,2,3,4,5,6],firstAddressIsChildZero:true,identitiesPreservedAfterRestore:true,disabledChildRemainsDisabled:true}));
     if (!liveDevnet) await exerciseCrashAndConcurrency({ directory, socketDirectory, socketPath, token,
       authorize, identity: Object.fromEntries(Object.entries(original).filter(([key]) => !['version','nonce','expiresAt'].includes(key))), client, wait,
       async crash() { const exited = once(child, 'exit'); child.kill('SIGKILL'); await exited; },
@@ -374,6 +394,22 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
       keyProvider: createEnvKeyProvider({ ENCRYPTION_KEY: '9'.repeat(64) }) });
     if (!liveDevnet) await exerciseMigrationRehearsal({ db: appDb, socketDirectory,
       snapshot: legacySnapshot, converted, client, requestAuthorization, approve });
+    if(!liveDevnet) await exerciseAuthorityRotation({client,requestAuthorization,approve,
+      identity:Object.fromEntries(Object.entries(original).filter(([key])=>!['version','nonce','expiresAt'].includes(key))),
+      issueGrant:authorize,db:authorityAdmin,
+      async rotate(next) {
+        await stop();
+        await new Promise(resolve=>authorityServer.close(resolve));
+        authorityServer=undefined;
+        authority=next;
+        authorityPublic=new PublicKey(next.publicKey.export({type:'spki',format:'der'}).subarray(-32)).toBase58();
+        authorityServer=createAuthorityServer({socketPath:authoritySocket,token:authorityToken,
+          health:async()=>{await authorityDb.query('SELECT 1');},
+          authorize:createIndependentAuthority({db:authorityDb,privateKey:authority.privateKey,rpc:authorityRpc})});
+        authorityServer.listen(authoritySocket);await once(authorityServer,'listening');
+        if(existsSync(socketPath))unlinkSync(socketPath);
+        await start();
+      }});
     // Consumed approval cannot authorize a changed message after restore.
     await assert.rejects(() => requestAuthorization({ ...approvedTransfer, message, approvalReference: 'transfer-approval-0002' }));
     await assert.rejects(() => client.execute(authorize({ ...original, nonce: randomUUID(), expiresAt: Math.floor(Date.now()/1000)+90 })));

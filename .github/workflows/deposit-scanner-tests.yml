@@ -69,7 +69,7 @@ jobs:
           path: ${{ runner.temp }}/custody-browser
           if-no-files-found: ignore
       - name: Constrained custody recovery and load
-        run: node scripts/run-constrained-custody.mjs
+        run: CUSTODY_LOAD_SECONDS=300 node scripts/run-constrained-custody.mjs
 
   nitro-signer-core:
     name: Nitro signer core (Rust)

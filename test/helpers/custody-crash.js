@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer, createConnection } from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, unlinkSync } from 'node:fs';
+import { existsSync, unlinkSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -90,22 +90,39 @@ export async function exerciseCrashAndConcurrency({ directory, socketDirectory, 
     if (process.env.RUN_SIGNER_LOAD === '1') {
       const latencies = [];
       const started = performance.now();
+      const durationSeconds = Number(process.env.CUSTODY_LOAD_SECONDS ?? 0);
+      const deadline = started + durationSeconds * 1000;
       let next = 0;
+      let nextReport = started + 30000;
+      const memorySamples = [];
+      const sampleMemory = () => {
+        if(process.env.CUSTODY_TEST_LIMITS !== '1')return;
+        memorySamples.push(Number(readFileSync('/sys/fs/cgroup/memory.current','utf8')));
+      };
+      sampleMemory();
       await Promise.all(Array.from({ length: 8 }, (_, worker) => (async () => {
-        while (next < 200) {
+        while (next < 200 || performance.now() < deadline) {
           const index = next++;
           const time = performance.now();
           await (worker % 2 ? alternate : client).execute(authorize({ ...identity, intentId: `load-test-business-intent-${index}` }));
           latencies.push(performance.now() - time);
+          if(performance.now()>=nextReport) {
+            nextReport=performance.now()+30000;sampleMemory();
+            console.log(JSON.stringify({custodyLoadProgress:true,elapsedSeconds:Math.round((performance.now()-started)/1000),completed:latencies.length}));
+          }
         }
       })()));
       const elapsedMs = performance.now() - started;
       latencies.sort((a,b) => a-b);
-      assert.equal(latencies.length, 200);
-      assert.equal((await pool.query("SELECT count(*)::int AS n FROM signer_intents WHERE intent_id LIKE 'load-test-business-intent-%'")).rows[0].n, 200);
-      console.log(JSON.stringify({ custodyLoad: 'passed', operations: 200, concurrency: 8,
-        elapsedMs: Math.round(elapsedMs), operationsPerSecond: Number((200000/elapsedMs).toFixed(2)),
-        p50Ms: Math.round(latencies[99]), p95Ms: Math.round(latencies[189]), p99Ms: Math.round(latencies[197]),
+      sampleMemory();
+      assert.equal(latencies.length, next);
+      assert.ok(latencies.length >= 200);
+      assert.ok(elapsedMs >= durationSeconds * 1000);
+      assert.equal((await pool.query("SELECT count(*)::int AS n FROM signer_intents WHERE intent_id LIKE 'load-test-business-intent-%'")).rows[0].n, latencies.length);
+      console.log(JSON.stringify({ custodyLoad: 'passed', operations: latencies.length, concurrency: 8, durationSeconds,
+        elapsedMs: Math.round(elapsedMs), operationsPerSecond: Number((latencies.length*1000/elapsedMs).toFixed(2)),
+        p50Ms: Math.round(latencies[Math.ceil(latencies.length*0.50)-1]), p95Ms: Math.round(latencies[Math.ceil(latencies.length*0.95)-1]), p99Ms: Math.round(latencies[Math.ceil(latencies.length*0.99)-1]),
+        memorySamples, memoryGrowthBytes: memorySamples.length ? memorySamples.at(-1)-memorySamples[0] : null,
         limitsEnabled: process.env.CUSTODY_TEST_LIMITS === '1', broadcasts: 0 }));
     }
     console.log(JSON.stringify({ crashRecovery: 'passed', preCommitRolledBack: true, lostCommitResponseRecovered: true,
