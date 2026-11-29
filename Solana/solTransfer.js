@@ -731,21 +731,17 @@ export async function estimateSolSweep({ fromPublicKey, toPublicKey, amountLampo
 }
 
 /**
- * Send native SOL with an externally supplied signing keypair.
- *
- * Used by the HD withdrawal flow: the caller (wallet-signer) derives or
- * decrypts the correct child key for the lifetime of the signing callback and
- * passes the keypair here. This function never loads keys from the database
- * and never logs them.
- *
- * The keypair returned by `getKeypair()` is owned by the caller; this function
- * does not zero it.
+ * Send native SOL using an external message signer or a caller-owned keypair.
+ * The message-signing path verifies the returned Ed25519 signature. Both
+ * paths persist the signed identity through onSigned before broadcasting.
+ * Callers own the lifetime and zeroization of any local signing keypair.
  *
  * @param {{
  *   fromPublicKey: string,
  *   toPublicKey: string,
  *   amountSol: string,
- *   getKeypair: () => import('@solana/web3.js').Keypair,
+ *   getKeypair?: () => import('@solana/web3.js').Keypair,
+ *   signMessage?: (message: Buffer) => Promise<{signature: Buffer}>,
  *   onSigned?: ({ signature, blockhash, lastValidBlockHeight }) => Promise<void>,
  *   commitment?: 'processed'|'confirmed'|'finalized'
  * }} options

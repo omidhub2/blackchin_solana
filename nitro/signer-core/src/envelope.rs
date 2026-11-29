@@ -3,6 +3,7 @@ use aes_gcm::{
     aead::{rand_core::RngCore, AeadInPlace, KeyInit, OsRng},
     Aes256Gcm, Nonce, Tag,
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -15,7 +16,7 @@ pub struct Envelope {
     pub iv: String,
     pub auth_tag: String,
     pub wrapped_key: String,
-    pub key_version: u32,
+    pub key_version: u64,
 }
 
 #[derive(Debug)]
@@ -32,7 +33,7 @@ pub trait KeyProvider {
     fn unwrap(&self, wrapped: &str) -> Result<Zeroizing<[u8; 32]>, EnvelopeError>;
 }
 
-pub fn key_version(wrapped: &str) -> Result<u32, EnvelopeError> {
+pub fn key_version(wrapped: &str) -> Result<u64, EnvelopeError> {
     let parts: Vec<_> = wrapped.split(':').collect();
     if parts.len() != 3
         || parts[0] != "vault"
@@ -45,8 +46,12 @@ pub fn key_version(wrapped: &str) -> Result<u32, EnvelopeError> {
     {
         return Err(EnvelopeError);
     }
-    let version: u32 = parts[1][1..].parse().map_err(|_| EnvelopeError)?;
-    if version == 0 || parts[1] != format!("v{version}") {
+    let decoded = STANDARD.decode(parts[2]).map_err(|_| EnvelopeError)?;
+    if STANDARD.encode(&decoded) != parts[2] {
+        return Err(EnvelopeError);
+    }
+    let version: u64 = parts[1][1..].parse().map_err(|_| EnvelopeError)?;
+    if version == 0 || version > 9_007_199_254_740_991 || parts[1] != format!("v{version}") {
         return Err(EnvelopeError);
     }
     Ok(version)

@@ -1,0 +1,39 @@
+[Unit]
+Description=BLACKCHIN independent approval authority
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=blackchin-authority
+Group=blackchin-authority-rpc
+WorkingDirectory=/opt/blackchin/app
+EnvironmentFile=/etc/blackchin/authority.env
+Environment=NODE_OPTIONS=--max-old-space-size=128
+ExecStart=/usr/bin/node /opt/blackchin/app/scripts/authority-server.mjs
+RuntimeDirectory=blackchin-authority
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=no
+UMask=0077
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+InaccessiblePaths=-/etc/blackchin-signer -/var/lib/blackchin-vault
+MemoryMax=256M
+TasksMax=64
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

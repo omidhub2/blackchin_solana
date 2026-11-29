@@ -591,6 +591,17 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send(result);
   });
 
+  app.post('/tenants/:tenantId/hd-wallets/:id/provision', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['recoverExisting']);
+    if (body.recoverExisting !== undefined && typeof body.recoverExisting !== 'boolean') throw badRequest('recoverExisting must be boolean');
+    const result = await services(request).tenantWallets.provisionHdWallet({
+      tenantId: parseTenantId(request.params.tenantId), hdWalletId: parseTenantId(request.params.id), recoverExisting: body.recoverExisting === true
+    });
+    reply.header('Cache-Control', 'no-store');
+    return result;
+  });
+
   app.post('/tenants/:tenantId/hd-wallets/:id/accounts', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['count']);
@@ -607,11 +618,12 @@ export async function dashboardRoutes(app) {
 
   app.patch('/tenants/:tenantId/hd-wallets/:id', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
-    rejectUnknownKeys(body, ['status']);
+    rejectUnknownKeys(body, ['status', 'approvalReference']);
     return services(request).tenantWallets.updateStatus(
       parseTenantId(request.params.tenantId),
       parseTenantId(request.params.id),
-      requireString(body.status, 'status', { max: 16 })
+      requireString(body.status, 'status', { max: 16 }),
+      { approvalReference: body.approvalReference }
     );
   });
 

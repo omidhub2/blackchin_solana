@@ -1,0 +1,25 @@
+[Unit]
+Description=BLACKCHIN signer Vault Agent
+After=network-online.target vault.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=blackchin-signer
+Group=blackchin-signer-rpc
+ExecStart=/usr/local/bin/vault agent -config=/etc/blackchin-signer/vault-agent.hcl
+RuntimeDirectory=blackchin-vault-agent
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+InaccessiblePaths=-/etc/blackchin-authority
+MemoryMax=192M
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

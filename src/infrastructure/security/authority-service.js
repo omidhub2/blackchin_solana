@@ -7,13 +7,13 @@ const GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 function deny() { throw new Error('Independent authorization rejected'); }
 
 function identity(context) {
-  if (!context || !['create', 'derive', 'sign', 'set-root-status', 'set-child-status'].includes(context.operation) || context.network !== 'devnet' ||
+  if (!context || !['create', 'derive', 'sign', 'set-root-status', 'set-child-status', 'lookup-intent'].includes(context.operation) || context.network !== 'devnet' ||
       !/^[1-9][0-9]{0,18}$/.test(context.tenantId) || !/^[1-9][0-9]{0,18}$/.test(context.hdWalletId) ||
       !Number.isSafeInteger(context.accountIndex) || context.accountIndex < 0 || context.accountIndex > 0x7fffffff) deny();
   return JSON.stringify(FIELDS.map((field) => context[field] ?? null));
 }
 
-async function checkTransfer(context, rpc, maxFee) {
+function validateTransfer(context) {
   if (typeof context.message !== 'string' || context.message.length > 2048 ||
       !Number.isSafeInteger(context.lamports) || context.lamports <= 0 ||
       typeof context.intentId !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(context.intentId)) deny();
@@ -26,8 +26,12 @@ async function checkTransfer(context, rpc, maxFee) {
       !bytes.subarray(68, 100).equals(Buffer.alloc(32)) || bytes.subarray(100, 132).equals(Buffer.alloc(32)) ||
       !bytes.subarray(132, 142).equals(Buffer.from([1, 2, 2, 0, 1, 12, 2, 0, 0, 0])) ||
       bytes.readBigUInt64LE(142) !== BigInt(context.lamports) || from.equals(to) || to.equals(Buffer.alloc(32))) deny();
+  return Message.from(bytes);
+}
+
+async function checkTransfer(context, rpc, maxFee) {
+  const parsed = validateTransfer(context);
   if (await rpc.getGenesisHash() !== GENESIS) deny();
-  const parsed = Message.from(bytes);
   if ((await rpc.isBlockhashValid(parsed.recentBlockhash, { commitment: 'confirmed' })).value !== true) deny();
   const fee = (await rpc.getFeeForMessage(parsed, 'confirmed')).value;
   if (!Number.isSafeInteger(fee) || fee < 0 || BigInt(fee) > BigInt(maxFee)) deny();
@@ -44,7 +48,7 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
     const client = await db.connect();
     try {
       await client.query('BEGIN');
-      await client.query("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'");
+      await client.query("SET LOCAL synchronous_commit=on; SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'");
       const found = await client.query(`SELECT context, max_fee_lamports, expires_at, request_hash, capability
         FROM signer_authority_approvals WHERE reference=$1 AND enabled
         AND expires_at > clock_timestamp() FOR UPDATE`, [approvalReference]);
@@ -62,6 +66,8 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
       if (context.operation === 'sign') {
         if (context.active !== undefined) deny();
         await checkTransfer(context, rpc, row.max_fee_lamports);
+      } else if (context.operation === 'lookup-intent') {
+        validateTransfer(context);
       } else if (context.message !== undefined || context.publicKey !== undefined || context.toPublicKey !== undefined ||
           context.lamports !== undefined || context.intentId !== undefined ||
           (['create', 'set-root-status'].includes(context.operation) && context.accountIndex !== 0)) deny();
@@ -72,7 +78,7 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
       if (expiresAt * 1000 <= now()) deny();
       const approved = Object.fromEntries(FIELDS.filter((field) => row.context[field] !== undefined).map((field) => [field, row.context[field]]));
       const payload = Buffer.from(JSON.stringify({ version: 1, nonce: randomUUID(), expiresAt, ...approved,
-        ...(context.operation === 'sign' ? { message: context.message } : {}) }));
+        ...(['sign', 'lookup-intent'].includes(context.operation) ? { message: context.message } : {}) }));
       const capability = { payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') };
       const updated = await client.query(`UPDATE signer_authority_approvals SET request_hash=$2, capability=$3::jsonb
         WHERE reference=$1 AND (request_hash IS NULL OR (request_hash=$2 AND context->>'operation'='derive'))`, [approvalReference, hash, JSON.stringify(capability)]);

@@ -130,7 +130,7 @@ impl Service {
             self.db = self.db_config.connect(NoTls)?;
         }
         let mut tx = self.db.transaction()?;
-        tx.batch_execute("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'")?;
+        tx.batch_execute("SET LOCAL synchronous_commit=on; SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'")?;
         tx.execute(
             "INSERT INTO signer_requests(nonce,payload_hash) VALUES($1,$2) ON CONFLICT DO NOTHING",
             &[&grant.nonce, &hash],
@@ -171,6 +171,43 @@ impl Service {
                 tx.execute("INSERT INTO signer_children(tenant_id,wallet_id,account_index,public_key) VALUES($1,$2,0,$3)",
                     &[&grant.tenant_id, &grant.hd_wallet_id, &address])?;
                 json!({"publicKey": address})
+            }
+            "lookup-intent" => {
+                if grant.active.is_some() {
+                    return reject();
+                }
+                let from = public_key(grant.public_key.as_deref().ok_or("missing sender")?)?;
+                let to = public_key(
+                    grant
+                        .to_public_key
+                        .as_deref()
+                        .ok_or("missing destination")?,
+                )?;
+                let encoded = grant.message.as_deref().ok_or("missing message")?;
+                let message = STANDARD.decode(encoded)?;
+                if STANDARD.encode(&message) != encoded {
+                    return reject();
+                }
+                validate_transfer(
+                    &message,
+                    &from,
+                    &to,
+                    grant.lamports.ok_or("missing amount")?,
+                )?;
+                let index = i64::from(grant.account_index);
+                tx.query_one("SELECT c.public_key FROM signer_children c JOIN signer_roots r ON r.tenant_id=c.tenant_id AND r.wallet_id=c.wallet_id WHERE c.tenant_id=$1 AND c.wallet_id=$2 AND c.account_index=$3 AND r.network=$4 AND c.public_key=$5",
+                    &[&grant.tenant_id, &grant.hd_wallet_id, &index, &grant.network, &grant.public_key])?;
+                let intent = grant.intent_id.as_deref().ok_or("missing intent")?;
+                let recorded = tx.query_one("SELECT r.response FROM signer_intents i JOIN signer_requests r ON r.nonce=i.nonce WHERE i.tenant_id=$1 AND i.intent_id=$2",
+                    &[&grant.tenant_id, &intent])?;
+                let response: Value = serde_json::from_str(&recorded.get::<_, String>(0))?;
+                let digest = hex::encode(Sha256::digest(&message));
+                if response["publicKey"].as_str() != grant.public_key.as_deref()
+                    || response["messageSha256"].as_str() != Some(digest.as_str())
+                {
+                    return reject();
+                }
+                response
             }
             "set-root-status" | "set-child-status" => {
                 if grant.message.is_some()
@@ -320,11 +357,20 @@ fn handle(stream: &mut UnixStream, service: &mut Service) -> Result<()> {
     let result = service.execute(&frame);
     use zeroize::Zeroize;
     frame.token.zeroize();
+    let accepted = result.is_ok();
     let response = match result {
         Ok(value) => json!({"ok": true, "result": value}),
         Err(_) => json!({"ok": false, "error": "SIGNER_REQUEST_REJECTED"}),
     };
     writeln!(stream, "{}", response)?;
+    eprintln!(
+        "{}",
+        if accepted {
+            "signer_operation_completed"
+        } else {
+            "signer_operation_rejected"
+        }
+    );
     Ok(())
 }
 
@@ -374,7 +420,9 @@ fn run() -> Result<()> {
     };
     for mut stream in listener.incoming().flatten() {
         // Request errors are deliberately sanitized and carry no secret diagnostics.
-        let _ = handle(&mut stream, &mut service);
+        if handle(&mut stream, &mut service).is_err() {
+            eprintln!("signer_transport_rejected");
+        }
     }
     Ok(())
 }

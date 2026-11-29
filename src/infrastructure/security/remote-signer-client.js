@@ -1,13 +1,7 @@
 /**
- * Fail-closed HTTP client for the BLACKCHIN Nitro Enclave signing gateway.
- *
- * This client transports public transaction data and an authorization
- * capability only. It never accepts or returns private keys, mnemonics, seeds,
- * or decrypted wallet material.
- *
- * The gateway is an EC2 parent-instance bridge to the enclave over vsock.
- * The enclave MUST independently verify the authorization JWS and transaction
- * message before deriving a child key and signing.
+ * Authenticated signer client supporting Unix socket and HTTPS transports.
+ * Requests carry public transaction context and independent authorization.
+ * Responses are bound to the request and verified with Ed25519.
  */
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { createUnixSignerClient } from './unix-signer-client.js';

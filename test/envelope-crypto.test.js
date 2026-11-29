@@ -8,7 +8,7 @@ function fakeProvider() {
   return {
     currentVersion: 1,
     async wrapKey(dek) {
-      const id = `vault:v1:${(keys.size + 1).toString(16)}`;
+      const id = `vault:v1:${Buffer.from(String(keys.size + 1)).toString('base64')}`;
       // Test-only fake wrapping. Production uses Vault Transit and never this map.
       const mask = Buffer.from(kek);
       const wrapped = Buffer.from(dek.map((byte, index) => byte ^ mask[index]));
@@ -63,4 +63,17 @@ test('envelope refuses malformed metadata and oversized plaintext', async () => 
     () => crypto.decrypt({ version: 99 }, { aad: 'test:v1' }),
     /Invalid or unsupported/
   );
+});
+
+test('envelope rejects inconsistent key versions and oversized ciphertext before unwrap', async () => {
+  const provider = fakeProvider();
+  let unwraps = 0;
+  const unwrap = provider.unwrapKey;
+  provider.unwrapKey = async (...args) => { unwraps += 1; return unwrap(...args); };
+  const cipher = createEnvelopeCrypto(provider);
+  const sealed = await cipher.encrypt('test', { aad: 'test:v1' });
+  for (const changed of [{ keyVersion: 2 }, { ciphertext: 'ab'.repeat(65537) }, { wrappedKey: 'vault:v1:ab==' }]) {
+    await assert.rejects(() => cipher.decrypt({ ...sealed, ...changed }, { aad: 'test:v1' }), /Invalid or unsupported/);
+  }
+  assert.equal(unwraps, 0);
 });

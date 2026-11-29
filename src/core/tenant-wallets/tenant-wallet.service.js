@@ -129,6 +129,7 @@ export function createTenantWalletService({
       if (remoteWalletCustody) {
         if (network !== 'devnet') throw conflict('Remote custody currently requires Devnet', 'REMOTE_NETWORK_UNSUPPORTED');
         const created = await insertRemoteHdWalletForTenant(db, tenantId, { ownerId, label, network });
+        await recordOperationalEventSafe(db, { eventType: 'wallet.provisioning', tenantId, network, hdWalletId: created.id, payload: { custodyProvider: 'rust-remote' } }, log);
         return { wallet: toHdWalletMetadata(created), recovery: null,
           provisioning: { approvalReference: `hd-wallet-create:${tenantId}:${created.id}`, operation: 'create',
             tenantId, hdWalletId: created.id, network, accountIndex: 0 } };
@@ -207,9 +208,21 @@ export function createTenantWalletService({
       const result = await remoteWalletCustody.execute({ operation: recoverExisting ? 'derive' : 'create', tenantId,
         hdWalletId: String(hdWalletId), network: wallet.network, accountIndex: 0,
         approvalReference: `${recoverExisting ? 'hd-wallet-recover' : 'hd-wallet-create'}:${tenantId}:${hdWalletId}` });
-      const updated = await db.query(`UPDATE hd_wallets SET status='active', updated_at=now()
-        WHERE tenant_id=$1 AND id=$2 AND custody_provider='rust-remote' AND status='provisioning' RETURNING id`, [tenantId, hdWalletId]);
-      if (updated.rowCount !== 1) throw conflict('Wallet provisioning state changed', 'HD_WALLET_PROVISIONING_CONFLICT');
+      const client = await db.connect();
+      try {
+        await client.query('BEGIN');
+        const updated = await client.query(`UPDATE hd_wallets SET status='active', updated_at=now()
+          WHERE tenant_id=$1 AND id=$2 AND custody_provider='rust-remote' AND status='provisioning' RETURNING id`, [tenantId, hdWalletId]);
+        if (updated.rowCount !== 1) throw conflict('Wallet provisioning state changed', 'HD_WALLET_PROVISIONING_CONFLICT');
+        await emitEvent(client, { eventType: 'wallet.created', tenantId, network: wallet.network, hdWalletId,
+          payload: { walletId: String(hdWalletId), custodyProvider: 'rust-remote', status: 'active' } });
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally { client.release(); }
+      await recordOperationalEventSafe(db, { eventType: 'wallet.created', tenantId, network: wallet.network, hdWalletId,
+        payload: { custodyProvider: 'rust-remote', recoveredExisting: recoverExisting } }, log);
       return { wallet: toHdWalletMetadata(await requireHdWallet(tenantId, hdWalletId)), publicKey: result.publicKey };
     },
 

@@ -2,7 +2,7 @@ import { createServer } from 'node:net';
 import { timingSafeEqual } from 'node:crypto';
 import { chmodSync } from 'node:fs';
 
-export function createAuthorityServer({ socketPath, token, authorize }) {
+export function createAuthorityServer({ socketPath, token, authorize, audit = () => {} }) {
   if (typeof token !== 'string' || token.length < 32) throw new TypeError('Authority transport token is required');
   const expected = Buffer.from(token);
   const server = createServer((socket) => {
@@ -27,8 +27,9 @@ export function createAuthorityServer({ socketPath, token, authorize }) {
         const supplied = Buffer.from(typeof frame.token === 'string' ? frame.token : '');
         if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new Error();
         const result = await authorize(frame.request);
+        audit('authority_grant_committed');
         socket.end(JSON.stringify({ ok: true, result }) + '\n');
-      } catch { socket.end('{"ok":false,"error":"AUTHORIZATION_REJECTED"}\n'); }
+      } catch { audit('authority_request_rejected'); socket.end('{"ok":false,"error":"AUTHORIZATION_REJECTED"}\n'); }
     });
   });
   server.maxConnections = 16;

@@ -74,6 +74,7 @@ export type OperationalEvent = {
 };
 
 export type HdWallet = {
+  custodyProvider?: 'legacy' | 'rust-remote';
   id: string;
   tenantId: string | null;
   label: string | null;

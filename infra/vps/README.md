@@ -1,0 +1,77 @@
+# Personal VPS deployment and recovery
+
+These units target Linux with 2 vCPU and 4 GB RAM. They are deployment templates. They have not been installed or load-tested on the target VPS. Build release artifacts off the VPS and install the exact verified commit under `/opt/blackchin`. Keep PostgreSQL, Vault, API, signer and authority versions pinned in the deployment manifest.
+
+## Identity and files
+
+Use separate OS users for the API, signer, authority and persistent Vault. The API needs membership only in the two RPC socket groups. The signer and authority secret directories must be mode 0700 and their secret files mode 0600. The API must have no access to the authority private key, signer database credentials or Vault token sink.
+
+Use dedicated signer and authority databases with separate owners and runtime logins. Revoke PUBLIC CONNECT on both databases and grant only their dedicated users. Configure local PostgreSQL authentication with peer mappings or SCRAM. Check `fsync=on`, `full_page_writes=on` and durable storage. The signer and authority explicitly request synchronous commits. The API may use its independently configured application database.
+
+Apply application migration 0019 first in an isolated staging database and verify existing legacy ciphertexts and ownership. This migration adds custody metadata and permits NULL mnemonic fields for remote roots. It performs no wallet conversion. Apply the separate signer and authority schema files only to their dedicated databases.
+
+Build with locked dependencies. Install `blackchin-signer-server` under `/opt/blackchin/bin`. Install the Node application and dependencies under `/opt/blackchin/app`. Adjust executable paths in the supplied units to the installed versions. Keep the installation read-only to service users.
+
+Set the signer environment file to the following values, replacing the public key and Vault hostname with verified deployment values.
+
+```ini
+SIGNER_SOCKET_PATH=/run/blackchin-signer/sign.sock
+SIGNER_TOKEN_FILE=/etc/blackchin-signer/transport-token
+SIGNER_DATABASE_CONFIG_FILE=/etc/blackchin-signer/database.conf
+SIGNER_AUTHORITY_PUBLIC_KEY=REPLACE_WITH_AUTHORITY_PUBLIC_KEY
+VAULT_ADDR=https://vault.example.invalid:8200
+VAULT_SIGNER_TOKEN_FILE=/run/blackchin-vault-agent/token
+```
+
+The authority environment file uses these paths and an independently configured Devnet RPC.
+
+```ini
+AUTHORITY_SOCKET_PATH=/run/blackchin-authority/authority.sock
+AUTHORITY_TOKEN_FILE=/etc/blackchin-authority/transport-token
+AUTHORITY_PRIVATE_KEY_FILE=/etc/blackchin-authority/signing-key.pem
+AUTHORITY_DATABASE_CONFIG_FILE=/etc/blackchin-authority/database.json
+AUTHORITY_SOLANA_RPC_URL=https://api.devnet.solana.com
+```
+
+Set the API to `WALLET_SIGNING_MODE=remote`, the two socket paths and their respective transport tokens. Preserve its other application settings. Configure approvals through a separate administrator identity using `nitro/signer-server/AUTHORITY.md`.
+
+Systemd owns the two runtime directories and removes them when their services stop. Only runtime sockets belong in those directories. Secret files and persistent state belong elsewhere. This permits a restart after a crash while the Rust service continues to refuse arbitrary path deletion. Review the runtime directory lifecycle against the systemd version installed on the VPS. [Systemd execution configuration](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#RuntimeDirectory=)
+
+The memory limits are initial budgets for the two security services. Measure API, dashboard, Vault and PostgreSQL usage under the expected workload before changing them. A service restart after an out-of-memory kill still requires transaction reconciliation.
+
+## Vault
+
+Use persistent Vault storage with TLS, protected unseal material and audit logging. The development Vault container is intended for tests. Provision a non-exportable AES-256-GCM Transit key named `blackchin-envelope`, with plaintext backup and deletion disabled. Restrict the signer AppRole policy to encrypt/decrypt on that key. Keep initialization and administrative credentials outside all application identities.
+
+The supplied Agent example renews its signer token and writes a mode-0600 sink. Configure the real AppRole credentials and rotate its SecretID under the operator's credential lifecycle. Monitor authentication and renewal failures. The Rust provider reads the sink for each request and fails closed when it is missing or invalid. Use a Vault server certificate trusted by the Rust TLS provider. [Vault Agent file sink](https://developer.hashicorp.com/vault/docs/agent-and-proxy/autoauth/sinks/file)
+
+## Backup and recovery
+
+Quiesce new wallet and signing operations before taking a coordinated recovery checkpoint. Record the deployed commit, application migration checksums, signer database position, authority database position and Vault key versions. Back up the application database, signer roots and all nonce/intent history, authority approvals and consumed capabilities, and Vault persistent storage. Encrypt backup material under an independently held recovery key and verify restore access.
+
+Test restores on an isolated host with signing and broadcasting disabled. Compare stored public keys and all derived child identities. Confirm tenant ownership, inactive wallet states, consumed approvals and signed intents. Recover every application operation whose signer intent committed before its application signature was recorded. Reconcile known signatures against the configured Devnet RPC before considering replacement signing. A matching business intent must retain its original identity.
+
+Rotate Vault keys through the operator role and verify decryption of envelopes from every retained version. For authority signing-key rotation, stop issuance, let the 120-second maximum grant window pass, reconcile pending operations, and update the authority private key and signer public key together. Preserve approval and intent histories. The current protocol trusts one authority key at a time.
+
+## Offline legacy preparation
+
+The separate `legacy-envelope` binary validates a supplied encrypted HD snapshot against every public child included in that snapshot. It accepts only the documented legacy AAD and the explicitly selected key version. Tenant assignment must be established by the operator from verified ownership records.
+
+```sh
+legacy-envelope snapshot.json legacy-keys.json
+legacy-envelope snapshot.json legacy-keys.json --seal-output converted-envelope.json
+```
+
+The legacy key file contains a `versions` object mapping version numbers to 64 hexadecimal characters and must have mode 0600. The snapshot contains `tenantId`, `hdWalletId`, `network`, `keyVersion`, `ciphertext`, `iv`, `authTag` and `children`, with each child containing `accountIndex` and `publicKey`. The tool supports Devnet HD snapshots. The default action performs validation only. Sealing uses signer Vault credentials and atomically creates a new encrypted output file without replacing existing files. Both actions report a source digest and leave databases untouched.
+
+An actual cutover remains an operator-controlled procedure. Freeze legacy signing, verify a complete snapshot and ownership map, retain encrypted backups, stage the converted envelope in an inactive signer root, verify every public identity, update application custody metadata and activate through independent approvals. Handle standalone keypairs separately because they cannot be converted into an HD derivation without changing addresses. This task has exercised only a public regression fixture and has performed no real wallet migration.
+
+## Deployment gate
+
+Before enabling a target deployment, verify service user isolation, database privileges, persistent Vault unseal/restart, Agent renewal, backup restore, authenticated dashboard access, independent approvals and real disposable Devnet transactions. Confirm no pending financial operation was duplicated after process or database failure. Local integration success does not establish these operational results on the VPS.
+
+## Devnet verification status
+
+The disposable live test is available with `RUN_SIGNER_DEVNET=1 node --test test/signer-integration.test.js`. It verifies the Devnet genesis hash before requesting 0.01 test SOL and transferring 0.001 test SOL through the independent authority and Rust signer. `DEVNET_TEST_RPC_URL` can select a verified HTTPS Devnet provider and `DEVNET_FUNDING_RPC_URL` can select its faucet-enabled Devnet endpoint. Store provider credentials outside Git.
+
+On 2026-11-29, the public Devnet RPC passed the genesis check but rejected funding with HTTP 410 because its RPC faucet is closed. No transfer was broadcast. A faucet-enabled provider or another supported funding method is required to finish this live verification. The official guide documents this public-RPC limitation. [Solana test funding guide](https://solana.com/developers/cookbook/development/airdrops-and-faucets)

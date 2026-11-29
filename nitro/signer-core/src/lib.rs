@@ -1,9 +1,8 @@
-//! BLACKCHIN's minimal Solana HD derivation and Ed25519 signing core.
+//! Solana HD derivation, Ed25519 signing and envelope cryptography.
 //!
-//! Intended to run inside the Nitro Enclave process. This crate is not an
-//! HTTP server, KMS client, vsock gateway, or authorization verifier.
-//! Those boundaries must be implemented before production use. No API
-//! returns mnemonic, seed, chain code, or private-key bytes.
+//! This library handles sensitive material inside the independent Rust signer.
+//! The signer-server crate enforces transport authentication, independent
+//! authorization, transaction policy and durable request/intent protection.
 
 pub mod envelope;
 pub mod vault;

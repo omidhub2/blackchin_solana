@@ -45,3 +45,7 @@ Sweeps require tenant-owned HD wallets and an approval reference `sweep-approval
 ## Verification boundaries
 
 The disposable integration test runs the authority service over a real Unix socket with a separate database and restricted runtime role. Its RPC checks are injected test responses. The Rust signer runs in a separate process with real Vault Transit. OS identity isolation, persistent Vault configuration, real Devnet funding and transactions, offline migration and restore drills need separate verification before deployment readiness can be claimed.
+
+## Recovering a committed signing result
+
+Authorize `lookup-intent` with the original tenant, root, index, sender, destination, amount and intent identity. Supply the original serialized message from the consumed signing capability. A fresh lookup approval returns the stored signature only when the exact message hash and registered wallet identity match. This operation performs no new signing and does not require Vault to be available. The integration test retrieves an existing signature after the original signing grant expires and after Vault is stopped.

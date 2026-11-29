@@ -241,7 +241,7 @@ export async function getScannerStatus(db) {
 
 export async function listHdWallets(db, { limit = 50, offset = 0, tenantId = null } = {}) {
   const result = await db.query(
-    `SELECT h.id, h.tenant_id, h.label, h.network, h.status, h.owner_id,
+    `SELECT h.id, h.tenant_id, h.label, h.network, h.status, h.owner_id, h.custody_provider,
             h.next_account_index, h.phrase_provisioned_at, h.created_at, h.updated_at,
             (SELECT COUNT(*)::text FROM wallet_accounts a
               WHERE a.hd_wallet_id = h.id) AS child_count
@@ -260,6 +260,7 @@ export async function listHdWallets(db, { limit = 50, offset = 0, tenantId = nul
     network: row.network,
     status: row.status,
     nextAccountIndex: Number(row.next_account_index),
+    custodyProvider: row.custody_provider ?? 'legacy',
     childCount: Number(row.child_count),
     phraseProvisioned: row.phrase_provisioned_at !== null,
     createdAt: row.created_at,

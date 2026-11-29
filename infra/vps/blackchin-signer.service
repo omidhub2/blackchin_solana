@@ -1,0 +1,40 @@
+[Unit]
+Description=BLACKCHIN independent Rust signer
+After=network-online.target postgresql.service blackchin-vault-agent.service
+Wants=network-online.target
+Requires=blackchin-vault-agent.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=blackchin-signer
+Group=blackchin-signer-rpc
+WorkingDirectory=/opt/blackchin
+EnvironmentFile=/etc/blackchin/signer.env
+ExecStart=/opt/blackchin/bin/blackchin-signer-server
+RuntimeDirectory=blackchin-signer
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=no
+UMask=0077
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+InaccessiblePaths=-/etc/blackchin-authority -/var/lib/blackchin-vault
+MemoryMax=256M
+TasksMax=64
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -53,7 +53,7 @@ export function createUnixSignerClient({ socketPath, bearerToken, timeoutMs = 50
       if (typeof result.active !== 'boolean' || result.active !== grant.active) throw rejected();
       return Object.freeze(result);
     }
-    if (grant.operation === 'sign') {
+    if (['sign', 'lookup-intent'].includes(grant.operation)) {
       const message = Buffer.from(grant.message, 'base64');
       const signature = Buffer.from(result.signature ?? '', 'base64');
       const key = createPublicKey({ format: 'der', type: 'spki', key: Buffer.concat([
