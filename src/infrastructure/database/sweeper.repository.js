@@ -11,7 +11,7 @@ export async function findSweepPolicy(db, tenantId, network) {
 
 export async function findSweepSource(db, tenantId, publicKey, network) {
   const result = await db.query(
-    `SELECT a.id, a.tenant_id, a.hd_wallet_id, a.public_key, a.network,
+    `SELECT a.id, a.tenant_id, a.hd_wallet_id, a.account_index, a.public_key, a.network,
             a.status AS account_status, h.status AS parent_status
        FROM wallet_accounts a
        INNER JOIN hd_wallets h
@@ -19,7 +19,7 @@ export async function findSweepSource(db, tenantId, publicKey, network) {
         AND h.tenant_id IS NOT DISTINCT FROM a.tenant_id
       WHERE a.public_key = $1
         AND a.tenant_id IS NOT DISTINCT FROM $2
-        AND a.network = $3
+        AND a.network = $3 AND h.network = $3
       LIMIT 1`,
     [publicKey, tenantId === null ? null : String(tenantId), network]
   );

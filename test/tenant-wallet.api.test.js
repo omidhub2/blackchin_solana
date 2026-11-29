@@ -59,6 +59,8 @@ function makeServices({ tenantId = '41', scopes } = {}) {
       calls.push(['createHdWallet', input]);
       return { wallet: { id: '901', network: 'devnet' }, recovery: { token: 'one-time' } };
     },
+    async provisionHdWallet(input) { calls.push(['provisionHdWallet', input]); return {}; },
+    async setAccountStatus(...args) { calls.push(['setAccountStatus', ...args]); return {}; },
     async getHdWallet(id, walletId) {
       calls.push(['getHdWallet', id, walletId]);
       return { id: String(walletId), tenantId: id };
@@ -176,4 +178,18 @@ test('tenant deposit monitoring is scoped to the authenticated tenant', async ()
   } finally {
     await app.close();
   }
+});
+
+test('remote provisioning uses authenticated tenant identity and validates recovery confirmation', async () => {
+  const fake = makeServices();
+  const app = await buildTenantTestServer(fake);
+  try {
+    const result = await app.inject({ method: 'POST', url: '/api/v1/tenant/hd-wallets/901/provision',
+      headers: { 'x-api-key': fake.apiKey }, payload: { recoverExisting: true } });
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(fake.calls.at(-1), ['provisionHdWallet', { tenantId: '41', hdWalletId: 901, recoverExisting: true }]);
+    const invalid = await app.inject({ method: 'POST', url: '/api/v1/tenant/hd-wallets/901/provision',
+      headers: { 'x-api-key': fake.apiKey }, payload: { recoverExisting: 'yes' } });
+    assert.equal(invalid.statusCode, 400);
+  } finally { await app.close(); }
 });

@@ -1,4 +1,11 @@
 import test from 'node:test';
+import pg from 'pg';
+import { runMigrations, loadMigrationFiles } from '../scripts/migrate.js';
+import { createTenantWalletService } from '../src/core/tenant-wallets/tenant-wallet.service.js';
+import { createEnvKeyProvider } from '../src/infrastructure/security/hd-envelope.js';
+import { createIndependentAuthority } from '../src/infrastructure/security/authority-service.js';
+import { createAuthorityServer } from '../src/infrastructure/security/authority-server.js';
+import { createAuthorityClient } from '../src/infrastructure/security/authority-client.js';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, unlinkSync, rmSync } from 'node:fs';
@@ -29,6 +36,10 @@ test('independent signer with disposable PostgreSQL, Vault, authority and Unix s
     throw new Error('Disposable service did not become ready');
   };
   let child;
+  let authorityServer;
+  let authorityDb;
+  let authorityAdmin;
+  let appDb;
   const stop = async () => {
     if (!child || child.exitCode !== null) return;
     const exited = once(child, 'exit');
@@ -64,6 +75,33 @@ test('independent signer with disposable PostgreSQL, Vault, authority and Unix s
       writeFileSync(join(directory, name), content, { mode: 0o600 });
     }
     const authority = generateKeyPairSync('ed25519');
+    docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', 'CREATE DATABASE authority_test');
+    execFileSync('docker', ['exec', '-i', pgName, 'psql', '-U', 'postgres', '-d', 'authority_test', '-v', 'ON_ERROR_STOP=1'], {
+      input: execFileSync('cat', ['nitro/signer-server/authority-schema.sql']), stdio: ['pipe', 'pipe', 'pipe']
+    });
+    docker('exec', pgName, 'psql', '-U', 'postgres', '-d', 'authority_test', '-v', 'ON_ERROR_STOP=1', '-c',
+      'CREATE ROLE authority_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT SELECT,UPDATE(request_hash,capability) ON signer_authority_approvals TO authority_runtime');
+    authorityDb = new pg.Pool({ host: socketDirectory, user: 'authority_runtime', database: 'authority_test', connectionTimeoutMillis: 3000 });
+    authorityDb.on('error', () => {});
+    authorityAdmin = new pg.Pool({ host: socketDirectory, user: 'postgres', database: 'authority_test', connectionTimeoutMillis: 3000 });
+    authorityAdmin.on('error', () => {});
+    await assert.rejects(() => authorityDb.query("INSERT INTO signer_authority_approvals(reference,context,max_fee_lamports,expires_at) VALUES('forged-approval-0001','{}',5000,now()+interval '1 minute')"), (error) => error.code === '42501');
+    const approve = (reference, context) => authorityAdmin.query(`INSERT INTO signer_authority_approvals(reference,context,max_fee_lamports,expires_at)
+      VALUES($1,$2::jsonb,5000,now()+interval '5 minutes')`, [reference, JSON.stringify(context)]);
+    const authoritySocket = join(directory, 'authority.sock');
+    const authorityToken = randomBytes(32).toString('hex');
+    let fee = 5000;
+    const authorityRpc = {
+      async getGenesisHash() { return 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'; },
+      async isBlockhashValid() { return { value: true }; },
+      async getFeeForMessage() { return { value: fee }; }
+    };
+    authorityServer = createAuthorityServer({ socketPath: authoritySocket, token: authorityToken,
+      authorize: createIndependentAuthority({ db: authorityDb, privateKey: authority.privateKey, rpc: authorityRpc }) });
+    authorityServer.listen(authoritySocket);
+    await once(authorityServer, 'listening');
+    const requestAuthorization = createAuthorityClient({ socketPath: authoritySocket, token: authorityToken });
+    const baseContext = { tenantId: '42', hdWalletId: '7', network: 'devnet', accountIndex: 0 };
     const authorityPublic = new PublicKey(authority.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32)).toBase58();
     const socketPath = join(directory, 'signer.sock');
     const start = async () => {
@@ -81,9 +119,58 @@ test('independent signer with disposable PostgreSQL, Vault, authority and Unix s
         operation: 'create', tenantId: '42', hdWalletId: '7', network: 'devnet', accountIndex: 0, ...overrides }));
       return { payload: payload.toString('base64'), signature: sign(null, payload, authority.privateKey).toString('base64') };
     };
-    const created = await client.execute(authorize());
-    const derived = await client.execute(authorize({ operation: 'derive' }));
+    await approve('root-create-approval-0001', { ...baseContext, operation: 'create' });
+    const created = await client.execute(await requestAuthorization({ ...baseContext, operation: 'create', approvalReference: 'root-create-approval-0001' }));
+    await approve('root-derive-approval-0001', { ...baseContext, operation: 'derive' });
+    const derived = await client.execute(await requestAuthorization({ ...baseContext, operation: 'derive', approvalReference: 'root-derive-approval-0001' }));
     assert.equal(created.publicKey, derived.publicKey);
+    docker('exec', pgName, 'psql', '-U', 'postgres', '-c', 'CREATE DATABASE app_test');
+    appDb = new pg.Pool({ host: socketDirectory, user: 'postgres', database: 'app_test', connectionTimeoutMillis: 3000 });
+    appDb.on('error', () => {});
+    const migrationDirectory = join(directory, 'prior-migrations');
+    mkdirSync(migrationDirectory);
+    for (const migration of await loadMigrationFiles()) {
+      if (migration.version !== '0019') writeFileSync(join(migrationDirectory, migration.filename), migration.sql);
+    }
+    await runMigrations({ pool: appDb, migrationsDir: migrationDirectory, logger: { log() {}, info() {}, error() {} } });
+    await appDb.query("INSERT INTO tenants(id,tenant_code,display_name,status) VALUES(42,'signer-integration','Signer integration','active')");
+    await appDb.query(`INSERT INTO hd_wallets(id,tenant_id,network,derivation_scheme,derivation_path_template,mnemonic_encrypted,mnemonic_iv,mnemonic_auth_tag,status)
+      VALUES(700000,42,'devnet','solana-bip44','test-path','existing-ciphertext','existing-iv','existing-tag','disabled')`);
+    await runMigrations({ pool: appDb, logger: { log() {}, info() {}, error() {} } });
+    assert.deepEqual((await appDb.query('SELECT mnemonic_encrypted,mnemonic_iv,mnemonic_auth_tag,custody_provider FROM hd_wallets WHERE id=700000')).rows[0],
+      { mnemonic_encrypted: 'existing-ciphertext', mnemonic_iv: 'existing-iv', mnemonic_auth_tag: 'existing-tag', custody_provider: 'legacy' });
+    const wallets = createTenantWalletService({ db: appDb, network: 'devnet', keyProvider: createEnvKeyProvider({ ENCRYPTION_KEY: '9'.repeat(64) }),
+      cipher: { encrypt() { throw new Error('Node must not encrypt root material'); }, decrypt() { throw new Error('Node must not decrypt root material'); } },
+      remoteWalletCustody: { async execute(context) { return client.execute(await requestAuthorization(context)); } } });
+    const reservedRoot = await wallets.createHdWallet({ tenantId: '42', label: 'Rust custody integration' });
+    assert.equal(reservedRoot.wallet.status, 'provisioning');
+    assert.equal(reservedRoot.recovery, null);
+    const rootId = reservedRoot.wallet.id;
+    const createContext = { operation: 'create', tenantId: '42', hdWalletId: rootId, network: 'devnet', accountIndex: 0 };
+    await approve(reservedRoot.provisioning.approvalReference, createContext);
+    const provisioned = await wallets.provisionHdWallet({ tenantId: '42', hdWalletId: rootId });
+    assert.equal(provisioned.wallet.status, 'active');
+    for (const accountIndex of [0,1]) await approve(`hd-wallet-derive:42:${rootId}:${accountIndex}`, { ...createContext, operation: 'derive', accountIndex });
+    const children = await wallets.createAccounts('42', rootId, { count: 2 });
+    assert.equal(children.accounts.length, 2);
+    assert.equal(children.accounts[0].publicKey, provisioned.publicKey);
+    const storedRoot = (await appDb.query('SELECT mnemonic_encrypted,mnemonic_iv,mnemonic_auth_tag,custody_provider FROM hd_wallets WHERE id=$1', [rootId])).rows[0];
+    assert.deepEqual(storedRoot, { mnemonic_encrypted: null, mnemonic_iv: null, mnemonic_auth_tag: null, custody_provider: 'rust-remote' });
+    await assert.rejects(() => wallets.revealMnemonicForSigning('42', rootId), (error) => error.code === 'LOCAL_KEY_CUSTODY_DISABLED');
+    await assert.rejects(() => wallets.consumeRecoveryPhrase({ tenantId: '42', hdWalletId: rootId, confirm: true }), (error) => error.code === 'REMOTE_RECOVERY_REQUIRED');
+    await approve('root-disable-approval-0001', { ...createContext, operation: 'set-root-status', active: false });
+    const disabled = await wallets.updateStatus('42', rootId, 'disabled', { approvalReference: 'root-disable-approval-0001' });
+    assert.equal(disabled.status, 'disabled');
+    await approve('root-disabled-probe-0001', { ...createContext, operation: 'derive' });
+    // A fresh signed grant must also fail in Rust while the root is disabled.
+    const disabledProbe = await requestAuthorization({ ...createContext, operation: 'derive', approvalReference: 'root-disabled-probe-0001' });
+    await assert.rejects(() => client.execute(disabledProbe));
+    await approve('root-enable-approval-0001', { ...createContext, operation: 'set-root-status', active: true });
+    assert.equal((await wallets.updateStatus('42', rootId, 'active', { approvalReference: 'root-enable-approval-0001' })).status, 'active');
+    await approve('child-disable-approval-0001', { ...createContext, operation: 'set-child-status', accountIndex: 1, active: false });
+    await wallets.setAccountStatus('42', children.accounts[1].publicKey, 'disabled', { approvalReference: 'child-disable-approval-0001' });
+    await approve('child-disabled-probe-0001', { ...createContext, operation: 'derive', accountIndex: 1 });
+    await assert.rejects(async () => client.execute(await requestAuthorization({ ...createContext, operation: 'derive', accountIndex: 1, approvalReference: 'child-disabled-probe-0001' })));
     const destination = Keypair.generate().publicKey;
     const tx = new Transaction({ feePayer: new PublicKey(created.publicKey), recentBlockhash: Keypair.generate().publicKey.toBase58() })
       .add(SystemProgram.transfer({ fromPubkey: new PublicKey(created.publicKey), toPubkey: destination, lamports: 42 }));
@@ -100,16 +187,20 @@ test('independent signer with disposable PostgreSQL, Vault, authority and Unix s
     const original = JSON.parse(Buffer.from(grant.payload, 'base64').toString());
     await assert.rejects(() => client.execute(authorize({ ...original, operation: 'derive', message: undefined, publicKey: undefined, lamports: undefined, toPublicKey: undefined, intentId: undefined })));
     await assert.rejects(() => client.execute(authorize({ ...original, nonce: randomUUID() })));
-    const remote = createRemoteWalletSigner({ signer: client, authorize: async (context) => {
-      const { messageSha256, ...fields } = context;
-      return authorize({ ...fields, operation: 'sign' });
-    } });
+    const approvedTransfer = { ...baseContext, operation: 'sign', publicKey: created.publicKey,
+      toPublicKey: destination.toBase58(), lamports: 42, intentId: 'withdrawal-intent-0002' };
+    await approve('transfer-approval-0002', approvedTransfer);
+    await assert.rejects(() => requestAuthorization({ ...approvedTransfer, lamports: 43, message, approvalReference: 'transfer-approval-0002' }));
+    fee = 5001;
+    await assert.rejects(() => requestAuthorization({ ...approvedTransfer, message, approvalReference: 'transfer-approval-0002' }));
+    fee = 5000;
+    const remote = createRemoteWalletSigner({ signer: client, authorize: requestAuthorization });
     let persisted;
     const sent = await sendSolWithSigner({
       fromPublicKey: created.publicKey, toPublicKey: destination.toBase58(), amountSol: '0.000000042',
       signMessage: remote.forWallet({ tenantId: '42', hdWalletId: '7', accountIndex: 0,
         publicKey: created.publicKey, network: 'devnet', toPublicKey: destination.toBase58(),
-        amountLamports: '42', intentId: 'withdrawal-intent-0002' }),
+        amountLamports: '42', intentId: 'withdrawal-intent-0002', approvalReference: 'transfer-approval-0002' }),
       getKeypair: () => { throw new Error('Remote path must not load a private key'); },
       onSigned: async ({ signature }) => { persisted = signature; },
       rpcConnection: {
@@ -138,6 +229,10 @@ test('independent signer with disposable PostgreSQL, Vault, authority and Unix s
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
   } finally {
     await stop();
+    if (authorityServer) await new Promise((resolve) => authorityServer.close(resolve));
+    await appDb?.end();
+    await authorityDb?.end();
+    await authorityAdmin?.end();
     try { docker('exec', pgName, 'chmod', '0777', '/var/run/postgresql'); } catch {}
     for (const name of [pgName, vaultName]) { try { docker('rm', '-f', name); } catch {} }
     rmSync(directory, { recursive: true, force: true });

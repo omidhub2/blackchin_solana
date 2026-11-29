@@ -72,6 +72,7 @@ function mapJob(row) {
 
 export function createSweeperService({
   db, rpc, cipher, network, commitment = 'confirmed',
+  remoteWalletSigner = null,
   signer = withSigningKey, log = () => {},
   executionEnabled = false,
   allowMainnetExecution = false
@@ -293,12 +294,11 @@ export function createSweeperService({
 
       let signaturePersisted = false;
       try {
-        const sent = await signer(db, job.source_public_key, async ({ keypair }) =>
-          rpc.sendSolWithSigner({
+        const send = (signerOptions) => rpc.sendSolWithSigner({
             fromPublicKey: job.source_public_key,
             toPublicKey: job.destination_public_key,
             amountSol: rpc.formatLamports ? rpc.formatLamports(amount) : formatLamportsLocal(amount),
-            getKeypair: () => keypair,
+            ...signerOptions,
             commitment,
             onSigned: async ({ signature }) => {
               const client = await db.connect();
@@ -329,7 +329,23 @@ export function createSweeperService({
                 client.release();
               }
             }
-          }), { cipher, deploymentNetwork: network });
+          });
+        let sent;
+        if (remoteWalletSigner) {
+          const source = await findSweepSource(db, tenantId, job.source_public_key, network);
+          if (tenantId === null || !source || source.account_status !== 'active' || source.parent_status !== 'active') {
+            throw conflict('Remote sweeping requires an active tenant HD wallet', 'SWEEP_REMOTE_WALLET_REQUIRED');
+          }
+          sent = await send({ signMessage: remoteWalletSigner.forWallet({
+            tenantId, hdWalletId: String(source.hd_wallet_id), accountIndex: Number(source.account_index),
+            publicKey: job.source_public_key, network, toPublicKey: job.destination_public_key,
+            amountLamports: amount.toString(), intentId: `sweep-job-intent:${job.id}`,
+            approvalReference: `sweep-approval-job:${job.id}`
+          }) });
+        } else {
+          sent = await signer(db, job.source_public_key,
+            ({ keypair }) => send({ getKeypair: () => keypair }), { cipher, deploymentNetwork: network });
+        }
 
         if (!signaturePersisted || sent.signature === undefined) {
           throw new Error('Sweep broadcast returned without a durably persisted signature');

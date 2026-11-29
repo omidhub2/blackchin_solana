@@ -15,6 +15,7 @@ import {
 import {
   findHdWalletByIdForTenant,
   insertHdWalletForTenant,
+  insertRemoteHdWalletForTenant,
   updateHdWalletStatusForTenant,
   storeRecoveryTokenForTenant,
   redeemRecoveryTokenForTenant,
@@ -71,7 +72,7 @@ function mapUniqueViolation(error) {
 }
 
 export function createTenantWalletService({
-  db, cipher, keyProvider, network, now = () => new Date(), log = () => {}
+  db, cipher, keyProvider, network, remoteWalletCustody = null, now = () => new Date(), log = () => {}
 }) {
   if (!db || typeof db.connect !== 'function') throw new TypeError('A database pool is required');
   if (!cipher || typeof cipher.encrypt !== 'function' || typeof cipher.decrypt !== 'function') {
@@ -85,6 +86,9 @@ export function createTenantWalletService({
   const tokenCodec = createPurposeTokenCodec(keyProvider, { now: () => now().getTime() });
 
   function decryptMnemonic(hdWallet) {
+    if (hdWallet.custodyProvider === 'rust-remote' || remoteWalletCustody) {
+      throw conflict('Wallet requires remote custody or explicit legacy migration', 'LOCAL_KEY_CUSTODY_DISABLED');
+    }
     return cipher.decrypt(
       hdWallet.mnemonicEncrypted,
       hdWallet.mnemonicIv,
@@ -122,6 +126,13 @@ export function createTenantWalletService({
   return Object.freeze({
     async createHdWallet({ tenantId, label = null, ownerId = null } = {}) {
       tenantId = assertTenantContext(tenantId);
+      if (remoteWalletCustody) {
+        if (network !== 'devnet') throw conflict('Remote custody currently requires Devnet', 'REMOTE_NETWORK_UNSUPPORTED');
+        const created = await insertRemoteHdWalletForTenant(db, tenantId, { ownerId, label, network });
+        return { wallet: toHdWalletMetadata(created), recovery: null,
+          provisioning: { approvalReference: `hd-wallet-create:${tenantId}:${created.id}`, operation: 'create',
+            tenantId, hdWalletId: created.id, network, accountIndex: 0 } };
+      }
       const mnemonic = generateHdMnemonic(256);
       const client = await db.connect();
       try {
@@ -186,6 +197,22 @@ export function createTenantWalletService({
       }
     },
 
+    async provisionHdWallet({ tenantId, hdWalletId, recoverExisting = false } = {}) {
+      tenantId = assertTenantContext(tenantId);
+      if (!remoteWalletCustody) throw conflict('Remote custody is unavailable', 'REMOTE_CUSTODY_UNAVAILABLE');
+      const wallet = await requireHdWallet(tenantId, hdWalletId);
+      if (wallet.custodyProvider !== 'rust-remote') throw conflict('Explicit legacy migration is required', 'LEGACY_MIGRATION_REQUIRED');
+      if (wallet.status === 'active') return { wallet: toHdWalletMetadata(wallet), replayed: true };
+      if (wallet.status !== 'provisioning') throw conflict('Wallet is not awaiting provisioning', 'HD_WALLET_NOT_PROVISIONING');
+      const result = await remoteWalletCustody.execute({ operation: recoverExisting ? 'derive' : 'create', tenantId,
+        hdWalletId: String(hdWalletId), network: wallet.network, accountIndex: 0,
+        approvalReference: `${recoverExisting ? 'hd-wallet-recover' : 'hd-wallet-create'}:${tenantId}:${hdWalletId}` });
+      const updated = await db.query(`UPDATE hd_wallets SET status='active', updated_at=now()
+        WHERE tenant_id=$1 AND id=$2 AND custody_provider='rust-remote' AND status='provisioning' RETURNING id`, [tenantId, hdWalletId]);
+      if (updated.rowCount !== 1) throw conflict('Wallet provisioning state changed', 'HD_WALLET_PROVISIONING_CONFLICT');
+      return { wallet: toHdWalletMetadata(await requireHdWallet(tenantId, hdWalletId)), publicKey: result.publicKey };
+    },
+
     async getHdWallet(tenantId, hdWalletId) {
       return toHdWalletMetadata(await requireHdWallet(tenantId, hdWalletId));
     },
@@ -200,6 +227,7 @@ export function createTenantWalletService({
 
     async consumeRecoveryPhrase({ tenantId, hdWalletId, token, confirm } = {}) {
       const wallet = await requireHdWallet(tenantId, hdWalletId);
+      if (wallet.custodyProvider === 'rust-remote' || remoteWalletCustody) throw conflict('Remote custody recovery uses operator-managed backups', 'REMOTE_RECOVERY_REQUIRED');
       if (confirm !== true) {
         throw conflict('Explicit confirmation is required to reveal the recovery phrase', 'CONFIRMATION_REQUIRED');
       }
@@ -220,8 +248,17 @@ export function createTenantWalletService({
       };
     },
 
-    async updateStatus(tenantId, hdWalletId, status) {
+    async updateStatus(tenantId, hdWalletId, status, { approvalReference } = {}) {
       if (!HD_WALLET_STATUSES.includes(status)) throw conflict('Invalid HD wallet status', 'INVALID_STATUS');
+      const current = await requireHdWallet(tenantId, hdWalletId);
+      if (current.custodyProvider === 'rust-remote') {
+        if (!remoteWalletCustody || !['active','disabled','archived'].includes(status) || typeof approvalReference !== 'string') {
+          throw conflict('Remote lifecycle requires an independently authorized transition', 'REMOTE_LIFECYCLE_AUTHORIZATION_REQUIRED');
+        }
+        if (status === 'active') await updateHdWalletStatusForTenant(db, tenantId, hdWalletId, status);
+        await remoteWalletCustody.execute({ operation: 'set-root-status', tenantId: String(tenantId), hdWalletId: String(hdWalletId),
+          network: current.network, accountIndex: 0, active: status === 'active', approvalReference });
+      }
       const updated = await updateHdWalletStatusForTenant(db, tenantId, hdWalletId, status);
       if (!updated) throw notFound('HD wallet was not found', 'HD_WALLET_NOT_FOUND');
       return toHdWalletMetadata(updated);
@@ -232,6 +269,14 @@ export function createTenantWalletService({
       const wallet = await requireHdWallet(tenantId, hdWalletId);
       if (wallet.status === 'archived') {
         throw conflict('HD wallet is archived and cannot be used', 'HD_WALLET_ARCHIVED');
+      }
+      if (wallet.custodyProvider === 'rust-remote') {
+        if (!remoteWalletCustody) throw conflict('Remote custody is unavailable', 'REMOTE_CUSTODY_UNAVAILABLE');
+        const stored = await findAccountAtIndexForTenant(db, tenantId, hdWalletId, accountIndex);
+        const result = stored ?? await remoteWalletCustody.execute({ operation: 'derive', tenantId: String(tenantId),
+          hdWalletId: String(hdWalletId), network: wallet.network, accountIndex,
+          approvalReference: `hd-wallet-derive:${tenantId}:${hdWalletId}:${accountIndex}` });
+        return { hdWalletId: String(hdWalletId), accountIndex, derivationPath: `m/44'/501'/${accountIndex}'/0'`, publicKey: result.publicKey };
       }
       let mnemonic = decryptMnemonic(wallet);
       let derived;
@@ -266,9 +311,16 @@ export function createTenantWalletService({
         if (hdWallet.status !== 'active') {
           throw conflict(`HD wallet is ${hdWallet.status} and cannot create new accounts`, 'HD_WALLET_NOT_ACTIVE');
         }
-        mnemonic = decryptMnemonic(hdWallet);
-        for (const accountIndex of indexes) {
-          derived.push(deriveSolanaAccount(mnemonic, accountIndex));
+        if (hdWallet.custodyProvider === 'rust-remote') {
+          if (!remoteWalletCustody) throw conflict('Remote custody is unavailable', 'REMOTE_CUSTODY_UNAVAILABLE');
+          for (const accountIndex of indexes) {
+            const result = await remoteWalletCustody.execute({ operation: 'derive', tenantId, hdWalletId: String(hdWalletId),
+              network: hdWallet.network, accountIndex, approvalReference: `hd-wallet-derive:${tenantId}:${hdWalletId}:${accountIndex}` });
+            derived.push({ publicKey: result.publicKey, accountIndex, derivationPath: `m/44'/501'/${accountIndex}'/0'` });
+          }
+        } else {
+          mnemonic = decryptMnemonic(hdWallet);
+          for (const accountIndex of indexes) derived.push(deriveSolanaAccount(mnemonic, accountIndex));
         }
         const accounts = await insertWalletAccountsForTenant(client, tenantId, derived.map((account) => ({
           hdWalletId,
@@ -358,8 +410,17 @@ export function createTenantWalletService({
       return { hdWalletId: String(hdWalletId), total, limit: normalizedLimit, offset: normalizedOffset, items };
     },
 
-    async setAccountStatus(tenantId, publicKey, status) {
+    async setAccountStatus(tenantId, publicKey, status, { approvalReference } = {}) {
       if (!ACCOUNT_STATUSES.includes(status)) throw conflict('Invalid wallet account status', 'INVALID_ACCOUNT_STATUS');
+      const account = await findAccountByPublicKeyForTenant(db, tenantId, publicKey);
+      if (!account) throw notFound('Wallet account was not found', 'WALLET_ACCOUNT_NOT_FOUND');
+      const parent = await requireHdWallet(tenantId, account.hdWalletId);
+      if (parent.custodyProvider === 'rust-remote') {
+        if (!remoteWalletCustody || typeof approvalReference !== 'string') throw conflict('Independent lifecycle approval is required', 'REMOTE_LIFECYCLE_AUTHORIZATION_REQUIRED');
+        if (status === 'active') await updateAccountStatusForTenant(db, tenantId, publicKey, status);
+        await remoteWalletCustody.execute({ operation: 'set-child-status', tenantId: String(tenantId), hdWalletId: account.hdWalletId,
+          network: account.network, accountIndex: account.accountIndex, active: status === 'active', approvalReference });
+      }
       const updated = await updateAccountStatusForTenant(db, tenantId, publicKey, status);
       if (!updated) throw notFound('Wallet account was not found', 'WALLET_ACCOUNT_NOT_FOUND');
       await recordOperationalEventSafe(db, {

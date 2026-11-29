@@ -282,7 +282,7 @@ export function createTenantWithdrawalService({
           sent = await send({ signMessage: remoteWalletSigner.forWallet({
             tenantId, hdWalletId: wallet.hdWalletId, accountIndex: wallet.accountIndex,
             publicKey: fromPublicKey, network, toPublicKey, amountLamports,
-            intentId: idempotencyKey
+            intentId: idempotencyKey, approvalReference
           }) });
         } else {
           sent = await withTenantSigningKey(db, tenantId, fromPublicKey,

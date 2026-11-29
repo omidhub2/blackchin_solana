@@ -1,3 +1,4 @@
+import { assertLocalCustodyAllowed } from '../../infrastructure/security/custody-mode.js';
 import { conflict, notFound } from '../errors.js';
 import { deriveSolanaAccount, validateAccountIndex } from '../../blockchain/solana/hd/derivation.js';
 import {
@@ -222,6 +223,7 @@ export function createChildWalletService({ db }) {
     },
 
     async setAccountStatus(publicKey, status) {
+      assertLocalCustodyAllowed();
       if (!ACCOUNT_STATUSES.includes(status)) {
         throw conflict('Invalid wallet account status', 'INVALID_ACCOUNT_STATUS');
       }

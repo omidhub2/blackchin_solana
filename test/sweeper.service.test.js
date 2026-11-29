@@ -6,9 +6,9 @@ const SOURCE = '11111111111111111111111111111111';
 const DESTINATION = 'Stake11111111111111111111111111111111111111';
 const SIGNATURE = '5'.repeat(88);
 
-function harness({ balance = '100000', executionEnabled = true, failLedger = false } = {}) {
+function harness({ balance = '100000', executionEnabled = true, failLedger = false, tenantId = null, remoteWalletSigner = null } = {}) {
   const policy = {
-    id: '3', tenant_id: null, network: 'devnet',
+    id: '3', tenant_id: tenantId, network: 'devnet',
     destination_public_key: DESTINATION, enabled: true,
     execution_enabled: executionEnabled, funding_enabled: false,
     min_sol_sweep_lamports: '1000', retain_lamports: '10000',
@@ -16,7 +16,7 @@ function harness({ balance = '100000', executionEnabled = true, failLedger = fal
     policy_version: '1'
   };
   const source = {
-    id: '9', tenant_id: null, hd_wallet_id: '2',
+    id: '9', tenant_id: tenantId, hd_wallet_id: '2', account_index: 0,
     public_key: SOURCE, network: 'devnet',
     account_status: 'active', parent_status: 'active'
   };
@@ -156,7 +156,7 @@ function harness({ balance = '100000', executionEnabled = true, failLedger = fal
   const signer = async (_db, _publicKey, callback) => callback({ keypair: { publicKey: SOURCE } });
   const service = createSweeperService({
     db, rpc, network: 'devnet', commitment: 'confirmed',
-    signer, cipher: {}, executionEnabled: true, log(event, meta) { logs.push({ event, meta }); }
+    signer, remoteWalletSigner, cipher: {}, executionEnabled: true, log(event, meta) { logs.push({ event, meta }); }
   });
   return { service, rpc, policy, jobs, events, ledger, calls, logs };
 }
@@ -314,4 +314,25 @@ test('rejects automatic funding requests because child-wallet top-ups are disabl
     }),
     (error) => error.code === 'SWEEP_FUNDING_UNAVAILABLE'
   );
+});
+
+test('remote sweep binds its approval and intent and propagates authority failure without local signing', async () => {
+  const failure = new Error('authority unavailable');
+  const h = harness({ tenantId: '42', remoteWalletSigner: {
+    forWallet(context) {
+      assert.equal(context.tenantId, '42');
+      assert.equal(context.hdWalletId, '2');
+      assert.equal(context.accountIndex, 0);
+      assert.equal(context.intentId, 'sweep-job-intent:41');
+      assert.equal(context.approvalReference, 'sweep-approval-job:41');
+      return async () => { throw failure; };
+    }
+  } });
+  await h.service.planSolSweep({ tenantId: '42', sourcePublicKey: SOURCE });
+  h.rpc.sendSolWithSigner = async (options) => {
+    assert.equal(options.getKeypair, undefined);
+    return options.signMessage(Buffer.from('public message'));
+  };
+  await assert.rejects(() => h.service.executeSolSweep({ tenantId: '42', jobId: '41' }), (error) => error === failure);
+  assert.equal(h.calls.some((call) => call.action === 'broadcast'), false);
 });

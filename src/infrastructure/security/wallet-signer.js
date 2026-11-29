@@ -119,6 +119,9 @@ export async function loadSigningKeypairLocked(
   { publicKey, deploymentNetwork, tenantId = null },
   { cipher = getDefaultCipher() } = {}
 ) {
+  if (process.env.WALLET_SIGNING_MODE === 'remote') {
+    throw new AppError('Remote custody requires independent transaction signing', 503, 'LOCAL_KEY_CUSTODY_DISABLED');
+  }
   const account = tenantId === null
     ? await findAccountByPublicKey(db, publicKey)
     : await findAccountByPublicKeyForTenant(db, tenantId, publicKey);

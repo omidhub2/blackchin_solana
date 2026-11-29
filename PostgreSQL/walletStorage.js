@@ -1,3 +1,4 @@
+import { assertLocalCustodyAllowed } from '../src/infrastructure/security/custody-mode.js';
 import pg from 'pg';
 import path from 'node:path';
 import dotenv from 'dotenv';
@@ -424,6 +425,7 @@ export async function disconnectPostgres() {
 // ============================================================
 
 export async function saveWallet(wallet) {
+      assertLocalCustodyAllowed();
   validateWallet(wallet);
   assertPoolOpen();
 
@@ -489,6 +491,7 @@ export async function saveWallet(wallet) {
 // ============================================================
 
 export async function loadWallet(index = 0) {
+      assertLocalCustodyAllowed();
   if (!Number.isSafeInteger(index) || index < 0) {
     throw new Error('Wallet index must be a non-negative safe integer');
   }
@@ -762,6 +765,7 @@ export async function getWalletSolBalance(
  * } | null>}
  */
 export async function loadWalletByPublicKey(publicKey) {
+      assertLocalCustodyAllowed();
   // Validate Base58 syntax and decoded 32-byte public-key length first.
   validatePublicKey(publicKey);
   assertPoolOpen();

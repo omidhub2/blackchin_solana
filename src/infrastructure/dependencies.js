@@ -4,6 +4,7 @@
  * Everything the HD services need (pool, cipher, network, RPC functions) is
  * injected so unit tests can run without PostgreSQL or Solana RPC.
  */
+import { createConfiguredRemoteSigning } from './security/configured-remote-signing.js';
 import { PublicKey } from '@solana/web3.js';
 
 import { connection, solanaNetwork, commitment as defaultCommitment } from '../../config/connection.js';
@@ -53,6 +54,7 @@ let cachedDefaults;
 export function getDefaultDependencies() {
   if (!cachedDefaults) {
     cachedDefaults = Object.freeze({
+      ...createConfiguredRemoteSigning(),
       db: pool,
       pool,
       cipher: getDefaultCipher(),

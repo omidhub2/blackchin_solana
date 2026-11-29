@@ -73,6 +73,18 @@ export async function tenantWalletRoutes(app) {
     return reply.code(201).send(result);
   });
 
+  app.post('/hd-wallets/:id/provision', {
+    preHandler: [requireTenantScope('wallets:write'), createLimiter]
+  }, async (request, reply) => {
+    const id = parsePositiveId(request.params.id, 'id');
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['recoverExisting']);
+    if (body.recoverExisting !== undefined) requireBoolean(body.recoverExisting, 'recoverExisting');
+    const result = await services(request).provisionHdWallet({ tenantId: tenantId(request), hdWalletId: id, recoverExisting: body.recoverExisting === true });
+    reply.header('Cache-Control', 'no-store');
+    return result;
+  });
+
   app.get('/hd-wallets/:id', {
     preHandler: requireTenantScope('wallets:read')
   }, async (request) => {
@@ -85,10 +97,10 @@ export async function tenantWalletRoutes(app) {
   }, async (request) => {
     const id = parsePositiveId(request.params.id, 'id');
     const body = requireObject(request.body ?? {}, 'body');
-    rejectUnknownKeys(body, ['status']);
+    rejectUnknownKeys(body, ['status', 'approvalReference']);
     const status = requireString(body.status, 'status', { max: 16 });
     if (!STATUS_VALUES.includes(status)) throw badRequest('status must be active, disabled or archived');
-    return services(request).updateStatus(tenantId(request), id, status);
+    return services(request).updateStatus(tenantId(request), id, status, { approvalReference: body.approvalReference });
   });
 
   app.post('/hd-wallets/:id/recovery-phrase/consume', {
@@ -141,6 +153,17 @@ export async function tenantWalletRoutes(app) {
     const index = requireSafeInteger(parsed, 'accountIndex', { min: 0, max: 2_147_483_647 });
     return services(request).getAccountAtIndex(tenantId(request), id, index);
   });
+  app.patch('/accounts/:publicKey/status', {
+    preHandler: requireTenantScope('wallets:write')
+  }, async (request) => {
+    const publicKey = requirePublicKey(request.params.publicKey, 'publicKey');
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['status', 'approvalReference']);
+    const status = requireString(body.status, 'status', { max: 16 });
+    if (!STATUS_VALUES.includes(status)) throw badRequest('status must be active, disabled or archived');
+    return services(request).setAccountStatus(tenantId(request), publicKey, status, { approvalReference: body.approvalReference });
+  });
+
   app.post('/withdrawal-approvals', {
     preHandler: [requireTenantScope('withdrawals:approve'), requireTenantScope('withdrawals:submit'), withdrawalApprovalLimiter]
   }, async (request, reply) => {

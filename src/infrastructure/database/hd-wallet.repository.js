@@ -7,6 +7,7 @@
 
 const HD_WALLET_COLUMNS = `
   id,
+  custody_provider,
   owner_id,
   label,
   network,
@@ -31,6 +32,7 @@ function mapHdWallet(row) {
   if (!row) return null;
 
   return {
+    custodyProvider: row.custody_provider ?? 'legacy',
     id: String(row.id),
     ownerId: row.owner_id,
     label: row.label,
@@ -326,6 +328,7 @@ export function toHdWalletMetadata(hdWallet) {
   if (!hdWallet) return null;
 
   return {
+    custodyProvider: hdWallet.custodyProvider ?? 'legacy',
     id: hdWallet.id,
     ownerId: hdWallet.ownerId,
     label: hdWallet.label,

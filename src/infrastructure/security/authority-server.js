@@ -1,0 +1,37 @@
+import { createServer } from 'node:net';
+import { timingSafeEqual } from 'node:crypto';
+import { chmodSync } from 'node:fs';
+
+export function createAuthorityServer({ socketPath, token, authorize }) {
+  if (typeof token !== 'string' || token.length < 32) throw new TypeError('Authority transport token is required');
+  const expected = Buffer.from(token);
+  const server = createServer((socket) => {
+    const chunks = [];
+    let size = 0;
+    let received = false;
+    const timer = setTimeout(() => socket.destroy(), 10000);
+    socket.on('error', () => {});
+    socket.on('close', () => clearTimeout(timer));
+    socket.on('data', async (chunk) => {
+      if (received) return socket.destroy();
+      size += chunk.length;
+      if (size > 32768) return socket.destroy();
+      chunks.push(chunk);
+      if (!chunk.includes(10)) return;
+      received = true;
+      socket.pause();
+      try {
+        const bytes = Buffer.concat(chunks);
+        if (bytes.at(-1) !== 10 || bytes.subarray(0, -1).includes(10)) throw new Error();
+        const frame = JSON.parse(bytes.toString('utf8'));
+        const supplied = Buffer.from(typeof frame.token === 'string' ? frame.token : '');
+        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new Error();
+        const result = await authorize(frame.request);
+        socket.end(JSON.stringify({ ok: true, result }) + '\n');
+      } catch { socket.end('{"ok":false,"error":"AUTHORIZATION_REJECTED"}\n'); }
+    });
+  });
+  server.maxConnections = 16;
+  server.on('listening', () => chmodSync(socketPath, 0o660));
+  return server;
+}

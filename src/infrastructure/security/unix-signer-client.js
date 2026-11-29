@@ -49,6 +49,10 @@ export function createUnixSignerClient({ socketPath, bearerToken, timeoutMs = 50
       });
       socket.on('close', () => { if (!complete) fail(); });
     });
+    if (['set-root-status', 'set-child-status'].includes(grant.operation)) {
+      if (typeof result.active !== 'boolean' || result.active !== grant.active) throw rejected();
+      return Object.freeze(result);
+    }
     if (grant.operation === 'sign') {
       const message = Buffer.from(grant.message, 'base64');
       const signature = Buffer.from(result.signature ?? '', 'base64');

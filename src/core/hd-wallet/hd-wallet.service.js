@@ -1,3 +1,4 @@
+import { assertLocalCustodyAllowed } from '../../infrastructure/security/custody-mode.js';
 /**
  * HD root (master wallet) service.
  *
@@ -101,6 +102,7 @@ export function createHdWalletService({
      * @param {{ label?: string|null, ownerId?: string|null }} [input]
      */
     async createHdWallet({ label = null, ownerId = null } = {}) {
+      assertLocalCustodyAllowed();
       const mnemonic = generateHdMnemonic(256);
       const client = await db.connect();
 
@@ -181,6 +183,7 @@ export function createHdWalletService({
      * Never serialize the result to an API response.
      */
     async revealMnemonicForSigning(hdWalletId) {
+      assertLocalCustodyAllowed();
       const hdWallet = await requireHdWallet(hdWalletId);
 
       if (hdWallet.status === 'archived') {
@@ -203,6 +206,7 @@ export function createHdWalletService({
      * Succeeds exactly once per HD root, then the token is dead for good.
      */
     async consumeRecoveryPhrase({ hdWalletId, token, confirm }) {
+      assertLocalCustodyAllowed();
       const hdWallet = await requireHdWallet(hdWalletId);
 
       if (confirm !== true) {
@@ -250,6 +254,7 @@ export function createHdWalletService({
     },
 
     async updateStatus(hdWalletId, status) {
+      assertLocalCustodyAllowed();
       if (!HD_WALLET_STATUSES.includes(status)) {
         throw conflict('Invalid HD wallet status', 'INVALID_STATUS');
       }

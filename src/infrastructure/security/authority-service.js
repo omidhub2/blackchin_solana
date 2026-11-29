@@ -1,0 +1,87 @@
+import { createHash, randomUUID, sign } from 'node:crypto';
+import { Message, PublicKey } from '@solana/web3.js';
+
+const FIELDS = ['operation', 'tenantId', 'hdWalletId', 'network', 'accountIndex', 'publicKey', 'toPublicKey', 'lamports', 'intentId', 'active'];
+const GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+
+function deny() { throw new Error('Independent authorization rejected'); }
+
+function identity(context) {
+  if (!context || !['create', 'derive', 'sign', 'set-root-status', 'set-child-status'].includes(context.operation) || context.network !== 'devnet' ||
+      !/^[1-9][0-9]{0,18}$/.test(context.tenantId) || !/^[1-9][0-9]{0,18}$/.test(context.hdWalletId) ||
+      !Number.isSafeInteger(context.accountIndex) || context.accountIndex < 0 || context.accountIndex > 0x7fffffff) deny();
+  return JSON.stringify(FIELDS.map((field) => context[field] ?? null));
+}
+
+async function checkTransfer(context, rpc, maxFee) {
+  if (typeof context.message !== 'string' || context.message.length > 2048 ||
+      !Number.isSafeInteger(context.lamports) || context.lamports <= 0 ||
+      typeof context.intentId !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(context.intentId)) deny();
+  const bytes = Buffer.from(context.message, 'base64');
+  const from = new PublicKey(context.publicKey).toBuffer();
+  const to = new PublicKey(context.toPublicKey).toBuffer();
+  if (bytes.toString('base64') !== context.message || bytes.length !== 150 ||
+      !bytes.subarray(0, 4).equals(Buffer.from([1, 0, 1, 3])) ||
+      !bytes.subarray(4, 36).equals(from) || !bytes.subarray(36, 68).equals(to) ||
+      !bytes.subarray(68, 100).equals(Buffer.alloc(32)) || bytes.subarray(100, 132).equals(Buffer.alloc(32)) ||
+      !bytes.subarray(132, 142).equals(Buffer.from([1, 2, 2, 0, 1, 12, 2, 0, 0, 0])) ||
+      bytes.readBigUInt64LE(142) !== BigInt(context.lamports) || from.equals(to) || to.equals(Buffer.alloc(32))) deny();
+  if (await rpc.getGenesisHash() !== GENESIS) deny();
+  const parsed = Message.from(bytes);
+  if ((await rpc.isBlockhashValid(parsed.recentBlockhash, { commitment: 'confirmed' })).value !== true) deny();
+  const fee = (await rpc.getFeeForMessage(parsed, 'confirmed')).value;
+  if (!Number.isSafeInteger(fee) || fee < 0 || BigInt(fee) > BigInt(maxFee)) deny();
+}
+
+/** Approval records are written by a separate trusted control-plane identity.
+ * The API supplies only a reference and public request context. */
+export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now() }) {
+  if (privateKey?.asymmetricKeyType !== 'ed25519') throw new TypeError('An Ed25519 authority key is required');
+  return async function authorize({ approvalReference, context }) {
+    if (typeof approvalReference !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(approvalReference)) deny();
+    const requestedIdentity = identity(context);
+    const hash = createHash('sha256').update(requestedIdentity).update('\n').update(context.message ?? '').digest('hex');
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'");
+      const found = await client.query(`SELECT context, max_fee_lamports, expires_at, request_hash, capability
+        FROM signer_authority_approvals WHERE reference=$1 AND enabled
+        AND expires_at > clock_timestamp() FOR UPDATE`, [approvalReference]);
+      const row = found.rows[0];
+      if (!row || identity(row.context) !== requestedIdentity) deny();
+      if (row.request_hash) {
+        if (row.request_hash !== hash || !row.capability) deny();
+        const grant = JSON.parse(Buffer.from(row.capability.payload, 'base64').toString('utf8'));
+        if (grant.expiresAt * 1000 > now()) {
+          await client.query('COMMIT');
+          return row.capability;
+        }
+        if (context.operation !== 'derive') deny();
+      }
+      if (context.operation === 'sign') {
+        if (context.active !== undefined) deny();
+        await checkTransfer(context, rpc, row.max_fee_lamports);
+      } else if (context.message !== undefined || context.publicKey !== undefined || context.toPublicKey !== undefined ||
+          context.lamports !== undefined || context.intentId !== undefined ||
+          (['create', 'set-root-status'].includes(context.operation) && context.accountIndex !== 0)) deny();
+      if (context.operation.startsWith('set-')) {
+        if (typeof context.active !== 'boolean') deny();
+      } else if (context.active !== undefined) deny();
+      const expiresAt = Math.min(Math.floor(now() / 1000) + 90, Math.floor(new Date(row.expires_at).getTime() / 1000));
+      if (expiresAt * 1000 <= now()) deny();
+      const approved = Object.fromEntries(FIELDS.filter((field) => row.context[field] !== undefined).map((field) => [field, row.context[field]]));
+      const payload = Buffer.from(JSON.stringify({ version: 1, nonce: randomUUID(), expiresAt, ...approved,
+        ...(context.operation === 'sign' ? { message: context.message } : {}) }));
+      const capability = { payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') };
+      const updated = await client.query(`UPDATE signer_authority_approvals SET request_hash=$2, capability=$3::jsonb
+        WHERE reference=$1 AND (request_hash IS NULL OR (request_hash=$2 AND context->>'operation'='derive'))`, [approvalReference, hash, JSON.stringify(capability)]);
+      if (updated.rowCount !== 1) deny();
+      await client.query('COMMIT');
+      return capability;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw new Error('Independent authorization rejected');
+    } finally { client.release(); }
+  };
+}

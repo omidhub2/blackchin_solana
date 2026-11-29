@@ -21,6 +21,7 @@ function assertTenantId(tenantId) {
 function mapTenantHdWallet(row) {
   if (!row) return null;
   return {
+    custodyProvider: row.custody_provider ?? 'legacy',
     id: String(row.id), ownerId: row.owner_id, label: row.label, network: row.network,
     derivationScheme: row.derivation_scheme, derivationPathTemplate: row.derivation_path_template,
     nextAccountIndex: Number(row.next_account_index), status: row.status,
@@ -36,7 +37,7 @@ function mapTenantHdWallet(row) {
 export async function findHdWalletByIdForTenant(db, tenantId, hdWalletId) {
   const tenant = assertTenantId(tenantId);
   const result = await db.query(
-    `SELECT id, owner_id, label, network, derivation_scheme,
+    `SELECT id, custody_provider, owner_id, label, network, derivation_scheme,
             derivation_path_template, mnemonic_encrypted, mnemonic_iv,
             mnemonic_auth_tag, encryption_key_version, next_account_index,
             status, phrase_provisioned_at, recovery_token_hash,
@@ -142,7 +143,7 @@ export async function updateAccountStatusForTenant(db, tenantId, publicKey, stat
 
 
 const HD_WALLET_COLUMNS = `
-  id, owner_id, label, network, derivation_scheme, derivation_path_template,
+  id, custody_provider, owner_id, label, network, derivation_scheme, derivation_path_template,
   mnemonic_encrypted, mnemonic_iv, mnemonic_auth_tag, encryption_key_version,
   next_account_index, status, phrase_provisioned_at, recovery_token_hash,
   recovery_token_expires_at, created_at, updated_at
@@ -397,4 +398,12 @@ export async function resolveDepositWalletForTenant(db, tenantId, publicKey) {
     derivationPath: null,
     tenantId: tenant
   };
+}
+
+export async function insertRemoteHdWalletForTenant(db, tenantId, { ownerId, label, network }) {
+  const result = await db.query(`INSERT INTO hd_wallets
+    (tenant_id,owner_id,label,network,derivation_scheme,derivation_path_template,custody_provider,status)
+    VALUES($1,$2,$3,$4,'solana-bip44',$5,'rust-remote','provisioning') RETURNING ${HD_WALLET_COLUMNS}`,
+    [assertTenantId(tenantId), ownerId, label, network, "m/44'/501'/{account}'/0'"]);
+  return mapTenantHdWallet(result.rows[0]);
 }

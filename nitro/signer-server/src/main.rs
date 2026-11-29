@@ -54,6 +54,7 @@ struct Grant {
     to_public_key: Option<String>,
     lamports: Option<u64>,
     intent_id: Option<String>,
+    active: Option<bool>,
 }
 
 struct Service {
@@ -154,6 +155,7 @@ impl Service {
                     || grant.to_public_key.is_some()
                     || grant.lamports.is_some()
                     || grant.intent_id.is_some()
+                    || grant.active.is_some()
                 {
                     return reject();
                 }
@@ -170,6 +172,32 @@ impl Service {
                     &[&grant.tenant_id, &grant.hd_wallet_id, &address])?;
                 json!({"publicKey": address})
             }
+            "set-root-status" | "set-child-status" => {
+                if grant.message.is_some()
+                    || grant.public_key.is_some()
+                    || grant.to_public_key.is_some()
+                    || grant.lamports.is_some()
+                    || grant.intent_id.is_some()
+                {
+                    return reject();
+                }
+                let active = grant.active.ok_or("missing lifecycle status")?;
+                let changed = if grant.operation == "set-root-status" {
+                    if grant.account_index != 0 {
+                        return reject();
+                    }
+                    tx.execute("UPDATE signer_roots SET active=$4 WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &grant.network, &active])?
+                } else {
+                    let index = i64::from(grant.account_index);
+                    tx.execute("UPDATE signer_children c SET active=$4 FROM signer_roots r WHERE c.tenant_id=$1 AND c.wallet_id=$2 AND c.account_index=$3 AND r.tenant_id=c.tenant_id AND r.wallet_id=c.wallet_id AND r.network=$5",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &index, &active, &grant.network])?
+                };
+                if changed != 1 {
+                    return reject();
+                }
+                json!({"active": active})
+            }
             "derive" | "sign" => {
                 let row = tx.query_one("SELECT envelope::text FROM signer_roots WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3 AND active FOR SHARE",
                     &[&grant.tenant_id, &grant.hd_wallet_id, &grant.network])?;
@@ -181,6 +209,7 @@ impl Service {
                         || grant.to_public_key.is_some()
                         || grant.lamports.is_some()
                         || grant.intent_id.is_some()
+                        || grant.active.is_some()
                     {
                         return reject();
                     }
@@ -196,6 +225,9 @@ impl Service {
                     }
                     json!({"publicKey": address})
                 } else {
+                    if grant.active.is_some() {
+                        return reject();
+                    }
                     let from = public_key(grant.public_key.as_deref().ok_or("missing sender")?)?;
                     let to = public_key(
                         grant

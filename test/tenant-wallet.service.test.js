@@ -145,7 +145,8 @@ test('tenant account status change records the correct parent HD wallet audit re
   const db = {
     async query(sql, values = []) {
       calls.push({ sql, values });
-      if (sql.includes('UPDATE wallet_accounts')) {
+      if (sql.includes('FROM hd_wallets')) return { rows: [{ id: '101', custody_provider: 'legacy', status: 'active', network: 'devnet' }], rowCount: 1 };
+      if (sql.includes('UPDATE wallet_accounts') || sql.includes('FROM wallet_accounts')) {
         return {
           rows: [{
             id: '77', hd_wallet_id: '101', public_key: '11111111111111111111111111111111',

@@ -1,3 +1,4 @@
+import { assertLocalCustodyAllowed } from '../src/infrastructure/security/custody-mode.js';
 import { Keypair } from '@solana/web3.js';
 import { saveWallet } from './walletStorage.js';
 
@@ -20,6 +21,7 @@ import { saveWallet } from './walletStorage.js';
  * }>}
  */
 export async function createAndSaveWallet() {
+      assertLocalCustodyAllowed();
   console.log('[WALLET] Generating a new Solana keypair...');
 
   try {

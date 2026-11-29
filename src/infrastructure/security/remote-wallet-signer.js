@@ -5,9 +5,10 @@ export function createRemoteWalletSigner({ signer, authorize }) {
     throw new TypeError('Remote signer and independent authorization provider are required');
   }
   return Object.freeze({
-    forWallet({ tenantId, hdWalletId, accountIndex, publicKey, network, toPublicKey, amountLamports, intentId }) {
+    forWallet({ tenantId, hdWalletId, accountIndex, publicKey, network, toPublicKey, amountLamports, intentId, approvalReference }) {
       return async (message) => {
         const context = {
+          operation: 'sign', approvalReference,
           tenantId: String(tenantId), hdWalletId: String(hdWalletId), accountIndex,
           publicKey, network, toPublicKey, lamports: Number(amountLamports), intentId,
           message: message.toString('base64'),
