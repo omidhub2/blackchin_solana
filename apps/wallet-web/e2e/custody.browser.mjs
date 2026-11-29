@@ -41,6 +41,10 @@ try{
     mkdirSync(process.env.CUSTODY_BROWSER_ARTIFACT_DIR,{recursive:true});
     await page.screenshot({path:join(process.env.CUSTODY_BROWSER_ARTIFACT_DIR,'custody-desktop.png'),fullPage:true});
   }
+  await page.goto('http://127.0.0.1:3001/webhooks');
+  await expect(page.getByText('Not running — registering a destination does not start delivery',{exact:true})).toBeVisible();
+  if(process.env.CUSTODY_BROWSER_ARTIFACT_DIR)await page.screenshot({path:join(process.env.CUSTODY_BROWSER_ARTIFACT_DIR,'webhook-status.png'),fullPage:true});
+  await page.goto('http://127.0.0.1:3001/hd-wallets');
   await page.getByRole('button',{name:'FA',exact:true}).click();
   await expect(page.locator('html')).toHaveAttribute('dir','rtl');
   await page.setViewportSize({width:390,height:844});
