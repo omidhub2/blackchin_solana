@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { startPersistentTestVault, exerciseRecovery } from './helpers/custody-recovery.js';
 import { exerciseFinancialFlow } from './helpers/financial-flow.js';
 import { fundDisposableDevnetWallet } from './tools/fund-devnet-wallet.mjs';
 import pg from 'pg';
@@ -36,7 +37,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
   chmodSync(socketDirectory, 0o777);
   const suffix = randomUUID();
   const pgName = `blackchin-pg-${suffix}`;
-  const vaultName = `blackchin-vault-${suffix}`;
+  let vaultName = `blackchin-vault-${suffix}`;
+  const vaultContainers = [vaultName];
   const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
   const wait = async (check) => {
     for (let i = 0; i < 100; i++) {
@@ -63,12 +65,9 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await wait(() => docker('exec', pgName, 'cat', '/proc/1/comm') === 'postgres' && docker('exec', pgName, 'pg_isready', '-U', 'postgres').includes('accepting connections'));
     const schema = execFileSync('cat', ['nitro/signer-server/schema.sql']);
     execFileSync('docker', ['exec', '-i', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'], { input: schema, stdio: ['pipe', 'pipe', 'pipe'] });
-    const rootToken = randomBytes(32).toString('hex');
-    docker('run', '-d', '--name', vaultName, '-p', '127.0.0.1::8200', 'hashicorp/vault:1.20',
-      'server', '-dev', '-dev-listen-address=0.0.0.0:8200', `-dev-root-token-id=${rootToken}`);
-    const port = docker('port', vaultName, '8200/tcp').split(':').at(-1);
-    const address = `http://127.0.0.1:${port}`;
-    await wait(async () => (await fetch(`${address}/v1/sys/health`)).ok);
+    const persistentVault = await startPersistentTestVault({ docker, name: vaultName, wait });
+    const { rootToken, unsealKey } = persistentVault;
+    let address = persistentVault.address;
     async function vault(path, body) {
       const response = await fetch(`${address}/v1/${path}`, { method: 'POST', headers: {
         'X-Vault-Token': rootToken, 'Content-Type': 'application/json'
@@ -296,20 +295,41 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     const sent = await exerciseFinancialFlow({ db: appDb, liveRpc, source: created.publicKey, destination: destination.toBase58(),
       remote, approve, fundingSignature: financialFundingSignature, amountLamports: transferLamports });
     if (liveRpc) console.log(JSON.stringify({ devnetTransferSignature: sent.signature, from: created.publicKey, to: destination.toBase58(), amountLamports: String(transferLamports) }));
+    // Quiesce all writers before the coordinated recovery checkpoint.
     await stop();
+    await new Promise((resolve) => authorityServer.close(resolve));
+    authorityServer = undefined;
+    await appDb.end();
+    await authorityDb.end();
+    await authorityAdmin.end();
+    const restored = await exerciseRecovery({ docker, pgName, vaultName, vaultContainers, rootToken, unsealKey,
+      directory, socketDirectory, wait });
+    address = restored.address;
+    vaultName = restored.vaultName;
+    appDb = restored.appDb;
+    authorityDb = restored.authorityDb;
+    authorityAdmin = restored.authorityAdmin;
+    writeFileSync(join(directory, 'database'), `host=${socketDirectory} user=postgres dbname=signer_restored connect_timeout=3`, { mode: 0o600 });
+    authorityServer = createAuthorityServer({ socketPath: authoritySocket, token: authorityToken,
+      authorize: createIndependentAuthority({ db: authorityDb, privateKey: authority.privateKey, rpc: authorityRpc }) });
+    authorityServer.listen(authoritySocket);
+    await once(authorityServer, 'listening');
     // This socket belongs to the disposable child that has just exited.
     unlinkSync(socketPath);
     await start();
     if (Date.now() < original.expiresAt * 1000) assert.deepEqual(await client.execute(grant), results[0]);
     else await assert.rejects(() => client.execute(grant));
-    docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=false WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
+    docker('exec', pgName, 'psql', '-U', 'postgres', '-d', 'signer_restored', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=false WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
-    docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=true WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
+    docker('exec', pgName, 'psql', '-U', 'postgres', '-d', 'signer_restored', '-v', 'ON_ERROR_STOP=1', '-c', "UPDATE signer_children SET active=true WHERE tenant_id='42' AND wallet_id='7' AND account_index=0");
     docker('stop', pgName);
     await assert.rejects(() => client.execute(authorize({ operation: 'derive' })));
     docker('start', pgName);
     await wait(() => docker('exec', pgName, 'pg_isready', '-U', 'postgres').includes('accepting connections'));
     assert.equal((await client.execute(authorize({ operation: 'derive' }))).publicKey, created.publicKey);
+    // Consumed approval cannot authorize a changed message after restore.
+    await assert.rejects(() => requestAuthorization({ ...approvedTransfer, message, approvalReference: 'transfer-approval-0002' }));
+    await assert.rejects(() => client.execute(authorize({ ...original, nonce: randomUUID(), expiresAt: Math.floor(Date.now()/1000)+90 })));
     const { nonce, version, expiresAt, message: originalMessage, ...originalIdentity } = original;
     const expiringIdentity = { ...originalIdentity, intentId: 'expired-intent-recovery-0001' };
     const expiringGrant = authorize({ ...expiringIdentity, message: originalMessage, expiresAt: Math.floor(Date.now() / 1000) + 2 });
@@ -333,7 +353,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await authorityDb?.end();
     await authorityAdmin?.end();
     try { docker('exec', pgName, 'chmod', '0777', '/var/run/postgresql'); } catch {}
-    for (const name of [pgName, vaultName]) { try { docker('rm', '-f', '-v', name); } catch {} }
+    for (const name of [pgName, ...vaultContainers]) { try { docker('rm', '-f', '-v', name); } catch {} }
     rmSync(directory, { recursive: true, force: true });
   }
 });
