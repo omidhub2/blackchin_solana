@@ -44,7 +44,7 @@ Sweeps require tenant-owned HD wallets and an approval reference `sweep-approval
 
 ## Verification boundaries
 
-The disposable integration test runs the authority service over a real Unix socket with a separate database and restricted runtime role. Its RPC checks are injected test responses. The Rust signer runs in a separate process with real Vault Transit. OS identity isolation, persistent Vault configuration, real Devnet funding and transactions, offline migration and restore drills need separate verification before deployment readiness can be claimed.
+The disposable integration test runs the authority service over a real Unix socket with a separate database and restricted runtime role. The default mode injects RPC test responses. The optional live mode has also passed with verified Devnet RPC checks and finalized transfers funded by an operator-authorized wallet. The Rust signer runs in a separate process with real Vault Transit. OS identity isolation, persistent Vault configuration, target-host Devnet verification, offline migration and restore drills need separate verification before deployment readiness can be claimed.
 
 ## Recovering a committed signing result
 

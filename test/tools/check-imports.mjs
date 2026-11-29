@@ -45,7 +45,7 @@ for (const file of files) {
     const target = path.resolve(path.dirname(file), spec);
 
     try {
-      await readFile(target.endsWith('.js') ? target : `${target}.js`);
+      await readFile((target.endsWith('.js') || target.endsWith('.mjs')) ? target : `${target}.js`);
     } catch (error) {
       problems += 1;
       console.log(`FAIL file ${relative} -> ${spec}: ${error.code ?? error.message}`);
