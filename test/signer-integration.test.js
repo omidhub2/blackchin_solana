@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { exerciseMigrationRehearsal } from './helpers/custody-migration.js';
 import { createCustodyProbe } from '../src/infrastructure/security/custody-probe.js';
 import { exerciseCustodyHttp } from './helpers/custody-http.js';
 import { exerciseVaultAgent } from './helpers/custody-vault-agent.js';
@@ -371,6 +372,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
       async derive() { assert.equal((await client.execute(authorize({ operation: 'derive' }))).publicKey, created.publicKey); } });
     if (!liveDevnet) await exerciseCustodyHttp({ db: appDb, socketDirectory, client, requestAuthorization, approve,
       keyProvider: createEnvKeyProvider({ ENCRYPTION_KEY: '9'.repeat(64) }) });
+    if (!liveDevnet) await exerciseMigrationRehearsal({ db: appDb, socketDirectory,
+      snapshot: legacySnapshot, converted, client, requestAuthorization, approve });
     // Consumed approval cannot authorize a changed message after restore.
     await assert.rejects(() => requestAuthorization({ ...approvedTransfer, message, approvalReference: 'transfer-approval-0002' }));
     await assert.rejects(() => client.execute(authorize({ ...original, nonce: randomUUID(), expiresAt: Math.floor(Date.now()/1000)+90 })));
