@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { fundDisposableDevnetWallet, transferRpc } from './tools/fund-devnet-wallet.mjs';
 import pg from 'pg';
 import { runMigrations, loadMigrationFiles } from '../scripts/migrate.js';
 import { createTenantWalletService } from '../src/core/tenant-wallets/tenant-wallet.service.js';
@@ -275,7 +276,9 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
       const fundingRpc = process.env.DEVNET_FUNDING_RPC_URL ? devnetConnection(process.env.DEVNET_FUNDING_RPC_URL) : liveRpc;
       assert.equal(await fundingRpc.getGenesisHash(), 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG');
       let fundingSignature;
-      try { fundingSignature = await fundingRpc.requestAirdrop(new PublicKey(created.publicKey), 10000000); }
+      try { fundingSignature = process.env.DEVNET_FUNDING_WALLET
+        ? await fundDisposableDevnetWallet({ rpc: liveRpc, recipient: created.publicKey })
+        : await fundingRpc.requestAirdrop(new PublicKey(created.publicKey), 10000000); }
       catch (error) { throw new Error(String(error.message).includes('410') ? 'RPC_FAUCET_CLOSED' : 'DEVNET_FUNDING_UNAVAILABLE'); }
       const deadline = Date.now() + 60000;
       let funded = false;
@@ -296,14 +299,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
         amountLamports: String(transferLamports), intentId: 'withdrawal-intent-0002', approvalReference: 'transfer-approval-0002' }),
       getKeypair: () => { throw new Error('Remote path must not load a private key'); },
       onSigned: async ({ signature }) => { persisted = signature; },
-      rpcConnection: liveRpc ? {
-        getLatestBlockhash: (commitment) => liveRpc.getLatestBlockhash(commitment),
-        getFeeForMessage: async (message, commitment) => (await liveRpc.getFeeForMessage(message, commitment)).value,
-        getBalance: (key, commitment) => liveRpc.getBalance(key, commitment),
-        sendRawTransaction: (raw, options) => liveRpc.sendRawTransaction(raw, options),
-        getBlockHeight: (commitment) => liveRpc.getBlockHeight(commitment),
-        confirmTransaction: (strategy, commitment) => liveRpc.confirmTransaction(strategy, commitment)
-      } : {
+      rpcConnection: liveRpc ? transferRpc(liveRpc) : {
         async getLatestBlockhash() { return { blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 500 }; },
         async getFeeForMessage() { return 5000; }, async getBalance() { return 100000; },
         async sendRawTransaction(raw) { assert.ok(persisted); assert.ok(Transaction.from(raw).verifySignatures()); return persisted; },
@@ -349,7 +345,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     await authorityDb?.end();
     await authorityAdmin?.end();
     try { docker('exec', pgName, 'chmod', '0777', '/var/run/postgresql'); } catch {}
-    for (const name of [pgName, vaultName]) { try { docker('rm', '-f', name); } catch {} }
+    for (const name of [pgName, vaultName]) { try { docker('rm', '-f', '-v', name); } catch {} }
     rmSync(directory, { recursive: true, force: true });
   }
 });
