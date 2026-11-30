@@ -2,6 +2,8 @@
 
 These units target Linux with 2 vCPU and 4 GB RAM. They are deployment templates. They have not been installed or load-tested on the target VPS. Build release artifacts off the VPS and install the exact verified commit under `/opt/blackchin`. Keep PostgreSQL, Vault, API, signer and authority versions pinned in the deployment manifest.
 
+For the staged, repeatable host bootstrap procedure, see [DEPLOYMENT_RUNBOOK.md](DEPLOYMENT_RUNBOOK.md).
+
 ## Identity and files
 
 Use separate OS users for the API, signer, authority and persistent Vault. The API needs membership only in the two RPC socket groups. The signer and authority secret directories must be mode 0700 and their secret files mode 0600. The API must have no access to the authority private key, signer database credentials or Vault token sink.
