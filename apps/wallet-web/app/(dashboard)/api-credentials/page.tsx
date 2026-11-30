@@ -14,6 +14,8 @@ import { formatDateTime } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import type { CredentialRecord, ListResponse } from '@/lib/types';
 
+type TenantOption = { id: number | string; tenantCode: string; displayName: string; status: string };
+
 const allScopes = [
   'wallets:read', 'wallets:write', 'addresses:write', 'deposits:read', 'deposits:write',
   'withdrawals:read', 'withdrawals:estimate', 'withdrawals:submit', 'transactions:read',
@@ -31,6 +33,12 @@ export default function ApiCredentialsPage() {
   const credentials = useQuery({
     queryKey: ['credentials'],
     queryFn: () => api.get<ListResponse<CredentialRecord>>('/credentials', { limit: 200 })
+  });
+
+  const tenants = useQuery({
+    queryKey: ['tenants', 'credential-issuer'],
+    queryFn: () => api.get<ListResponse<TenantOption>>('/tenants', { limit: 200 }),
+    enabled: open
   });
 
   const issue = useMutation({
@@ -114,7 +122,23 @@ export default function ApiCredentialsPage() {
       >
         <div className="space-y-4">
           <Field label={t('form.tenantId')}>
-            <input className="input" inputMode="numeric" value={form.tenantId} onChange={(event) => setForm({ ...form, tenantId: event.target.value })} placeholder="42" />
+            <select
+              className="input"
+              value={form.tenantId}
+              onChange={(event) => setForm({ ...form, tenantId: event.target.value })}
+              disabled={tenants.isLoading || tenants.isError || (tenants.data?.items.length ?? 0) === 0}
+            >
+              <option value="">{tenants.isLoading ? 'Loading tenants…' : 'Select a tenant'}</option>
+              {(tenants.data?.items ?? []).filter((tenant) => tenant.status === 'active').map((tenant) => (
+                <option key={tenant.id} value={String(tenant.id)}>
+                  {tenant.displayName} · {tenant.tenantCode} · #{tenant.id}
+                </option>
+              ))}
+            </select>
+            {tenants.isError ? <p className="mt-1 text-xs text-rose-300">Could not load tenants. Retry the page and try again.</p> : null}
+            {!tenants.isLoading && !tenants.isError && (tenants.data?.items.filter((tenant) => tenant.status === 'active').length ?? 0) === 0 ? (
+              <p className="mt-1 text-xs text-amber-200">No active tenants exist. Create and activate a tenant before issuing an API credential.</p>
+            ) : null}
           </Field>
           <div>
             <p className="field-label">{t('credentials.scopes')}</p>
