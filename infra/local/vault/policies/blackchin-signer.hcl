@@ -9,6 +9,14 @@ path "transit/decrypt/blackchin-envelope" {
   capabilities = ["update"]
 }
 
+path "auth/token/lookup-self" {
+  capabilities = ["read"]
+}
+
+path "auth/token/renew-self" {
+  capabilities = ["update"]
+}
+
 path "transit/keys/blackchin-envelope" {
   capabilities = ["read"]
 }
