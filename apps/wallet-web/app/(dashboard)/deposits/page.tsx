@@ -37,6 +37,7 @@ export default function DepositsPage() {
       );
     } },
     { key: 'wallet', header: t('common.address'), render: (row) => <span className="mono text-slate-300">{shortAddress(row.walletPublicKey, 8)}</span> },
+    { key: 'counterparty', header: t('transactions.counterparty'), render: (row) => <span className="mono text-slate-300">{row.counterparty ? shortAddress(row.counterparty, 8) : '—'}</span> },
     { key: 'amount', header: t('common.amount'), render: (row) => <span className="mono text-slate-100">{formatSol(row.amountLamports)} SOL</span> },
     { key: 'network', header: t('common.network'), render: (row) => <span className="text-slate-400">{row.network}</span> },
     { key: 'slot', header: t('transactions.slot'), render: (row) => <span className="mono text-slate-500">{row.slot ?? '—'}</span> },

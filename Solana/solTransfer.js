@@ -16,6 +16,11 @@ const MAX_SAFE_LAMPORTS = BigInt(Number.MAX_SAFE_INTEGER);
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const VALID_COMMITMENTS = new Set(['processed', 'confirmed', 'finalized']);
 
+function unwrapFeeLamports(response) {
+  // web3.js can return either a raw fee or the JSON-RPC context wrapper.
+  return typeof response === 'number' ? response : response?.value;
+}
+
 function zeroizeKeypairMaterial(keypair) {
   if (!keypair || typeof keypair !== 'object') return;
   const internal = keypair._keypair;
@@ -513,10 +518,11 @@ export async function sendSol({
       })
     );
 
-    const feeLamports = await connection.getFeeForMessage(
+    const feeResponse = await connection.getFeeForMessage(
       transaction.compileMessage(),
       commitmentLevel
     );
+    const feeLamports = unwrapFeeLamports(feeResponse);
 
     if (!Number.isSafeInteger(feeLamports) || feeLamports < 0) {
       throw new Error('Unable to obtain a valid transaction fee estimate');
@@ -653,10 +659,11 @@ export async function estimateSolTransfer({
     })
   );
 
-  const feeLamports = await connection.getFeeForMessage(
+  const feeResponse = await connection.getFeeForMessage(
     transaction.compileMessage(),
     commitmentLevel
   );
+  const feeLamports = unwrapFeeLamports(feeResponse);
 
   if (!Number.isSafeInteger(feeLamports) || feeLamports < 0) {
     throw new Error('Unable to obtain a valid transaction fee estimate');
@@ -710,7 +717,8 @@ export async function estimateSolSweep({ fromPublicKey, toPublicKey, amountLampo
     toPubkey: recipient,
     lamports: Number(BigInt(amountLamports))
   }));
-  const feeLamports = await rpcConnection.getFeeForMessage(transaction.compileMessage(), commitmentLevel);
+  const feeResponse = await rpcConnection.getFeeForMessage(transaction.compileMessage(), commitmentLevel);
+  const feeLamports = unwrapFeeLamports(feeResponse);
   if (!Number.isSafeInteger(feeLamports) || feeLamports < 0) {
     throw new Error('Unable to obtain a valid SOL sweep fee estimate');
   }
@@ -787,10 +795,11 @@ export async function sendSolWithSigner({
     })
   );
 
-  const feeLamports = await rpcConnection.getFeeForMessage(
+  const feeResponse = await rpcConnection.getFeeForMessage(
     transaction.compileMessage(),
     commitmentLevel
   );
+  const feeLamports = unwrapFeeLamports(feeResponse);
 
   if (!Number.isSafeInteger(feeLamports) || feeLamports < 0) {
     throw new Error('Unable to obtain a valid transaction fee estimate');

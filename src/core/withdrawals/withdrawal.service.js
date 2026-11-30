@@ -20,6 +20,8 @@ import {
   findTransactionBySignature,
   insertBlockchainTransaction
 } from '../../infrastructure/database/blockchain-transaction.repository.js';
+import { emitEventSafe } from '../../infrastructure/database/webhook-outbox.repository.js';
+import { recordOperationalEventSafe } from '../../infrastructure/database/operational-event.repository.js';
 
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{16,128}$/;
 
@@ -366,6 +368,33 @@ export function createWithdrawalService({ db, rpc, network, commitment, cipher }
       } finally {
         client?.release();
       }
+
+      // Publish only after the ledger and idempotency completion have committed.
+      // The dashboard SSE stream uses this durable event to refresh transaction
+      // and withdrawal queries without requiring a page reload.
+      const eventPayload = {
+        signature: sent.signature,
+        fromPublicKey,
+        toPublicKey,
+        amountLamports: sent.amountLamports,
+        feeLamports: sent.feeLamports,
+        status: 'confirmed',
+        slot: sent.slot ?? null
+      };
+      await emitEventSafe(db, {
+        eventType: 'withdrawal.confirmed',
+        network,
+        walletPublicKey: fromPublicKey,
+        hdWalletId: wallet.hdWalletId,
+        payload: eventPayload
+      });
+      await recordOperationalEventSafe(db, {
+        eventType: 'withdrawal.confirmed',
+        network,
+        walletPublicKey: fromPublicKey,
+        hdWalletId: wallet.hdWalletId,
+        payload: eventPayload
+      });
 
       return response;
     }

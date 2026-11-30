@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, RefreshCw, RotateCcw } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 
 import { CopyButton } from '@/components/copy-button';
@@ -12,12 +13,13 @@ import { Field, Modal, Panel } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime, humanize, shortAddress } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
-import type { ListResponse, WebhookEndpoint, WebhookEvent } from '@/lib/types';
+import type { ListResponse, TenantRecord, WebhookEndpoint, WebhookEvent } from '@/lib/types';
 
 const availableEventTypes = [
   'wallet.created', 'wallet.child.created', 'deposit.detected', 'deposit.confirmed',
-  'deposit.failed', 'withdrawal.accepted', 'withdrawal.broadcast', 'withdrawal.confirmed',
-  'withdrawal.failed', 'transaction.status_changed'
+  'deposit.credited', 'deposit.failed', 'withdrawal.accepted', 'withdrawal.created',
+  'withdrawal.broadcast', 'withdrawal.confirmed', 'withdrawal.failed',
+  'transaction.under_review', 'transaction.status_changed'
 ];
 
 export default function WebhooksPage() {
@@ -29,6 +31,11 @@ export default function WebhooksPage() {
   const [form, setForm] = useState({ tenantId: '', endpointUrl: '', eventTypes: '' });
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const tenants = useQuery({
+    queryKey: ['tenants'],
+    queryFn: () => api.get<ListResponse<TenantRecord>>('/tenants', { limit: 200 })
+  });
 
   const delivery = useQuery({ queryKey: ['webhooks', 'status'], queryFn: () => api.get<{status:string; delivered:number; retried:number}>('/webhooks/status'), refetchInterval: 10000 });
 
@@ -57,6 +64,17 @@ export default function WebhooksPage() {
     },
     onError: (cause) => setError(cause instanceof ApiError ? cause.message : 'Request failed')
   });
+
+  const openCreate = () => {
+    setError(null);
+    setForm((current) => ({
+      ...current,
+      tenantId: current.tenantId || tenants.data?.items[0]?.id || ''
+    }));
+    setCreateOpen(true);
+  };
+
+  const selectClass = 'input';
 
   const rotate = useMutation({
     mutationFn: (endpoint: WebhookEndpoint) =>
@@ -120,7 +138,7 @@ export default function WebhooksPage() {
         title={t('webhooks.title')}
         subtitle={t('webhooks.subtitle')}
         actions={
-          <button type="button" className="btn-primary" onClick={() => { setError(null); setCreateOpen(true); }}>
+          <button type="button" className="btn-primary" onClick={openCreate}>
             <Plus size={15} /> {t('webhooks.createEndpoint')}
           </button>
         }
@@ -130,6 +148,12 @@ export default function WebhooksPage() {
         <p role="status" className="text-sm text-slate-200">{t('webhooks.delivery')}: {delivery.isLoading ? '…' : delivery.error ? t('webhooks.statusUnavailable') : delivery.data?.status === 'running' ? t('webhooks.deliveryRunning') : t('webhooks.deliveryDisabled')}</p>
         <p className="text-sm text-slate-400">{t('webhooks.destinationGuidance')}</p>
       </Panel>
+      {tenants.data?.items.length === 0 ? (
+        <Panel className="space-y-2 border-amber-400/20 bg-amber-400/[0.04] p-4">
+          <p className="text-sm text-amber-100">No tenants exist yet. Create a tenant before adding a tenant webhook endpoint.</p>
+          <Link href="/security" className="text-xs text-cyan-300 hover:text-cyan-200">Open Security to create a tenant</Link>
+        </Panel>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/[0.03] p-1">
           {(['events', 'endpoints'] as const).map((item) => (
@@ -144,13 +168,17 @@ export default function WebhooksPage() {
           ))}
         </div>
         {tab === 'endpoints' ? (
-          <input
-            className="input w-auto !py-2 text-xs"
-            inputMode="numeric"
-            placeholder={t('form.tenantId')}
+          <select
+            className={`${selectClass} w-auto !py-2 text-xs`}
             value={tenantId}
             onChange={(event) => setTenantId(event.target.value)}
-          />
+            disabled={tenants.isLoading || !tenants.data?.items.length}
+          >
+            <option value="">{tenants.isLoading ? 'Loading tenants…' : t('form.tenantId')}</option>
+            {(tenants.data?.items ?? []).map((tenant) => (
+              <option key={tenant.id} value={tenant.id}>{tenant.displayName} · {tenant.tenantCode} · #{tenant.id}</option>
+            ))}
+          </select>
         ) : null}
       </div>
 
@@ -172,7 +200,7 @@ export default function WebhooksPage() {
           loading={endpoints.isLoading}
           error={endpoints.error ? endpoints.error.message : null}
           onRetry={() => endpoints.refetch()}
-          emptyTitle={tenantId ? t('common.noData') : 'Enter a tenant ID to load endpoints'}
+          emptyTitle={tenantId ? t('common.noData') : (tenants.data?.items.length ? 'Select a tenant to load endpoints' : 'Create a tenant before adding endpoints')}
         />
       )}
 
@@ -196,8 +224,19 @@ export default function WebhooksPage() {
       >
         <div className="space-y-4">
           <Field label={t('form.tenantId')}>
-            <input className="input" inputMode="numeric" value={form.tenantId} onChange={(event) => setForm({ ...form, tenantId: event.target.value })} />
+            <select className={selectClass} value={form.tenantId} onChange={(event) => setForm({ ...form, tenantId: event.target.value })} disabled={tenants.isLoading || !tenants.data?.items.length}>
+              <option value="">{tenants.isLoading ? 'Loading tenants…' : 'Select a tenant'}</option>
+              {(tenants.data?.items ?? []).map((tenant) => (
+                <option key={tenant.id} value={tenant.id}>{tenant.displayName} · {tenant.tenantCode} · #{tenant.id}</option>
+              ))}
+            </select>
           </Field>
+          {!tenants.isLoading && !tenants.error && tenants.data?.items.length === 0 ? (
+            <Panel className="space-y-2 border-amber-400/20 bg-amber-400/[0.04] p-3">
+              <p className="text-xs text-amber-100">No tenants exist. Create one first to own this webhook endpoint.</p>
+              <Link href="/security" className="text-xs text-cyan-300 hover:text-cyan-200">Open Security to create a tenant</Link>
+            </Panel>
+          ) : null}
           <Field label={t('webhooks.endpointUrl')} hint="Public HTTPS only; private networks are rejected.">
             <input className="input mono" value={form.endpointUrl} onChange={(event) => setForm({ ...form, endpointUrl: event.target.value })} placeholder="https://partner.example.com/webhooks" />
           </Field>
