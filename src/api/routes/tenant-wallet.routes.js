@@ -49,6 +49,7 @@ export async function tenantWalletRoutes(app) {
   app.addHook('preHandler', tenantAuth);
   const createLimiter = rateLimitHook({ limit: 10, windowMs: 60_000, keyPrefix: 'tenant-hd-create', distributed });
   const accountLimiter = rateLimitHook({ limit: 20, windowMs: 60_000, keyPrefix: 'tenant-address-create', distributed });
+  const hotWalletManageLimiter = rateLimitHook({ limit: 10, windowMs: 60_000, keyPrefix: 'tenant-hot-wallet-manage', distributed });
   const recoveryLimiter = rateLimitHook({ limit: 5, windowMs: 60_000, keyPrefix: 'tenant-recovery', distributed });
   const withdrawalEstimateLimiter = rateLimitHook({ limit: 30, windowMs: 60_000, keyPrefix: 'tenant-withdrawal-estimate', distributed });
   const withdrawalSubmitLimiter = rateLimitHook({ limit: 10, windowMs: 60_000, keyPrefix: 'tenant-withdrawal-submit', distributed });
@@ -90,6 +91,13 @@ export async function tenantWalletRoutes(app) {
   }, async (request) => {
     const id = parsePositiveId(request.params.id, 'id');
     return services(request).getHdWallet(tenantId(request), id);
+  });
+
+  app.get('/hd-wallets/:id/balance', {
+    preHandler: requireTenantScope('wallets:read')
+  }, async (request) => {
+    const id = parsePositiveId(request.params.id, 'id');
+    return appServices(request).balances.getHdWalletBalance(id);
   });
 
   app.patch('/hd-wallets/:id', {
@@ -153,6 +161,72 @@ export async function tenantWalletRoutes(app) {
     const index = requireSafeInteger(parsed, 'accountIndex', { min: 0, max: 2_147_483_647 });
     return services(request).getAccountAtIndex(tenantId(request), id, index);
   });
+  app.get('/wallets/:publicKey/balance', {
+    preHandler: requireTenantScope('wallets:read')
+  }, async (request) => {
+    const publicKey = requirePublicKey(request.params.publicKey, 'publicKey');
+    return appServices(request).balances.getWalletBalance(publicKey);
+  });
+
+  app.get('/hot-wallets', {
+    preHandler: requireTenantScope('wallets:read')
+  }, async (request) => appServices(request).hotWallets.list(tenantId(request), {
+    limit: parseListLimit(request.query.limit, 20, 100),
+    offset: parseListOffset(request.query.offset)
+  }));
+
+  app.post('/hot-wallets', {
+    preHandler: [requireTenantScope('hot-wallets:manage'), hotWalletManageLimiter]
+  }, async (request, reply) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['publicKey', 'label', 'maxSingleLamports']);
+    const wallet = await appServices(request).hotWallets.register({
+      tenantId: tenantId(request),
+      publicKey: requirePublicKey(body.publicKey, 'publicKey'),
+      label: optionalString(body.label, 'label', { max: 100 }),
+      maxSingleLamports: body.maxSingleLamports === undefined
+        ? '0'
+        : requireString(String(body.maxSingleLamports), 'maxSingleLamports', { max: 30, pattern: /^\d+$/ }),
+      createdBy: `tenant_credential:${request.tenant.credentialId}`
+    });
+    await recordOperationalEventSafe(appServices(request).deps.db, {
+      eventType: 'hot_wallet.registered', tenantId: tenantId(request), network: wallet.network,
+      walletPublicKey: wallet.publicKey, hdWalletId: wallet.hdWalletId,
+      payload: { hotWalletId: wallet.id, label: wallet.label }
+    });
+    return reply.code(201).send({ wallet });
+  });
+
+  app.post('/hot-wallets/:publicKey/freeze', {
+    preHandler: [requireTenantScope('hot-wallets:manage'), hotWalletManageLimiter]
+  }, async (request) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['reason']);
+    const publicKey = requirePublicKey(request.params.publicKey, 'publicKey');
+    const wallet = await appServices(request).hotWallets.freeze(tenantId(request), publicKey,
+      requireString(body.reason, 'reason', { min: 1, max: 500 }));
+    await recordOperationalEventSafe(appServices(request).deps.db, {
+      eventType: 'hot_wallet.frozen', tenantId: tenantId(request), network: wallet.network,
+      walletPublicKey: wallet.publicKey, hdWalletId: wallet.hdWalletId,
+      payload: { reason: wallet.freezeReason }
+    });
+    return { wallet };
+  });
+
+  app.post('/hot-wallets/:publicKey/unfreeze', {
+    preHandler: [requireTenantScope('hot-wallets:manage'), hotWalletManageLimiter]
+  }, async (request) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, []);
+    const publicKey = requirePublicKey(request.params.publicKey, 'publicKey');
+    const wallet = await appServices(request).hotWallets.unfreeze(tenantId(request), publicKey);
+    await recordOperationalEventSafe(appServices(request).deps.db, {
+      eventType: 'hot_wallet.unfrozen', tenantId: tenantId(request), network: wallet.network,
+      walletPublicKey: wallet.publicKey, hdWalletId: wallet.hdWalletId, payload: {}
+    });
+    return { wallet };
+  });
+
   app.patch('/accounts/:publicKey/status', {
     preHandler: requireTenantScope('wallets:write')
   }, async (request) => {

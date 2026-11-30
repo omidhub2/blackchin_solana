@@ -265,11 +265,17 @@ is taken from the credential, never the body.
 | Method | Path | Scope |
 |---|---|---|
 | `POST` | `/api/v1/tenant/hd-wallets` | `wallets:write` |
+| `GET` | `/api/v1/tenant/hd-wallets/:id/balance` | `wallets:read` |
 | `GET` | `/api/v1/tenant/hd-wallets/:id` | `wallets:read` |
 | `PATCH` | `/api/v1/tenant/hd-wallets/:id` | `wallets:write` |
 | `POST` | `/api/v1/tenant/hd-wallets/:id/accounts` | `addresses:write` |
 | `GET` | `/api/v1/tenant/hd-wallets/:id/accounts` | `wallets:read` |
 | `GET` | `/api/v1/tenant/hd-wallets/:id/accounts/:accountIndex` | `wallets:read` |
+| `GET` | `/api/v1/tenant/wallets/:publicKey/balance` | `wallets:read` |
+| `GET` | `/api/v1/tenant/hot-wallets` | `wallets:read` |
+| `POST` | `/api/v1/tenant/hot-wallets` | `hot-wallets:manage` |
+| `POST` | `/api/v1/tenant/hot-wallets/:publicKey/freeze` | `hot-wallets:manage` |
+| `POST` | `/api/v1/tenant/hot-wallets/:publicKey/unfreeze` | `hot-wallets:manage` |
 | `POST` | `/api/v1/tenant/hd-wallets/:id/recovery-phrase/consume` | `wallets:write` |
 | `GET` | `/api/v1/tenant/withdrawals` | `withdrawals:read` |
 | `GET` | `/api/v1/tenant/withdrawals/:idempotencyKey` | `withdrawals:read` |
@@ -279,6 +285,14 @@ is taken from the credential, never the body.
 | `GET` | `/api/v1/tenant/deposits` | `deposits:read` |
 | `GET` | `/api/v1/tenant/deposits/:signature` | `deposits:read` |
 | `GET` | `/api/v1/tenant/monitoring/deposits` | `deposits:read` |
+
+### Company wallet lifecycle
+
+An HD root is a derivation and custody container; it has no on-chain Solana address of its own. Every deposit or transfer uses a Child account. To create a company treasury, create and provision an HD root, create its first Child (account index `0`), then register that Child as a hot wallet using `POST /api/v1/tenant/hot-wallets`. The Child public key is the address to share for receiving SOL.
+
+Hot-wallet registration body: `{ "publicKey": "...", "label": "treasury", "maxSingleLamports": "50000000" }`. A zero single-transfer ceiling means no per-wallet ceiling; tenant withdrawal policy still applies. Freeze body: `{ "reason": "..." }`; unfreeze has an empty body. These routes affect only the authenticated tenant's own HD Children.
+
+The company can read Child and HD aggregate balances, list detected deposits, estimate withdrawals, obtain an exact one-time approval, and submit with an idempotency key. Outgoing destinations must first be activated in the operator allowlist through independent approval. To send from a Child to company treasury, use the treasury Child's public key; an HD root itself is not an on-chain destination.
 
 ---
 

@@ -76,10 +76,20 @@ function makeServices({ tenantId = '41', scopes } = {}) {
     async listForTenant(...args) { calls.push(['listForTenant', ...args]); return []; },
     async getForTenant(...args) { calls.push(['getForTenant', ...args]); return { signature: args[1], tenantId: args[0] }; }
   };
+  const hotWallets = {
+    async list(...args) { calls.push(['listHotWallets', ...args]); return []; },
+    async register(input) { calls.push(['registerHotWallet', input]); return { id: '7', ...input, network: 'devnet' }; },
+    async freeze(...args) { calls.push(['freezeHotWallet', ...args]); return { publicKey: args[1], network: 'devnet', freezeReason: args[2] }; },
+    async unfreeze(...args) { calls.push(['unfreezeHotWallet', ...args]); return { publicKey: args[1], network: 'devnet' }; }
+  };
+  const balances = {
+    async getHdWalletBalance(...args) { calls.push(['getHdWalletBalance', ...args]); return {}; },
+    async getWalletBalance(...args) { calls.push(['getWalletBalance', ...args]); return {}; }
+  };
   return {
     calls,
     apiKey: credential.apiKey,
-    services: { deps: { db: credential.db }, tenantWallets, deposits }
+    services: { deps: { db: credential.db }, tenantWallets, deposits, hotWallets, balances }
   };
 }
 
@@ -178,6 +188,43 @@ test('tenant deposit monitoring is scoped to the authenticated tenant', async ()
   } finally {
     await app.close();
   }
+});
+
+test('tenant hot-wallet management is tenant-scoped and requires its dedicated scope', async () => {
+  const fake = makeServices({ tenantId: '123', scopes: ['hot-wallets:manage', 'wallets:read'] });
+  const app = buildTenantTestServer(fake);
+  try {
+    const publicKey = '11111111111111111111111111111111';
+    const created = await app.inject({ method: 'POST', url: '/api/v1/tenant/hot-wallets',
+      headers: { 'x-api-key': fake.apiKey }, payload: { publicKey, label: 'treasury', maxSingleLamports: '20000000' } });
+    assert.equal(created.statusCode, 201);
+    assert.deepEqual(fake.calls[0], ['registerHotWallet', {
+      tenantId: '123', publicKey, label: 'treasury', maxSingleLamports: '20000000', createdBy: 'tenant_credential:1'
+    }]);
+    const frozen = await app.inject({ method: 'POST', url: `/api/v1/tenant/hot-wallets/${publicKey}/freeze`,
+      headers: { 'x-api-key': fake.apiKey }, payload: { reason: 'incident response' } });
+    assert.equal(frozen.statusCode, 200);
+    assert.deepEqual(fake.calls[1], ['freezeHotWallet', '123', publicKey, 'incident response']);
+    const listed = await app.inject({ method: 'GET', url: '/api/v1/tenant/hot-wallets',
+      headers: { 'x-api-key': fake.apiKey } });
+    assert.equal(listed.statusCode, 200);
+    assert.deepEqual(fake.calls[2], ['listHotWallets', '123', { limit: 20, offset: 0 }]);
+  } finally { await app.close(); }
+});
+
+test('tenant balance API only exposes the authenticated tenant wallet services', async () => {
+  const fake = makeServices({ tenantId: '42', scopes: ['wallets:read'] });
+  const app = buildTenantTestServer(fake);
+  try {
+    const root = await app.inject({ method: 'GET', url: '/api/v1/tenant/hd-wallets/901/balance',
+      headers: { 'x-api-key': fake.apiKey } });
+    const account = await app.inject({ method: 'GET',
+      url: '/api/v1/tenant/wallets/11111111111111111111111111111111/balance',
+      headers: { 'x-api-key': fake.apiKey } });
+    assert.equal(root.statusCode, 200);
+    assert.equal(account.statusCode, 200);
+    assert.deepEqual(fake.calls, [['getHdWalletBalance', 901], ['getWalletBalance', '11111111111111111111111111111111']]);
+  } finally { await app.close(); }
 });
 
 test('remote provisioning uses authenticated tenant identity and validates recovery confirmation', async () => {

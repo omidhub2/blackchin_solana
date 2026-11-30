@@ -12,6 +12,7 @@ const CREDENTIAL_SCOPES = new Set([
   'wallets:read',
   'wallets:write',
   'addresses:write',
+  'hot-wallets:manage',
   'deposits:read',
   'deposits:write',
   'withdrawals:estimate',
