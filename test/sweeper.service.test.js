@@ -6,7 +6,7 @@ const SOURCE = '11111111111111111111111111111111';
 const DESTINATION = 'Stake11111111111111111111111111111111111111';
 const SIGNATURE = '5'.repeat(88);
 
-function harness({ balance = '100000', executionEnabled = true, failLedger = false, tenantId = null, remoteWalletSigner = null } = {}) {
+function harness({ balance = '100000', executionEnabled = true, failLedger = false, tenantId = null, remoteWalletSigner = null, activeWithdrawal = false } = {}) {
   const policy = {
     id: '3', tenant_id: tenantId, network: 'devnet',
     destination_public_key: DESTINATION, enabled: true,
@@ -29,6 +29,8 @@ function harness({ balance = '100000', executionEnabled = true, failLedger = fal
   async function query(sql, params = []) {
     const text = String(sql);
     calls.push({ sql: text, params });
+    if (text.includes('FROM api_idempotency_keys')) return activeWithdrawal ? { rows: [{ id: '901' }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    if (text.includes('FROM sweep_jobs') && text.includes('source_public_key')) return { rows: [], rowCount: 0 };
     if (text.includes('FROM sweep_policies')) return { rows: [policy], rowCount: 1 };
     if (text.includes('FROM wallet_accounts a')) return { rows: [source], rowCount: 1 };
     if (text.includes('INSERT INTO sweep_jobs')) {
@@ -56,6 +58,7 @@ function harness({ balance = '100000', executionEnabled = true, failLedger = fal
     if (/COUNT\(\*\)::text AS total[\s\S]*FROM sweep_jobs/.test(text)) {
       return { rows: [{ total: '0' }], rowCount: 1 };
     }
+    if (text.includes('pg_try_advisory_xact_lock')) return { rows: [{ acquired: true }], rowCount: 1 };
     if (text.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 1 };
     if (text.includes('SELECT * FROM sweep_jobs')) {
       const row = jobs.get(String(params[0]));
@@ -172,6 +175,13 @@ test('plans a native SOL sweep after exact fee and retained-balance deductions',
   assert.equal(result.job.retainedLamports, '10000');
   assert.equal(result.job.amountRaw, '85000');
   assert.equal(h.events.length, 1);
+});
+
+test('refuses to plan a sweep while the source wallet has a withdrawal in progress', async () => {
+  const h = harness({ activeWithdrawal: true });
+  await assert.rejects(() => h.service.planSolSweep({ tenantId: null, sourcePublicKey: SOURCE }),
+    (error) => error.code === 'WALLET_OPERATION_IN_PROGRESS' && error.statusCode === 409);
+  assert.equal(h.calls.some(({ sql }) => sql.includes('INSERT INTO sweep_jobs')), false);
 });
 
 test('marks balances below the configured sweep threshold as dust', async () => {

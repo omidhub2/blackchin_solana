@@ -208,6 +208,14 @@ Scope: `withdrawals:submit`. Requires an `Idempotency-Key` header and body `{ "f
 
 Tenant idempotency keys are unique per tenant; legacy `tenant_id IS NULL` keys retain their separate globally unique namespace. Signed transaction signatures are persisted before broadcast. Ambiguous outcomes remain processing for reconciliation and are never blindly rebroadcast. The tenant ledger insert and idempotency completion are committed atomically.
 
+For a source wallet, the database allows only one processing withdrawal. A shared
+per-wallet reservation check also prevents a withdrawal from overlapping an
+active sweep (and prevents a sweep from starting during a withdrawal). A signed
+or otherwise ambiguous operation keeps the wallet blocked until reconciliation
+proves a terminal outcome. Keep `WITHDRAWAL_RECONCILIATION_ENABLED=true` in
+remote-custody deployments; without that worker, ambiguous requests remain
+blocked safely but require operator-led recovery.
+
 Tenant standalone wallets are not enabled for withdrawal in this phase; use tenant HD child wallets only.
 
 ---

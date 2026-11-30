@@ -11,6 +11,9 @@ test('legacy withdrawal maps wallet-level in-flight uniqueness to a conflict bef
     async query(sql, params) {
       const query = String(sql);
       calls.push({ query, params });
+      if (query === 'BEGIN' || query === 'COMMIT' || query === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (query.includes('pg_try_advisory_xact_lock')) return { rows: [{ acquired: true }], rowCount: 1 };
+      if (query.includes('FROM sweep_jobs')) return { rows: [], rowCount: 0 };
       if (query.includes('FROM wallet_accounts')) return { rows: [], rowCount: 0 };
       if (query.includes('FROM wallets')) {
         return {
@@ -27,7 +30,7 @@ test('legacy withdrawal maps wallet-level in-flight uniqueness to a conflict bef
       throw new Error('Unexpected SQL: ' + query);
     },
     async connect() {
-      throw new Error('A competing withdrawal must be rejected before signing or ledger persistence');
+      return { query: (sql, params) => db.query(sql, params), release() {} };
     }
   };
   let signCalls = 0;

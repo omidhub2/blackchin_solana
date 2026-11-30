@@ -22,6 +22,7 @@ import {
   saveSweepPolicy,
   recordSweepEvent
 } from '../../infrastructure/database/sweeper.repository.js';
+import { assertNoActiveWithdrawal, tryLockWalletOperation } from '../../infrastructure/database/wallet-operation.repository.js';
 import {
   insertBlockchainTransaction,
   findTransactionBySignature
@@ -189,15 +190,13 @@ export function createSweeperService({
       let result;
       try {
         await client.query('BEGIN');
-        await client.query(
-          'SELECT pg_advisory_xact_lock(hashtext($1)::bigint)',
-          [`blackchin:sweep-plan:${network}:${tenantId ?? 'legacy'}:${source.public_key}`]
-        );
+        await tryLockWalletOperation(client, network, source.public_key);
         const existing = await findSweepJobByIdempotencyKey(client, idempotencyKey);
         if (existing) {
           await client.query('COMMIT');
           return { created: false, job: mapJob(existing) };
         }
+        await assertNoActiveWithdrawal(client, { tenantId, network, publicKey: source.public_key });
         const recentCount = await countRecentSweepJobs(client, tenantId, source.public_key);
         if (recentCount >= Number(policy.max_sweeps_per_wallet_day)) {
           throw conflict('Wallet reached its configured daily sweep limit', 'SWEEP_DAILY_LIMIT_REACHED');
@@ -272,6 +271,21 @@ export function createSweeperService({
       }
       if (network === 'mainnet-beta' && allowMainnetExecution !== true) {
         throw serviceUnavailable('Mainnet sweep execution requires its separate explicit safety switch', 'SWEEP_MAINNET_DISABLED');
+      }
+
+      // A persisted active sweep job blocks withdrawals; share the reservation
+      // lock with API withdrawal commits to close the opposite race as well.
+      const operationClient = await db.connect();
+      try {
+        await operationClient.query('BEGIN');
+        await tryLockWalletOperation(operationClient, network, job.source_public_key);
+        await assertNoActiveWithdrawal(operationClient, { tenantId, network, publicKey: job.source_public_key });
+        await operationClient.query('COMMIT');
+      } catch (error) {
+        await operationClient.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        operationClient.release();
       }
 
       // Re-read balance and fee immediately before signing. A stale plan must

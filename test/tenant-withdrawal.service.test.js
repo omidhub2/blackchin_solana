@@ -5,14 +5,17 @@ import { createTenantWithdrawalService } from '../src/core/withdrawals/tenant-wi
 const SENDER = '11111111111111111111111111111111';
 const RECIPIENT = 'Stake11111111111111111111111111111111111111';
 
-function walletDb({ account = true, parent = true } = {}) {
+function walletDb({ account = true, parent = true, activeSweep = false } = {}) {
   const calls = [];
-  return {
+  const db = {
     calls,
-    async connect() { throw new Error('connect should not be reached in policy preflight tests'); },
+    async connect() { return { query: (sql, params) => db.query(sql, params), release() {} }; },
     async query(sql, params) {
       const query = String(sql);
       calls.push({ query, params });
+      if (query === 'BEGIN' || query === 'COMMIT' || query === 'ROLLBACK') return { rows: [], rowCount: 0 };
+      if (query.includes('pg_try_advisory_xact_lock')) return { rows: [{ acquired: true }], rowCount: 1 };
+      if (query.includes('FROM sweep_jobs')) return activeSweep ? { rows: [{ id: '71' }], rowCount: 1 } : { rows: [], rowCount: 0 };
       if (query.includes('FROM wallet_accounts')) {
         return account ? { rows: [{
           id: '10', tenant_id: '42', hd_wallet_id: '7', public_key: SENDER,
@@ -40,6 +43,7 @@ function walletDb({ account = true, parent = true } = {}) {
       throw new Error('Unexpected SQL: ' + query);
     }
   };
+  return db;
 }
 
 test('tenant withdrawal history and detail queries always constrain tenant ownership', async () => {
@@ -178,6 +182,22 @@ test('tenant withdrawal maps wallet-level in-flight uniqueness to a conflict wit
     fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1',
     approvalReference: 'partner-approval-002'
   }), (error) => error.code === 'WALLET_WITHDRAWAL_IN_PROGRESS' && error.statusCode === 409);
+  assert.equal(signCalls, 0);
+});
+
+test('tenant withdrawal is rejected while a wallet sweep is active', async () => {
+  const db = walletDb({ activeSweep: true });
+  let signCalls = 0;
+  const service = createTenantWithdrawalService({
+    db, network: 'devnet', commitment: 'confirmed', cipher: {},
+    tenantWithdrawalPolicy: { async authorize() { return true; } },
+    rpc: { async estimateTransfer() { return {}; }, async sendSolWithSigner() { signCalls += 1; } }
+  });
+  await assert.rejects(() => service.submit({
+    tenantId: '42', credentialId: '1', idempotencyKey: 'tenant-withdrawal-key-003',
+    fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1',
+    approvalReference: 'partner-approval-003'
+  }), (error) => error.code === 'WALLET_OPERATION_IN_PROGRESS' && error.statusCode === 409);
   assert.equal(signCalls, 0);
 });
 

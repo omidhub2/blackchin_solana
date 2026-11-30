@@ -15,6 +15,7 @@ import {
 import { emitEventSafe } from '../../infrastructure/database/webhook-outbox.repository.js';
 import { recordOperationalEventSafe } from '../../infrastructure/database/operational-event.repository.js';
 import { hashTenantWithdrawalRequest } from './tenant-withdrawal-policy.service.js';
+import { assertNoActiveSweep, tryLockWalletOperation } from '../../infrastructure/database/wallet-operation.repository.js';
 
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{16,128}$/;
 
@@ -86,52 +87,58 @@ export function createTenantWithdrawalService({
   }
 
   async function reserve({ tenantId, credentialId, approvalReference, idempotencyKey, requestHash, walletPublicKey, toPublicKey, amountLamports }) {
-    let inserted;
+    const client = await db.connect();
     try {
-      inserted = await db.query(
-      `INSERT INTO api_idempotency_keys
-         (tenant_id, tenant_credential_id, approval_reference, idempotency_key,
-          request_hash, status, wallet_public_key, operation, network, to_public_key, amount_lamports)
-       VALUES ($1, $2, $3, $4, $5, 'processing', $6, 'withdrawal', $7, $8, $9)
-       ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
-       RETURNING id`,
-      [tenantId, credentialId, approvalReference, idempotencyKey, requestHash, walletPublicKey, network, toPublicKey, amountLamports]
+      await client.query('BEGIN');
+      await tryLockWalletOperation(client, network, walletPublicKey);
+      const inserted = await client.query(
+        `INSERT INTO api_idempotency_keys
+           (tenant_id, tenant_credential_id, approval_reference, idempotency_key,
+            request_hash, status, wallet_public_key, operation, network, to_public_key, amount_lamports)
+         VALUES ($1, $2, $3, $4, $5, 'processing', $6, 'withdrawal', $7, $8, $9)
+         ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
+         RETURNING id`,
+        [tenantId, credentialId, approvalReference, idempotencyKey, requestHash, walletPublicKey, network, toPublicKey, amountLamports]
+      );
+      if (inserted.rowCount === 1) {
+        await assertNoActiveSweep(client, network, walletPublicKey);
+        await client.query('COMMIT');
+        return { reserved: true, id: inserted.rows[0].id };
+      }
+      const existingResult = await client.query(
+        `SELECT id, request_hash, status, response_json, wallet_public_key,
+                approval_reference, operation, network, to_public_key, amount_lamports
+           FROM api_idempotency_keys
+          WHERE tenant_id = $1 AND idempotency_key = $2 LIMIT 1`,
+        [tenantId, idempotencyKey]
+      );
+      const existing = existingResult.rows[0];
+      if (!existing) throw conflict('Tenant idempotency reservation could not be read', 'IDEMPOTENCY_ERROR');
+      if (existing.request_hash !== requestHash || existing.approval_reference !== approvalReference || existing.operation !== 'withdrawal' ||
+          existing.wallet_public_key !== walletPublicKey || existing.network !== network ||
+          existing.to_public_key !== toPublicKey || String(existing.amount_lamports) !== amountLamports) {
+        throw conflict('Idempotency-Key was already used for a different tenant withdrawal', 'IDEMPOTENCY_KEY_REUSED');
+      }
+      if (existing.status === 'completed') {
+        await client.query('COMMIT');
+        return { reserved: false, replay: existing.response_json };
+      }
+      throw conflict(
+        existing.status === 'processing'
+          ? 'This tenant withdrawal is still processing and must be reconciled before retry'
+          : 'This tenant idempotency key belongs to a failed request and cannot be reused',
+        'IDEMPOTENCY_IN_PROGRESS'
       );
     } catch (error) {
-      if (error?.code === '23505' &&
-          error?.constraint === 'uq_withdrawal_one_processing_per_tenant_wallet') {
-        throw conflict(
-          'Another withdrawal from this tenant wallet is still processing or awaiting reconciliation',
-          'WALLET_WITHDRAWAL_IN_PROGRESS'
-        );
+      await client.query('ROLLBACK').catch(() => {});
+      if (error?.code === '23505' && error?.constraint === 'uq_withdrawal_one_processing_per_tenant_wallet') {
+        throw conflict('Another withdrawal from this tenant wallet is still processing or awaiting reconciliation',
+          'WALLET_WITHDRAWAL_IN_PROGRESS');
       }
       throw error;
+    } finally {
+      client.release();
     }
-    if (inserted.rowCount === 1) return { reserved: true, id: inserted.rows[0].id };
-
-    const existingResult = await db.query(
-      `SELECT id, request_hash, status, response_json, wallet_public_key,
-              approval_reference, operation, network, to_public_key, amount_lamports
-         FROM api_idempotency_keys
-        WHERE tenant_id = $1 AND idempotency_key = $2
-        LIMIT 1`,
-      [tenantId, idempotencyKey]
-    );
-    const existing = existingResult.rows[0];
-    if (!existing) throw conflict('Tenant idempotency reservation could not be read', 'IDEMPOTENCY_ERROR');
-
-    if (existing.request_hash !== requestHash || existing.approval_reference !== approvalReference || existing.operation !== 'withdrawal' ||
-        existing.wallet_public_key !== walletPublicKey || existing.network !== network ||
-        existing.to_public_key !== toPublicKey || String(existing.amount_lamports) !== amountLamports) {
-      throw conflict('Idempotency-Key was already used for a different tenant withdrawal', 'IDEMPOTENCY_KEY_REUSED');
-    }
-    if (existing.status === 'completed') return { reserved: false, replay: existing.response_json };
-    throw conflict(
-      existing.status === 'processing'
-        ? 'This tenant withdrawal is still processing and must be reconciled before retry'
-        : 'This tenant idempotency key belongs to a failed request and cannot be reused',
-      'IDEMPOTENCY_IN_PROGRESS'
-    );
   }
 
   async function failReservation(tenantId, idempotencyKey) {

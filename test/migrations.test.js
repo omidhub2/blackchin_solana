@@ -428,6 +428,18 @@ test('0017 adds partial indexes for bounded production observability backlog que
 });
 
 
+test('0020 shares wallet operation serialization between tenant withdrawals and sweeps', async () => {
+  const sql = await readFile(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations', '0020_wallet_operation_serialization.sql'),
+    'utf8'
+  );
+  assert.match(sql, /GRANT SELECT ON public\.sweep_jobs TO blackchin_tenant_runtime/i);
+  assert.match(sql, /ENABLE ROW LEVEL SECURITY/i);
+  assert.match(sql, /tenant_id = private\.current_tenant_id\(\)/i);
+  assert.match(sql, /GRANT SELECT \(tenant_id, network, wallet_public_key, operation, status\)[\s\S]*blackchin_sweeper_runtime/i);
+  assert.doesNotMatch(sql, /DROP TABLE|TRUNCATE|DELETE FROM/i);
+});
+
 test('0018 installs isolated native SOL sweeper policies, jobs and runtime grants', async () => {
   const sql = await readFile(
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations', '0018_sweeper_engine.sql'),

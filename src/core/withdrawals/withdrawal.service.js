@@ -22,6 +22,7 @@ import {
 } from '../../infrastructure/database/blockchain-transaction.repository.js';
 import { emitEventSafe } from '../../infrastructure/database/webhook-outbox.repository.js';
 import { recordOperationalEventSafe } from '../../infrastructure/database/operational-event.repository.js';
+import { assertNoActiveSweep, tryLockWalletOperation } from '../../infrastructure/database/wallet-operation.repository.js';
 
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{16,128}$/;
 
@@ -47,71 +48,57 @@ function hashRequest({ fromPublicKey, toPublicKey, amountSol }) {
 
 export function createWithdrawalService({ db, rpc, network, commitment, cipher }) {
   async function reserve({ idempotencyKey, requestHash, walletPublicKey, network, toPublicKey, amountLamports }) {
-    let reservation;
+    const client = await db.connect();
     try {
-      reservation = await db.query(
-      `
-        INSERT INTO api_idempotency_keys
-          (idempotency_key, request_hash, status, wallet_public_key, operation, network, to_public_key, amount_lamports)
-        VALUES ($1, $2, 'processing', $3, 'withdrawal', $4, $5, $6)
-        ON CONFLICT (idempotency_key) WHERE tenant_id IS NULL DO NOTHING
-        RETURNING idempotency_key
-      `,
-      [idempotencyKey, requestHash, walletPublicKey, network, toPublicKey, amountLamports]
+      await client.query('BEGIN');
+      await tryLockWalletOperation(client, network, walletPublicKey);
+      const reservation = await client.query(
+        `INSERT INTO api_idempotency_keys
+           (idempotency_key, request_hash, status, wallet_public_key, operation, network, to_public_key, amount_lamports)
+         VALUES ($1, $2, 'processing', $3, 'withdrawal', $4, $5, $6)
+         ON CONFLICT (idempotency_key) WHERE tenant_id IS NULL DO NOTHING
+         RETURNING idempotency_key`,
+        [idempotencyKey, requestHash, walletPublicKey, network, toPublicKey, amountLamports]
+      );
+      if (reservation.rowCount !== 0) {
+        await assertNoActiveSweep(client, network, walletPublicKey);
+        await client.query('COMMIT');
+        return { reserved: true };
+      }
+      const existingResult = await client.query(
+        `SELECT request_hash, status, response_json, wallet_public_key,
+                operation, network, to_public_key, amount_lamports
+           FROM api_idempotency_keys
+          WHERE idempotency_key = $1 AND tenant_id IS NULL LIMIT 1`,
+        [idempotencyKey]
+      );
+      const existing = existingResult.rows[0];
+      if (!existing) throw conflict('Idempotency reservation could not be read', 'IDEMPOTENCY_ERROR');
+      if (existing.request_hash !== requestHash || existing.operation !== 'withdrawal' ||
+          existing.wallet_public_key !== walletPublicKey || existing.network !== network ||
+          existing.to_public_key !== toPublicKey || String(existing.amount_lamports) !== amountLamports) {
+        throw conflict('Idempotency-Key was already used for a different request', 'IDEMPOTENCY_KEY_REUSED');
+      }
+      if (existing.status === 'completed') {
+        await client.query('COMMIT');
+        return { reserved: false, replay: existing.response_json };
+      }
+      throw conflict(
+        existing.status === 'processing'
+          ? 'A request with this Idempotency-Key is already processing; do not retry with a new key until it is reconciled'
+          : 'This Idempotency-Key belongs to a failed request and cannot be reused',
+        'IDEMPOTENCY_IN_PROGRESS'
       );
     } catch (error) {
-      if (error?.code === '23505' &&
-          error?.constraint === 'uq_withdrawal_one_processing_per_legacy_wallet') {
-        throw conflict(
-          'Another withdrawal from this wallet is still processing or awaiting reconciliation',
-          'WALLET_WITHDRAWAL_IN_PROGRESS'
-        );
+      await client.query('ROLLBACK').catch(() => {});
+      if (error?.code === '23505' && error?.constraint === 'uq_withdrawal_one_processing_per_legacy_wallet') {
+        throw conflict('Another withdrawal from this wallet is still processing or awaiting reconciliation',
+          'WALLET_WITHDRAWAL_IN_PROGRESS');
       }
       throw error;
+    } finally {
+      client.release();
     }
-
-    if (reservation.rowCount !== 0) {
-      return { reserved: true };
-    }
-
-    const existingResult = await db.query(
-      `
-        SELECT request_hash, status, response_json, wallet_public_key, operation, network, to_public_key, amount_lamports
-        FROM api_idempotency_keys
-        WHERE idempotency_key = $1 AND tenant_id IS NULL
-        LIMIT 1
-      `,
-      [idempotencyKey]
-    );
-
-    const existing = existingResult.rows[0];
-
-    if (!existing) {
-      throw conflict('Idempotency reservation could not be read', 'IDEMPOTENCY_ERROR');
-    }
-
-    if (
-      existing.request_hash !== requestHash ||
-      existing.operation !== 'withdrawal' ||
-      existing.wallet_public_key !== walletPublicKey ||
-      existing.network !== network
-    ) {
-      throw conflict(
-        'Idempotency-Key was already used for a different request',
-        'IDEMPOTENCY_KEY_REUSED'
-      );
-    }
-
-    if (existing.status === 'completed') {
-      return { reserved: false, replay: existing.response_json };
-    }
-
-    throw conflict(
-      existing.status === 'processing'
-        ? 'A request with this Idempotency-Key is already processing; do not retry with a new key until it is reconciled'
-        : 'This Idempotency-Key belongs to a failed request and cannot be reused',
-      'IDEMPOTENCY_IN_PROGRESS'
-    );
   }
 
   async function failReservation(idempotencyKey) {
