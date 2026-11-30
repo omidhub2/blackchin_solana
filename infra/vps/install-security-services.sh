@@ -47,6 +47,7 @@ install -o root -g root -m 0755 "$BUILD_BIN" "$STAGE/bin/blackchin-signer-server
 printf '%s\n' "$commit" > "$STAGE/DEPLOYED_COMMIT"
 chown -R root:root "$STAGE"
 chmod -R go-w "$STAGE"
+chmod 0755 "$STAGE"
 
 mv -- "$STAGE" "$TARGET"
 STAGE=""
