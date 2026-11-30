@@ -51,6 +51,12 @@ Enable the Transit secrets engine and create blackchin-envelope as aes256-gcm96 
 
 The signer policy also needs explicit self-token lookup (read on auth/token/lookup-self) and renewal (update on auth/token/renew-self) for Agent token lifecycle. Do not grant the signer policy mount, key-management, policy-management, or token-creation capabilities.
 
+After Transit and the OS identities are ready, bootstrap the signer AppRole and Vault Agent from the repository:
+
+    sudo bash infra/vps/bootstrap-vault-agent.sh
+
+The script prompts for the Vault bootstrap token without echoing it, verifies the existing Transit key settings, installs the signer policy and AppRole, and stores AppRole credentials with restricted permissions outside the checkout. It then enables the Vault Agent service and verifies its token sink. The bootstrap token supplied to this run is revoked after the Agent is confirmed ready. The script does not print credentials; do not copy secret values into chat or terminal logs. It preserves existing AppRole credential files on reruns and fails if only one credential file exists. The AppRole SecretID expires after 30 days and must be rotated deliberately before expiry.
+
 ## Service installation and staged activation
 
 1. Build blackchin-signer-server from the reviewed commit with Cargo's lockfile. Install the binary read-only to service users.
