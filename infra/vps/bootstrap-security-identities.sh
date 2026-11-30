@@ -6,7 +6,7 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 
-for tool in openssl node install chown chmod stat runuser psql; do
+for tool in openssl node install chown chmod stat runuser psql getent mktemp tail; do
   command -v "$tool" >/dev/null 2>&1 || { echo "Required tool is missing: $tool" >&2; exit 1; }
 done
 [[ -x /opt/blackchin/bin/blackchin-signer-server && -f /opt/blackchin/DEPLOYED_COMMIT ]] || {
@@ -33,7 +33,6 @@ FILES=(
   /etc/blackchin-authority/transport-token
   /etc/blackchin-authority/database.json
   /etc/blackchin-authority/signing-key.pem
-  /etc/blackchin-authority/signing-public.pem
 )
 for path in "${FILES[@]}"; do
   if [[ -e "$path" ]]; then
@@ -105,8 +104,6 @@ install -o blackchin-signer -g blackchin-signer-rpc -m 0600 "$TMP_DIR/signer-dat
 install -o blackchin-authority -g blackchin-authority-rpc -m 0600 "$TMP_DIR/authority-token" /etc/blackchin-authority/transport-token
 install -o blackchin-authority -g blackchin-authority-rpc -m 0600 "$TMP_DIR/authority-database.json" /etc/blackchin-authority/database.json
 install -o blackchin-authority -g blackchin-authority-rpc -m 0600 "$TMP_DIR/signing-key.pem" /etc/blackchin-authority/signing-key.pem
-install -o root -g blackchin-signer-rpc -m 0640 "$TMP_DIR/signing-public.pem" /etc/blackchin-authority/signing-public.pem
-
 cat > /etc/blackchin/signer.env <<EOF
 SIGNER_SOCKET_PATH=/run/blackchin-signer/sign.sock
 SIGNER_TOKEN_FILE=/etc/blackchin-signer/transport-token
