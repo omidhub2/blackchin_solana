@@ -31,18 +31,13 @@ Before creating an identity on an existing host, check whether it already exists
 
 Never apply either security-service schema to Neon, the application database, or the other security-service database.
 
-Create two independent owner roles (NOLOGIN), two runtime roles (LOGIN), and two databases:
+From the reviewed repository checkout, run:
 
-| Database | Owner role | Runtime OS/database identity |
-| --- | --- | --- |
-| blackchin_signer | blackchin_signer_owner | blackchin-signer |
-| blackchin_authority | blackchin_authority_owner | blackchin-authority |
+    sudo bash infra/vps/bootstrap-local-databases.sh
 
-Use PostgreSQL local peer authentication so each process can connect only as its matching OS identity. Revoke CONNECT from PUBLIC, then grant it only to the corresponding runtime role. Do not give the API user membership in these database roles.
+The script checks local PostgreSQL durability settings and required OS identities, creates only missing database roles/databases, keeps the two owners separate from runtime logins, applies the initial schemas transactionally, grants the documented minimum table privileges, verifies peer authentication and confirms the API OS identity cannot connect to either security database. It does not read or modify Neon or the application database.
 
-Apply nitro/signer-server/schema.sql to the dedicated signer database as its owner. The signer runtime needs SELECT and INSERT on the four signer tables and UPDATE only on roots, children and requests as required for lifecycle changes, row locking and durable responses. Apply nitro/signer-server/authority-schema.sql to the separate authority database as its owner. The authority runtime needs SELECT and UPDATE(request_hash, capability) only. Approval insertion/revocation belongs to a separate administrator identity, never the API.
-
-The current schema files are initial schemas, not an idempotent migration runner. On a fresh database, apply each once. Before rerunning after an interrupted attempt, inspect pg_database, pg_roles and the target tables. If only part of a bootstrap exists, stop and reconcile it; do not drop a database or role to make a script pass.
+The bootstrap is safe to rerun after a successful initial setup: it recognizes the complete initial table sets and reapplies grants. It stops without applying a schema if it finds a partial table set or an unexpected database owner. Review that state manually; never drop a security database just to make the script pass. This script provisions only the initial schema baseline. Future schema changes must be delivered as explicit, versioned migrations rather than appended to the initial schema.
 
 ## Persistent Vault
 
