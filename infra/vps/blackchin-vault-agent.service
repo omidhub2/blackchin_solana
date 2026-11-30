@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 User=blackchin-signer
 Group=blackchin-signer-rpc
-ExecStart=/usr/local/bin/vault agent -config=/etc/blackchin-signer/vault-agent.hcl
+ExecStart=/usr/bin/vault agent -config=/etc/blackchin-signer/vault-agent.hcl
 RuntimeDirectory=blackchin-vault-agent
 RuntimeDirectoryMode=0700
 UMask=0077
