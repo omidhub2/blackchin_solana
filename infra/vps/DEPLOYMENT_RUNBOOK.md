@@ -59,9 +59,14 @@ The script prompts for the Vault bootstrap token without echoing it, verifies th
 
 ## Service installation and staged activation
 
-1. Build blackchin-signer-server from the reviewed commit with Cargo's lockfile. Install the binary read-only to service users.
-2. Install the signer and authority units only after reviewing User, Group, socket paths, environment-file paths, runtime-directory permissions and resource limits against the actual host.
-3. Place the Authority private key, signer and authority transport tokens, database configs, Vault AppRole files and API transport tokens in their documented secret directories with mode 0600. Generate unique values per host; do not store values in Git.
+1. Build and test blackchin-signer-server from the reviewed commit with Cargo's lockfile:
+   
+       cargo test --locked --manifest-path nitro/signer-server/Cargo.toml
+       cargo build --release --locked --manifest-path nitro/signer-server/Cargo.toml
+
+2. From the repository checkout, run `sudo bash infra/vps/install-security-services.sh`. This installs the built binary and the minimal Node authority runtime into a root-owned `/opt/blackchin` tree, installs the signer and authority unit files, and reloads systemd. It refuses to overwrite an existing `/opt/blackchin` and does not create secrets, enable either service, or start them. The installer targets Ubuntu's `/usr/bin/node` and the provided unit paths; review those if the host differs.
+
+3. Place the Authority private key, signer and authority transport tokens, database configs, and API transport tokens in their documented secret directories with mode 0600. Generate unique values per host; do not store values in Git.
 4. Start Vault Agent, then signer, then authority; verify each with systemctl, Unix socket permissions, journal logs and the authenticated health probes. Vault must be unsealed before the Agent and signer can become ready.
 5. Keep the API in legacy mode while infrastructure is prepared. Remote API mode requires both working sockets and transport tokens and changes signing behavior for existing standalone wallets. Do not switch the production API merely to test service startup.
 6. Only after service isolation, database grants, Transit wrap/unwrap, Agent renewal, independent approvals, backups and a no-broadcast Devnet integration have been verified should the remote API mode be considered.
