@@ -8,6 +8,7 @@ fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+API_OS_USER="${BLACKCHIN_API_USER:-blackchin}"
 SIGNER_SCHEMA="$REPO_ROOT/nitro/signer-server/schema.sql"
 AUTHORITY_SCHEMA="$REPO_ROOT/nitro/signer-server/authority-schema.sql"
 
@@ -18,7 +19,7 @@ for tool in psql pg_isready runuser; do
   }
 done
 
-for account in blackchin-signer blackchin-authority blackchin; do
+for account in blackchin-signer blackchin-authority "$API_OS_USER"; do
   id "$account" >/dev/null 2>&1 || {
     echo "Required OS account is missing: $account" >&2
     exit 1
@@ -164,7 +165,7 @@ authority_identity="$(runuser -u blackchin-authority -- psql -XAtq -h /run/postg
   exit 1
 }
 
-if runuser -u blackchin -- psql -XAtq -h /run/postgresql -d blackchin_signer -c 'SELECT 1' >/dev/null 2>&1; then
+if runuser -u "$API_OS_USER" -- psql -XAtq -h /run/postgresql -d blackchin_signer -c 'SELECT 1' >/dev/null 2>&1; then
   echo "Security check failed: API OS identity can connect to signer database." >&2
   exit 1
 fi
