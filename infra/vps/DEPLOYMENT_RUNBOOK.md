@@ -35,7 +35,7 @@ From the reviewed repository checkout, run:
 
     sudo bash infra/vps/bootstrap-local-databases.sh
 
-The script checks local PostgreSQL durability settings and required OS identities, creates only missing database roles/databases, keeps the two owners separate from runtime logins, applies the initial schemas transactionally, grants the documented minimum table privileges, verifies peer authentication and confirms the API OS identity cannot connect to either security database. It does not read or modify Neon or the application database.
+The script checks local PostgreSQL durability settings and required OS identities, creates only missing database roles/databases, keeps the two owners separate from runtime logins, applies the initial schemas transactionally, grants the documented minimum table privileges, verifies peer authentication and confirms the API OS identity cannot connect to either security database. It does not read or modify Neon or the application database. It assumes the API OS account is named blackchin; for a different account, set BLACKCHIN_API_USER before invoking the script.
 
 The bootstrap is safe to rerun after a successful initial setup: it recognizes the complete initial table sets and reapplies grants. It stops without applying a schema if it finds a partial table set or an unexpected database owner. Review that state manually; never drop a security database just to make the script pass. This script provisions only the initial schema baseline. Future schema changes must be delivered as explicit, versioned migrations rather than appended to the initial schema.
 
