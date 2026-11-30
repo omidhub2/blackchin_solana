@@ -120,7 +120,7 @@ apply_initial_schema() {
   runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -d "$database" <<SQL
 BEGIN;
 SET ROLE "$owner_role";
-\\i $schema_file
+\i $schema_file
 RESET ROLE;
 COMMIT;
 SQL
