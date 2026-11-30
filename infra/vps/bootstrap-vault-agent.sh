@@ -190,9 +190,8 @@ if [[ "$sink_owner" != "blackchin-signer:blackchin-signer-rpc:600" ]]; then
   exit 1
 fi
 
-vault token revoke -self >/dev/null
 unset VAULT_TOKEN
 echo "Transit key metadata verified; signer policy and AppRole configured."
-echo "The bootstrap token supplied for this run was revoked."
+echo "Keep the Vault bootstrap token secured until all Vault-side service setup is complete, then revoke it."
 echo "Vault Agent is active and its token sink has restricted permissions."
 echo "No root token, AppRole SecretID or sink token was printed."
