@@ -55,7 +55,7 @@ After Transit and the OS identities are ready, bootstrap the signer AppRole and 
 
     sudo bash infra/vps/bootstrap-vault-agent.sh
 
-The script prompts for the Vault bootstrap token without echoing it, verifies the existing Transit key settings, installs the signer policy and AppRole, and stores AppRole credentials with restricted permissions outside the checkout. It then enables the Vault Agent service and verifies its token sink. The bootstrap token supplied to this run is revoked after the Agent is confirmed ready. The script does not print credentials; do not copy secret values into chat or terminal logs. It preserves existing AppRole credential files on reruns and fails if only one credential file exists. The AppRole SecretID expires after 30 days and must be rotated deliberately before expiry.
+The script prompts for the Vault bootstrap token without echoing it, verifies the existing Transit key settings, installs the signer policy and AppRole, and stores AppRole credentials with restricted permissions outside the checkout. It then enables the Vault Agent service and verifies its token sink. The script does not print credentials; do not copy secret values into chat or terminal logs. Keep the administrative token secured until all Vault-side service setup is complete, then revoke it as a separate final hardening step. It preserves existing AppRole credential files on reruns and fails if only one credential file exists. The AppRole SecretID expires after 30 days and must be rotated deliberately before expiry.
 
 ## Service installation and staged activation
 
