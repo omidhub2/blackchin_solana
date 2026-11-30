@@ -17,7 +17,7 @@ import type { CredentialRecord, ListResponse } from '@/lib/types';
 type TenantOption = { id: number | string; tenantCode: string; displayName: string; status: string };
 
 const allScopes = [
-  'wallets:read', 'wallets:write', 'addresses:write', 'deposits:read', 'deposits:write',
+  'wallets:read', 'wallets:write', 'addresses:write', 'hot-wallets:manage', 'deposits:read', 'deposits:write',
   'withdrawals:read', 'withdrawals:estimate', 'withdrawals:submit', 'transactions:read',
   'webhooks:read', 'webhooks:write', 'assets:read', 'assets:write'
 ];
