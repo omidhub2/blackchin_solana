@@ -100,7 +100,8 @@ test('credential authentication rejects unknown prefix and wrong secret', async 
       tenant_status: 'active',
       metadata: {},
       tenant_created_at: new Date(),
-      tenant_updated_at: new Date()
+      tenant_updated_at: new Date(),
+      database_now: new Date(1_800_000_000_000)
     }]
   }));
 
@@ -136,6 +137,7 @@ test('credential authentication rejects inactive, revoked and expired credential
         metadata: {},
         tenant_created_at: new Date(),
         tenant_updated_at: new Date(),
+      database_now: new Date(1_800_000_000_000),
         ...overrides
       }]
     }));
@@ -164,7 +166,8 @@ test('successful authentication updates last_used_at and returns trusted tenant 
           tenant_status: 'active',
           metadata: {},
           tenant_created_at: new Date(),
-          tenant_updated_at: new Date()
+          tenant_updated_at: new Date(),
+      database_now: new Date(1_800_000_000_000)
         }]
       }
     : { rowCount: 1, rows: [] });
@@ -172,6 +175,7 @@ test('successful authentication updates last_used_at and returns trusted tenant 
   const identity = await authenticateApiCredential(db, 'bc_live_prefix.secret');
   assert.equal(identity.tenant.id, '7');
   assert.equal(identity.tenant.status, 'active');
+  assert.equal(identity.contextIssuedAt, 1_800_000_000);
   assert.deepEqual(identity.credential.scopes, ['wallets:read']);
   assert.match(db.calls[1].sql, /last_used_at = NOW\(\)/);
 });
