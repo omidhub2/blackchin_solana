@@ -48,7 +48,8 @@ export function createTenantAuthHook({
 
     const signedContext = contextSigner.create({
       tenantId: tenant.id,
-      credentialId: tenant.credentialId
+      credentialId: tenant.credentialId,
+      issuedAt: identity.contextIssuedAt
     });
     const tenantDb = createTenantScopedDatabase(tenantPool, signedContext);
 
