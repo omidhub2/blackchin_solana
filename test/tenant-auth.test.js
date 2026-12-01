@@ -43,7 +43,8 @@ function credentialDb({ tenantStatus = 'active', credentialStatus = 'active', ex
             tenant_status: tenantStatus,
             metadata: {},
             tenant_created_at: new Date(),
-            tenant_updated_at: new Date()
+            tenant_updated_at: new Date(),
+            database_now: new Date(1_800_000_000_000)
           }]
         };
       }
@@ -103,6 +104,27 @@ test('tenant auth attaches trusted tenant identity and credential scopes', async
   });
   assert.equal(Object.isFrozen(request.tenant), true);
   assert.equal(Object.isFrozen(request.tenant.scopes), true);
+});
+
+test('tenant auth signs context with the authenticated database timestamp, not VPS time', async () => {
+  const db = credentialDb();
+  const signer = createTenantContextSigner('a'.repeat(64), {
+    now: () => 1_000,
+    nonce: () => 'b'.repeat(32)
+  });
+  let context;
+  const hook = createTenantAuthHook({
+    db,
+    tenantPool: { async connect() { return { async query() { return { rows: [] }; }, release() {} }; } },
+    contextSigner: { create(claims) {
+      context = claims;
+      return signer.create(claims);
+    } },
+    createTenantServices: (tenantDb) => ({ deps: { db: tenantDb } })
+  });
+  const request = { headers: { 'x-api-key': 'bc_live_prefix.secret' } };
+  await hook(request, replyStub());
+  assert.equal(context.issuedAt, 1_800_000_000);
 });
 
 test('tenant auth rejects suspended tenants and revoked credentials', async () => {
