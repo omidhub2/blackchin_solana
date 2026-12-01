@@ -31,12 +31,16 @@ export function createTenantContextSigner(keyHex, {
   const key = contextKeyFromHex(keyHex);
 
   return Object.freeze({
-    create({ tenantId, credentialId }) {
+    create({ tenantId, credentialId, issuedAt = null }) {
+      const timestamp = issuedAt === null ? Math.floor(now() / 1000) : Number(issuedAt);
+      if (!Number.isSafeInteger(timestamp) || timestamp <= 0) {
+        throw new TypeError('issuedAt must be a positive safe integer timestamp');
+      }
       const claims = {
         version: 1,
         tenantId: assertTenantId(tenantId, 'tenantId'),
         credentialId: assertTenantId(credentialId, 'credentialId'),
-        issuedAt: Math.floor(now() / 1000),
+        issuedAt: timestamp,
         nonce: nonce()
       };
       const payload = JSON.stringify(claims);
