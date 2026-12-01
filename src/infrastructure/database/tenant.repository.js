@@ -160,7 +160,8 @@ export async function authenticateApiCredential(db, apiKey) {
             c.scopes, c.status AS credential_status, c.expires_at, c.last_used_at,
             c.revoked_at, c.created_at AS credential_created_at,
             t.tenant_code, t.display_name, t.status AS tenant_status, t.metadata,
-            t.created_at AS tenant_created_at, t.updated_at AS tenant_updated_at
+            t.created_at AS tenant_created_at, t.updated_at AS tenant_updated_at,
+            statement_timestamp() AS database_now
      FROM tenant_api_credentials c
      INNER JOIN tenants t ON t.id = c.tenant_id
      WHERE c.key_prefix = $1
@@ -169,7 +170,8 @@ export async function authenticateApiCredential(db, apiKey) {
   );
   const row = result.rows[0];
   if (!row || row.credential_status !== 'active' || row.tenant_status !== 'active' ||
-      row.revoked_at || (row.expires_at && new Date(row.expires_at).getTime() <= Date.now())) {
+      row.revoked_at || !row.database_now ||
+      (row.expires_at && new Date(row.expires_at).getTime() <= new Date(row.database_now).getTime())) {
     return null;
   }
 
@@ -185,6 +187,9 @@ export async function authenticateApiCredential(db, apiKey) {
   );
 
   return {
+    // Use the same database clock that validates this context in PostgreSQL RLS.
+    // This keeps tenant auth correct even when the API host clock is skewed.
+    contextIssuedAt: Math.floor(new Date(row.database_now).getTime() / 1000),
     tenant: mapTenant({
       id: row.tenant_id,
       tenant_code: row.tenant_code,
