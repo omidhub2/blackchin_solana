@@ -70,7 +70,7 @@ Tenant endpoints are managed under `/api/v1/tenant/webhooks`. Secret material is
 
 ## Retired API paths
 
-The previous global routes such as `/api/v1/wallets`, `/api/v1/hd-wallets`, and `/api/v1/transfers` are retired and return 404. Use the tenant-scoped routes documented in `API_REFERENCE.md`. Operator dashboard APIs remain under `/api/v1/dashboard` and use operator session/CSRF authentication, not partner API keys.
+Customer wallet routes are mounted only under `/api/v1/tenant`. Operator dashboard APIs remain under `/api/v1/dashboard` and use operator session/CSRF authentication, not partner API keys.
 
 ## Current chain scope
 
