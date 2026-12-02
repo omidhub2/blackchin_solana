@@ -66,13 +66,13 @@ function ServiceRow({
 
 export default function OverviewPage() {
   const { t } = useI18n();
-  const { status: streamStatus, recentEvents } = useRealtime();
+  const { recentEvents } = useRealtime();
   const [range, setRange] = useState('24h');
 
   const overview = useQuery({
     queryKey: ['overview', range],
     queryFn: () => api.get<OverviewResponse>('/overview', { range }),
-    refetchInterval: streamStatus === 'live' ? false : 15_000
+    refetchInterval: 15_000
   });
 
   const data = overview.data;
@@ -122,7 +122,7 @@ export default function OverviewPage() {
           <div className="grid gap-2.5 sm:grid-cols-2">
             <ServiceRow icon={Server} label={t('overview.rpcHealth')} status={data?.services.rpc.status ?? 'unavailable'} detail={data?.services.rpc.latencyMs !== undefined ? `${data.services.rpc.latencyMs} ms` : data?.services.rpc.reason} />
             <ServiceRow icon={Radio} label={t('overview.scanner')} status={data?.services.scanner.status ?? 'idle'} detail={data?.services.scanner.lastRunAt ? formatRelative(data.services.scanner.lastRunAt) : 'No scan yet'} />
-            <ServiceRow icon={Cpu} label={t('overview.signer')} status={data?.services.signer.status ?? 'unavailable'} detail={data?.services.signer.kms ? 'KMS/HSM' : 'Application encryption'} />
+            <ServiceRow icon={Cpu} label={t('overview.signer')} status={data?.services.signer.status ?? 'unavailable'} detail={data?.services.signer.mode === 'remote' ? `Remote signer: ${data.services.signer.checks?.signer ?? 'unavailable'} · Authority: ${data.services.signer.checks?.authority ?? 'unavailable'}` : data?.services.signer.note ?? 'Checking signer…'} />
             <ServiceRow icon={Webhook} label={t('overview.webhooks')} status={data?.services.webhooks.status ?? 'disabled'} detail={data?.services.webhooks.lastRunAt ? formatRelative(data.services.webhooks.lastRunAt) : undefined} />
           </div>
           <div className="mt-4 grid grid-cols-3 gap-2.5">
