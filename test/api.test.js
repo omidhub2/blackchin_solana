@@ -197,17 +197,14 @@ test('Prometheus metrics are API-key protected and use route templates', async (
   }
 });
 
-test('health is public; every other route requires the API key', async () => {
+test('health is public; protected operational endpoints require the API key', async () => {
   const { app } = makeApp();
 
   try {
     assert.equal((await app.inject({ url: '/health' })).statusCode, 200);
-    assert.equal((await app.inject({ url: '/api/v1/hd-wallets/1' })).statusCode, 401);
-    assert.equal(
-      (await app.inject({ url: '/api/v1/hd-wallets/1', headers: { 'x-api-key': 'wrong' } })).statusCode,
-      401
-    );
-    assert.equal((await app.inject({ url: '/api/v1/hd-wallets/1', headers: HI })).statusCode, 200);
+    assert.equal((await app.inject({ url: '/metrics' })).statusCode, 401);
+    assert.equal((await app.inject({ url: '/metrics', headers: { 'x-api-key': 'wrong' } })).statusCode, 401);
+    assert.equal((await app.inject({ url: '/metrics', headers: HI })).statusCode, 503);
   } finally {
     await app.close();
   }
@@ -234,308 +231,23 @@ test('unknown routes return 404 and invalid JSON returns 400', async () => {
   }
 });
 
-test('creating an HD wallet validates the body and returns the recovery token', async () => {
-  const { app, fake } = makeApp();
-
-  try {
-    const created = await app.inject({
-      method: 'POST',
-      url: '/api/v1/hd-wallets',
-      headers: HI,
-      payload: { label: 'treasury' }
-    });
-
-    assert.equal(created.statusCode, 201);
-    assert.ok(created.json().recovery.token);
-    assert.equal(created.json().wallet.id, '1');
-    assert.deepEqual(fake.calls.at(-1)[1], { label: 'treasury', ownerId: undefined });
-
-    const unknownField = await app.inject({
-      method: 'POST',
-      url: '/api/v1/hd-wallets',
-      headers: HI,
-      payload: { label: 'x', ownerId: 'a', nextAccountIndex: 99 }
-    });
-
-    assert.equal(unknownField.statusCode, 400);
-    assert.match(unknownField.json().message, /Unsupported/);
-
-    const badOwner = await app.inject({
-      method: 'POST',
-      url: '/api/v1/hd-wallets',
-      headers: HI,
-      payload: { ownerId: 'bad owner!' }
-    });
-
-    assert.equal(badOwner.statusCode, 400);
-  } finally {
-    await app.close();
-  }
-});
-
-test('HD wallet id routing validates numeric ids', async () => {
+test('legacy global wallet, HD-wallet and transfer APIs are not mounted', async () => {
   const { app } = makeApp();
-
+  const paths = [
+    '/api/v1/wallets',
+    `/api/v1/wallets/${DESTINATION}`,
+    '/api/v1/hd-wallets',
+    '/api/v1/hd-wallets/1/accounts',
+    '/api/v1/transfers',
+    '/api/v1/transfers/estimate',
+    `/api/v1/transfers/${'2'.repeat(88)}`
+  ];
   try {
-    assert.equal((await app.inject({ url: '/api/v1/hd-wallets/abc', headers: HI })).statusCode, 400);
-    assert.equal((await app.inject({ url: '/api/v1/hd-wallets/0', headers: HI })).statusCode, 400);
-    assert.equal((await app.inject({ url: '/api/v1/hd-wallets/2', headers: HI })).statusCode, 404);
-  } finally {
-    await app.close();
-  }
-});
-
-test('batch account creation enforces count limits', async () => {
-  const { app, fake } = makeApp();
-
-  try {
-    for (const count of [0, 51, 2.5, 'abc']) {
-      const response = await app.inject({
-        method: 'POST',
-        url: '/api/v1/hd-wallets/1/accounts/batch',
-        headers: HI,
-        payload: { count }
-      });
-
-      assert.equal(response.statusCode, 400, `count=${count}`);
+    for (const url of paths) {
+      const response = await app.inject({ url, headers: HI });
+      assert.equal(response.statusCode, 404, url);
+      assert.equal(response.json().error, 'NOT_FOUND', url);
     }
-
-    const ok = await app.inject({
-      method: 'POST',
-      url: '/api/v1/hd-wallets/1/accounts/batch',
-      headers: HI,
-      payload: { count: 2 }
-    });
-
-    assert.equal(ok.statusCode, 201);
-    assert.equal(ok.json().accounts.length, 1);
-    assert.equal(fake.calls.find(([name]) => name === 'createAccounts')[2], 2);
-
-    // The mnemonic is resolved through the HD wallet service, never the body.
-    assert.ok(fake.calls.some(([name]) => name === 'revealMnemonicForSigning'));
-  } finally {
-    await app.close();
-  }
-});
-
-test('recovery phrase consumption requires explicit confirmation', async () => {
-  const { app } = makeApp();
-
-  try {
-    const response = await app.inject({
-      method: 'POST',
-      url: '/api/v1/hd-wallets/1/recovery-phrase/consume',
-      headers: HI,
-      payload: { token: 't'.repeat(40), confirm: false }
-    });
-
-    assert.equal(response.statusCode, 409);
-  } finally {
-    await app.close();
-  }
-});
-
-test('wallet metadata resolves HD children when no standalone wallet exists', async () => {
-  const { app } = makeApp();
-
-  try {
-    const response = await app.inject({ url: `/api/v1/wallets/${DESTINATION}`, headers: HI });
-
-    assert.equal(response.statusCode, 200);
-    assert.equal(response.json().walletType, 'hd_child');
-
-    const invalid = await app.inject({ url: '/api/v1/wallets/not-a-key', headers: HI });
-    assert.equal(invalid.statusCode, 400);
-    assert.equal(invalid.json().error, 'INVALID_PUBLIC_KEY');
-  } finally {
-    await app.close();
-  }
-});
-
-test('transfer estimate and submit validate their contract', async () => {
-  const { app, fake } = makeApp();
-
-  try {
-    const missing = await app.inject({
-      method: 'POST',
-      url: '/api/v1/transfers/estimate',
-      headers: HI,
-      payload: { fromPublicKey: DESTINATION }
-    });
-
-    assert.equal(missing.statusCode, 400);
-
-    const unapproved = await app.inject({
-      method: 'POST',
-      url: '/api/v1/transfers',
-      headers: { ...HI, 'idempotency-key': 'key-0000000000001' },
-      payload: { fromPublicKey: DESTINATION, toPublicKey: DESTINATION, amountSol: '0.1', approved: false }
-    });
-
-    assert.equal(unapproved.statusCode, 400);
-    assert.equal(unapproved.json().error, 'APPROVAL_REQUIRED');
-
-    const noKey = await app.inject({
-      method: 'POST',
-      url: '/api/v1/transfers',
-      headers: HI,
-      payload: { fromPublicKey: DESTINATION, toPublicKey: DESTINATION, amountSol: '0.1', approved: true }
-    });
-
-    assert.equal(noKey.statusCode, 400);
-    assert.equal(noKey.json().error, 'INVALID_IDEMPOTENCY_KEY');
-
-    const badAmount = await app.inject({
-      method: 'POST',
-      url: '/api/v1/transfers',
-      headers: { ...HI, 'idempotency-key': 'key-0000000000001' },
-      payload: { fromPublicKey: DESTINATION, toPublicKey: DESTINATION, amountSol: '0.0000000001', approved: true }
-    });
-
-    assert.equal(badAmount.statusCode, 400);
-    assert.equal(badAmount.json().error, 'INVALID_AMOUNT');
-
-    const ok = await app.inject({
-      method: 'POST',
-      url: '/api/v1/transfers',
-      headers: { ...HI, 'idempotency-key': 'key-0000000000001' },
-      payload: { fromPublicKey: DESTINATION, toPublicKey: DESTINATION, amountSol: '0.1', approved: true }
-    });
-
-    assert.equal(ok.statusCode, 201);
-    assert.equal(ok.json().sent, true);
-    assert.equal(fake.calls.filter(([name]) => name === 'submit').length, 1);
-
-    const replay = await app.inject({
-      method: 'POST',
-      url: '/api/v1/transfers',
-      headers: { ...HI, 'idempotency-key': 'replay-key-0000001' },
-      payload: { fromPublicKey: DESTINATION, toPublicKey: DESTINATION, amountSol: '0.1', approved: true }
-    });
-
-    assert.equal(replay.statusCode, 200);
-  } finally {
-    await app.close();
-  }
-});
-
-test('deposit routes validate signatures and public keys', async () => {
-  const { app } = makeApp();
-
-  try {
-    const badSignature = await app.inject({
-      url: '/api/v1/deposits/abc?publicKey=' + DESTINATION,
-      headers: HI
-    });
-
-    assert.equal(badSignature.statusCode, 400);
-
-    const goodSignature = '2'.repeat(88);
-    const verify = await app.inject({
-      url: `/api/v1/transfers/${goodSignature}?publicKey=${DESTINATION}`,
-      headers: HI
-    });
-
-    assert.equal(verify.statusCode, 200);
-    assert.equal(verify.json().found, true);
-
-    const record = await app.inject({
-      method: 'POST',
-      url: `/api/v1/transfers/${goodSignature}/confirm`,
-      headers: HI,
-      payload: { publicKey: DESTINATION }
-    });
-
-    assert.equal(record.statusCode, 201);
-    assert.equal(record.json().created, true);
-
-    const history = await app.inject({
-      url: `/api/v1/wallets/${DESTINATION}/deposits?limit=5`,
-      headers: HI
-    });
-
-    assert.equal(history.statusCode, 200);
-    assert.equal(history.json().walletPublicKey, DESTINATION);
-  } finally {
-    await app.close();
-  }
-});
-
-test('domain errors are mapped without leaking internals', async () => {
-  const fake = createFakeServices();
-
-  fake.services.hdWallets.getHdWallet = async () => {
-    const error = new Error('connection to 10.0.0.5:5432 failed');
-    error.code = 'ECONNREFUSED';
-    throw error;
-  };
-
-  const app = buildServer({ logger: false, services: fake.services });
-
-  try {
-    const response = await app.inject({ url: '/api/v1/hd-wallets/1', headers: HI });
-
-    assert.equal(response.statusCode, 500);
-    assert.equal(response.json().error, 'INTERNAL_SERVER_ERROR');
-    assert.doesNotMatch(response.json().message, /10\.0\.0\.5/);
-  } finally {
-    await app.close();
-  }
-});
-
-test('balance and history endpoints preserve their query contracts', async () => {
-  const { app, fake } = makeApp();
-
-  try {
-    const balance = await app.inject({ url: `/api/v1/wallets/${DESTINATION}/balance`, headers: HI });
-    assert.equal(balance.statusCode, 200);
-    assert.equal(fake.calls.at(-1)[0], 'getWalletBalance');
-
-    const aggregate = await app.inject({ url: '/api/v1/hd-wallets/1/balance', headers: HI });
-    assert.equal(aggregate.statusCode, 200);
-    assert.equal(fake.calls.at(-1)[0], 'getHdWalletBalance');
-
-    const transactions = await app.inject({ url: '/api/v1/hd-wallets/1/transactions?limit=5', headers: HI });
-    assert.equal(transactions.statusCode, 200);
-    assert.deepEqual(fake.calls.find(([name]) => name === 'listHdWalletTransactions')[2].limit, 5);
-
-    const badLimit = await app.inject({ url: '/api/v1/hd-wallets/1/transactions?limit=1000', headers: HI });
-    assert.equal(badLimit.statusCode, 400);
-  } finally {
-    await app.close();
-  }
-});
-
-test('status routes accept only known lifecycle values', async () => {
-  const { app } = makeApp();
-
-  try {
-    const ok = await app.inject({
-      method: 'PATCH',
-      url: '/api/v1/hd-wallets/1',
-      headers: HI,
-      payload: { status: 'disabled' }
-    });
-
-    assert.equal(ok.statusCode, 200);
-
-    const bad = await app.inject({
-      method: 'PATCH',
-      url: '/api/v1/hd-wallets/1',
-      headers: HI,
-      payload: { status: 'nuked' }
-    });
-
-    assert.equal(bad.statusCode, 400);
-
-    const account = await app.inject({
-      method: 'PATCH',
-      url: `/api/v1/wallets/${DESTINATION}/status`,
-      headers: HI,
-      payload: { status: 'archived' }
-    });
-
-    assert.equal(account.statusCode, 200);
   } finally {
     await app.close();
   }
