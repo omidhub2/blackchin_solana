@@ -5,7 +5,8 @@ import { badRequest, notFound } from '../errors.js';
 import { findHdWalletById } from '../../infrastructure/database/hd-wallet.repository.js';
 import {
   listTransactionsByHdWallet,
-  listTransactionsByWallet
+  listTransactionsByWallet,
+  listTransactionsForTenant
 } from '../../infrastructure/database/blockchain-transaction.repository.js';
 
 const DIRECTIONS = ['deposit', 'withdrawal'];
@@ -37,6 +38,19 @@ function normalizeDirection(direction) {
 
 export function createTransactionService({ db }) {
   return Object.freeze({
+    async listForTenant(tenantId, { limit, offset, direction } = {}) {
+      const paging = normalizePaging({ limit, offset });
+      const tenant = String(tenantId);
+      return {
+        tenantId: tenant,
+        ...paging,
+        items: await listTransactionsForTenant(db, tenant, {
+          ...paging,
+          direction: normalizeDirection(direction)
+        })
+      };
+    },
+
     async listWalletTransactions(publicKey, { limit, offset, direction } = {}) {
       const paging = normalizePaging({ limit, offset });
 
