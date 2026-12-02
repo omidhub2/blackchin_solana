@@ -20,9 +20,7 @@ const CREDENTIAL_SCOPES = new Set([
   'withdrawals:approve',
   'transactions:read',
   'webhooks:read',
-  'webhooks:write',
-  'assets:read',
-  'assets:write'
+  'webhooks:write'
 ]);
 
 function mapTenant(row) {
