@@ -6,9 +6,7 @@ from that credential, and each operation enforces its required scope. The
 operator dashboard remains under `/api/v1/dashboard/` with its session-cookie
 authentication.
 
-The former global customer routes (`/api/v1/wallets`, `/api/v1/hd-wallets`,
-and `/api/v1/transfers`) are retired and are not mounted. Use the corresponding
-tenant wallet, balance, deposit, transaction, and withdrawal endpoints below.
+Customer wallet operations use the tenant wallet, balance, deposit, transaction, and withdrawal endpoints below.
 The system supports native SOL on Solana; tenant HD child accounts are the
 source addresses for deposits and withdrawals.
 
@@ -82,6 +80,7 @@ is taken from the credential, never the body.
 | Method | Path | Scope |
 |---|---|---|
 | `POST` | `/api/v1/tenant/hd-wallets` | `wallets:write` |
+| `POST` | `/api/v1/tenant/hd-wallets/:id/provision` | `wallets:write` |
 | `GET` | `/api/v1/tenant/hd-wallets/:id/balance` | `wallets:read` |
 | `GET` | `/api/v1/tenant/hd-wallets/:id` | `wallets:read` |
 | `PATCH` | `/api/v1/tenant/hd-wallets/:id` | `wallets:write` |
