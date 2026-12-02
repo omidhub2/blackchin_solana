@@ -19,7 +19,22 @@ import { getDefaultCipher } from './security/hd-envelope.js';
 export const solanaRpc = Object.freeze({
   network: solanaNetwork,
   commitment: defaultCommitment,
-  getBalance: (publicKey, commitment) => solana.getSolBalance(publicKey, commitment ?? defaultCommitment),
+  // Wallet existence and tenant ownership are checked by the balance service
+  // against its tenant-scoped database before it calls this RPC-only adapter.
+  // The legacy getSolBalance helper intentionally looks up the legacy wallets
+  // table, which does not contain tenant HD children in wallet_accounts.
+  getBalance: async (publicKey, requestedCommitment) => {
+    const address = new PublicKey(publicKey);
+    const commitmentLevel = requestedCommitment ?? defaultCommitment;
+    const lamports = await connection.getBalance(address, commitmentLevel);
+    return {
+      publicKey: address.toBase58(),
+      network: solanaNetwork,
+      commitment: commitmentLevel,
+      lamports: String(lamports),
+      sol: solana.formatLamports(lamports)
+    };
+  },
   getSlot: (commitment) => connection.getSlot(commitment ?? defaultCommitment),
   estimateTransfer: (input) => solana.estimateSolTransfer(input),
   estimateSolSweep: (input) => solana.estimateSolSweep(input),
@@ -35,11 +50,10 @@ export const solanaRpc = Object.freeze({
       },
       defaultCommitment
     ),
-  getParsedTransaction: (signature, commitment) =>
-    connection.getParsedTransaction(signature, {
-      commitment: commitment ?? defaultCommitment,
-      maxSupportedTransactionVersion: 0
-    }),
+  getParsedTransaction: (signature, commitment) => connection.getParsedTransaction(signature, {
+    commitment: commitment ?? defaultCommitment,
+    maxSupportedTransactionVersion: 0
+  }),
   sendSolWithSigner: (input) => solana.sendSolWithSigner(input),
   formatLamports: solana.formatLamports,
   parseSolToLamports: solana.parseSolToLamports,
