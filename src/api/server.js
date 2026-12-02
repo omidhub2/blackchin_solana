@@ -1,24 +1,9 @@
 import Fastify from 'fastify';
 import { requireApiKey, assertApiKeyConfigured } from './middleware/api-key-auth.js';
-import { walletRoutes } from './routes/wallet.routes.js';
-import { transferRoutes } from './routes/transfer.routes.js';
-import { hdWalletRoutes } from './routes/hd-wallet.routes.js';
 import { tenantWalletRoutes } from './routes/tenant-wallet.routes.js';
 import { dashboardRoutes } from './routes/dashboard.routes.js';
 
 const OPEN_PATHS = new Set(['/health', '/health/ready']);
-
-/**
- * Build a shared rate-limit backend descriptor.
- *
- * Returns `null` when no database is available (tests / import-time route
- * registration), which makes the hooks use their local fallback.
- */
-function buildDistributedLimiter(db) {
-  if (!db || typeof db.query !== 'function') return null;
-
-  return { db };
-}
 
 /**
  * Build the Fastify application.
@@ -135,11 +120,8 @@ export function buildServer({ services, logger = true, health = null, metrics = 
     return metrics.render();
   });
 
-  const distributed = buildDistributedLimiter(services?.deps?.db ?? null);
-
-  app.register(walletRoutes, { distributed });
-  app.register(transferRoutes, { distributed });
-  app.register(hdWalletRoutes, { distributed });
+  // Customer wallet operations are tenant-scoped. Legacy global wallet,
+  // HD-wallet and transfer routes are intentionally not mounted.
   app.register(tenantWalletRoutes, { prefix: '/api/v1/tenant' });
   app.register(dashboardRoutes, { prefix: '/api/v1/dashboard' });
 
