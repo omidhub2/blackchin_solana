@@ -19,7 +19,7 @@ type TenantOption = { id: number | string; tenantCode: string; displayName: stri
 const allScopes = [
   'wallets:read', 'wallets:write', 'addresses:write', 'hot-wallets:manage', 'deposits:read',
   'withdrawals:read', 'withdrawals:estimate', 'withdrawals:submit', 'withdrawals:approve', 'transactions:read',
-  'webhooks:read', 'webhooks:write', 'assets:read', 'assets:write'
+  'webhooks:read', 'webhooks:write'
 ];
 
 export default function ApiCredentialsPage() {
