@@ -633,7 +633,8 @@ export async function estimateSolTransfer({
   fromPublicKey,
   toPublicKey,
   amountSol,
-  requestedCommitment = defaultCommitment
+  requestedCommitment = defaultCommitment,
+  senderWalletValidated = false
 }) {
   const sender = parsePublicKey(fromPublicKey, 'fromPublicKey');
   const recipient = parsePublicKey(toPublicKey, 'toPublicKey');
@@ -644,8 +645,11 @@ export async function estimateSolTransfer({
     throw new Error('Sending SOL to the same wallet is not allowed');
   }
 
-  // Throws (404) when the sender is not a wallet stored in this service.
-  await getStoredWalletPublicKey(sender.toBase58());
+  // Legacy callers retain the local-wallet check. Tenant callers set this
+  // only after tenant ownership and active status have been verified.
+  if (!senderWalletValidated) {
+    await getStoredWalletPublicKey(sender.toBase58());
+  }
 
   const latestBlockhash = await connection.getLatestBlockhash(commitmentLevel);
   const transaction = new Transaction({
