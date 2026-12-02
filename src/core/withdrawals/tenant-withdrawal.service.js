@@ -187,7 +187,9 @@ export function createTenantWithdrawalService({
       tenantId = assertTenantId(tenantId);
       await requireWallet(tenantId, fromPublicKey);
       parseAmountLamports(amountSol);
-      const estimate = await rpc.estimateTransfer({ fromPublicKey, toPublicKey, amountSol });
+      const estimate = await rpc.estimateTransfer({
+        fromPublicKey, toPublicKey, amountSol, senderWalletValidated: true
+      });
       return { ...estimate, network, walletType: 'hd_child' };
     },
 
