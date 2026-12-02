@@ -33,6 +33,12 @@ export function createFakePool({ connect = true } = {}) {
         return { rows: [{ acquired: true }], rowCount: 1 };
       }
 
+      // Most service tests have no active sweeps. Tests covering an active
+      // sweep can register an explicit handler and return a matching row.
+      if (!entry && text.includes('SELECT id FROM sweep_jobs')) {
+        return { rows: [], rowCount: 0 };
+      }
+
       if (!entry) {
         const error = new Error(`Unexpected query in fake pool: ${text.slice(0, 120)}`);
         error.code = 'FAKE_POOL_NO_HANDLER';
