@@ -97,7 +97,7 @@ function buildWithdrawalHarness() {
   let failIdempotencyWrites = false;
 
   pool.onQuery('INSERT INTO api_idempotency_keys', (params) => {
-    const [key, hash, walletPublicKey, network] = params;
+    const [key, hash, walletPublicKey, network, toPublicKey, amountLamports] = params;
 
     if (idempotency.has(key)) return { rows: [], rowCount: 0 };
 
@@ -108,6 +108,8 @@ function buildWithdrawalHarness() {
       wallet_public_key: walletPublicKey,
       operation: 'withdrawal',
       network,
+      to_public_key: toPublicKey,
+      amount_lamports: amountLamports,
       transaction_signature: null
     });
 
@@ -456,7 +458,7 @@ test('a post-broadcast DB pool connection failure is reported as reconciliation-
   let connections = 0;
   h.pool.connect = async () => {
     connections += 1;
-    if (connections === 2) throw new Error('pool unavailable after broadcast');
+    if (connections === 3) throw new Error('pool unavailable after broadcast');
     return originalConnect();
   };
 
@@ -479,7 +481,7 @@ test('a post-broadcast DB pool connection failure is reported as reconciliation-
     console.error = originalError;
   }
 
-  assert.equal(connections, 2);
+  assert.equal(connections, 3);
   assert.equal(h.idempotency.get(KEY).status, 'processing');
   assert.equal(h.idempotency.get(KEY).transaction_signature, SENT_SIGNATURE);
   assert.equal(h.rpcCalls.filter(([name]) => name === 'send').length, 1);
