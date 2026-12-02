@@ -70,6 +70,35 @@ async function probeRpc(rpc, commitment, timeoutMs = 3_000) {
   }
 }
 
+
+/** Authenticated, read-only custody probes; never expose raw transport errors. */
+export async function probeDashboardSigner({ remote = false, custodyProbes = null, timeoutMs = 2500 } = {}) {
+  if (!remote) {
+    return { status: 'application_encrypted', mode: 'legacy', kms: false,
+      note: 'Local signing · application encryption' };
+  }
+  const checks = Object.fromEntries(await Promise.all(['signer', 'authority'].map(async (name) => {
+    if (typeof custodyProbes?.[name] !== 'function') return [name, 'unavailable'];
+    let timer;
+    try {
+      const result = await Promise.race([
+        Promise.resolve().then(() => custodyProbes[name]()),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); })
+      ]);
+      return [name, result === true ? 'ok' : 'unavailable'];
+    } catch {
+      return [name, 'unavailable'];
+    } finally {
+      clearTimeout(timer);
+    }
+  })));
+  return {
+    status: checks.signer === 'ok' && checks.authority === 'ok' ? 'ok' : 'unavailable',
+    mode: 'remote', kms: false, checks,
+    note: 'Remote signer · independent authority'
+  };
+}
+
 export function createDashboardService({
   db,
   rpc = null,
@@ -77,6 +106,8 @@ export function createDashboardService({
   commitment = 'confirmed',
   webhookWorker = null,
   webhookWorkerRef = null,
+  custodyProbes = null,
+  remoteSigning = false,
   now = () => Date.now()
 }) {
   if (!db || typeof db.query !== 'function') {
@@ -96,13 +127,14 @@ export function createDashboardService({
     },
     async overview({ range } = {}) {
       const parsed = parseRange(range, now);
-      const [stats, series, scanner, rpcHealth, recentEvents, lastEventId] = await Promise.all([
+      const [stats, series, scanner, rpcHealth, recentEvents, lastEventId, signerHealth] = await Promise.all([
         getOverviewStats(db, { since: parsed.since }),
         getActivitySeries(db, { since: parsed.since, bucket: parsed.bucket }),
         getScannerStatus(db),
         probeRpc(rpc, commitment),
         listRecentOperationalEvents(db, { limit: 20 }),
-        latestOperationalEventId(db)
+        latestOperationalEventId(db),
+        probeDashboardSigner({ remote: remoteSigning, custodyProbes })
       ]);
 
       const activeWebhookWorker = webhookWorkerRef?.current ?? webhookWorker;
@@ -121,11 +153,7 @@ export function createDashboardService({
             lastRunAt: scanner.lastRunAt,
             cursors: scanner.cursors
           },
-          signer: {
-            status: 'application_encrypted',
-            kms: false,
-            note: 'AES-256-GCM application encryption; KMS/HSM integration is not configured'
-          },
+          signer: signerHealth,
           webhooks: webhookMetrics
             ? {
                 status: 'running',
