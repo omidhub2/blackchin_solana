@@ -65,6 +65,8 @@ export function createServices(overrides = {}) {
     network: deps.network,
     commitment: deps.commitment,
     webhookWorkerRef: overrides.webhookWorkerRef ?? null,
+    custodyProbes: deps.custodyProbes ?? null,
+    remoteSigning: Boolean(deps.remoteWalletSigner || deps.remoteWalletCustody || deps.custodyProbes),
     now: deps.now
   });
   const webhookEndpoints = createWebhookEndpointService({
