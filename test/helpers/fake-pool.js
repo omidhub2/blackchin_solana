@@ -3,7 +3,7 @@
  *
  * It does not execute SQL. Instead, each test registers a handler for a
  * substring of the statement text, which keeps tests explicit about the
- * statements the code under test is expected to issue.
+ * statements code under test is expected to issue.
  */
 export function createFakePool({ connect = true } = {}) {
   const handlers = [];
@@ -24,7 +24,14 @@ export function createFakePool({ connect = true } = {}) {
       const call = { sql: text, params };
       calls.push(call);
 
+      // Advisory transaction locks are a PostgreSQL primitive. The fake pool
+      // grants them by default; tests that need contention can register a
+      // specific handler before this fallback and return acquired: false.
       const entry = handlers.find(({ match }) => text.includes(match));
+
+      if (!entry && text.includes('pg_try_advisory_xact_lock')) {
+        return { rows: [{ acquired: true }], rowCount: 1 };
+      }
 
       if (!entry) {
         const error = new Error(`Unexpected query in fake pool: ${text.slice(0, 120)}`);
