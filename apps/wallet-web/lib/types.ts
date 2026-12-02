@@ -54,7 +54,7 @@ export type OverviewResponse = {
   services: {
     rpc: { status: string; network?: string; slot?: number; latencyMs?: number; reason?: string };
     scanner: { status: string; lastRunAt: string | null; cursors: Array<{ status: string; cursors: number; lastRunAt: string | null; lastError: string | null }> };
-    signer: { status: string; kms: boolean; note: string };
+    signer: { status: string; mode?: 'legacy' | 'remote'; kms: boolean; note: string; checks?: { signer: string; authority: string } };
     webhooks: { status: string; delivered?: number; retried?: number; discarded?: number; lastRunAt?: string | null };
   };
   recentEvents: OperationalEvent[];
