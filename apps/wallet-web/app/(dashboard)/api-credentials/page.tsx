@@ -18,7 +18,7 @@ type TenantOption = { id: number | string; tenantCode: string; displayName: stri
 
 const allScopes = [
   'wallets:read', 'wallets:write', 'addresses:write', 'hot-wallets:manage', 'deposits:read', 'deposits:write',
-  'withdrawals:read', 'withdrawals:estimate', 'withdrawals:submit', 'transactions:read',
+  'withdrawals:read', 'withdrawals:estimate', 'withdrawals:submit', 'withdrawals:approve', 'transactions:read',
   'webhooks:read', 'webhooks:write', 'assets:read', 'assets:write'
 ];
 
