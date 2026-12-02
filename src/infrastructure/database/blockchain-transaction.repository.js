@@ -294,6 +294,22 @@ export async function listDepositsForTenant(db, tenantId, { limit = 20, offset =
 }
 
 
+/** Tenant-only unified transaction history; NULL legacy rows are excluded. */
+export async function listTransactionsForTenant(db, tenantId, { direction = null, limit = 20, offset = 0 } = {}) {
+  const tenant = assertTenantId(tenantId);
+  const result = await db.query(
+    `SELECT ${TX_COLUMNS}
+     FROM blockchain_transactions
+     WHERE tenant_id = $1
+       AND ($2::text IS NULL OR direction = $2)
+     ORDER BY created_at DESC, id DESC
+     LIMIT $3 OFFSET $4`,
+    [tenant, direction, limit, offset]
+  );
+  return result.rows.map(mapBlockchainTransaction);
+}
+
+
 
 /** Return every deposit record for a signature within one tenant. */
 export async function listDepositsBySignatureForTenant(db, tenantId, signature) {
