@@ -54,6 +54,7 @@ export async function tenantWalletRoutes(app) {
   const withdrawalEstimateLimiter = rateLimitHook({ limit: 30, windowMs: 60_000, keyPrefix: 'tenant-withdrawal-estimate', distributed });
   const withdrawalSubmitLimiter = rateLimitHook({ limit: 10, windowMs: 60_000, keyPrefix: 'tenant-withdrawal-submit', distributed });
   const withdrawalApprovalLimiter = rateLimitHook({ limit: 10, windowMs: 60_000, keyPrefix: 'tenant-withdrawal-approval', distributed });
+  const webhookManageLimiter = rateLimitHook({ limit: 10, windowMs: 60_000, keyPrefix: 'tenant-webhook-manage', distributed });
   const appServices = (request) => getServices(app, request);
   const services = (request) => appServices(request).tenantWallets;
   const tenantId = (request) => request.tenant.id;
@@ -227,6 +228,58 @@ export async function tenantWalletRoutes(app) {
     return { wallet };
   });
 
+  app.get('/webhooks', {
+    preHandler: requireTenantScope('webhooks:read')
+  }, async (request) => {
+    const limit = parseListLimit(request.query.limit, 20, 100);
+    const offset = parseListOffset(request.query.offset);
+    const items = await appServices(request).webhookEndpoints.list(tenantId(request), { limit, offset });
+    return { items, limit, offset };
+  });
+
+  app.post('/webhooks', {
+    preHandler: [requireTenantScope('webhooks:write'), webhookManageLimiter]
+  }, async (request, reply) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['endpointUrl', 'eventTypes']);
+    const result = await appServices(request).webhookEndpoints.create({
+      tenantId: tenantId(request),
+      endpointUrl: requireString(body.endpointUrl, 'endpointUrl', { min: 8, max: 2048 }),
+      eventTypes: body.eventTypes
+    });
+    reply.header('Cache-Control', 'no-store');
+    reply.header('Pragma', 'no-cache');
+    return reply.code(201).send(result);
+  });
+
+  app.post('/webhooks/:id/rotate', {
+    preHandler: [requireTenantScope('webhooks:write'), webhookManageLimiter]
+  }, async (request, reply) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, []);
+    const result = await appServices(request).webhookEndpoints.rotateSecret({
+      tenantId: tenantId(request),
+      id: parsePositiveId(request.params.id, 'id')
+    });
+    reply.header('Cache-Control', 'no-store');
+    reply.header('Pragma', 'no-cache');
+    return result;
+  });
+
+  app.patch('/webhooks/:id', {
+    preHandler: [requireTenantScope('webhooks:write'), webhookManageLimiter]
+  }, async (request) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['status']);
+    return {
+      endpoint: await appServices(request).webhookEndpoints.setStatus({
+        tenantId: tenantId(request),
+        id: parsePositiveId(request.params.id, 'id'),
+        status: requireString(body.status, 'status', { max: 16 })
+      })
+    };
+  });
+
   app.patch('/accounts/:publicKey/status', {
     preHandler: requireTenantScope('wallets:write')
   }, async (request) => {
@@ -308,6 +361,14 @@ export async function tenantWalletRoutes(app) {
     idempotencyKey: requireString(request.params.idempotencyKey, 'idempotencyKey', {
       min: 16, max: 128, pattern: /^[A-Za-z0-9._:-]+$/
     })
+  }));
+
+  app.get('/transactions', {
+    preHandler: requireTenantScope('transactions:read')
+  }, async (request) => appServices(request).transactions.listForTenant(tenantId(request), {
+    limit: parseListLimit(request.query.limit, 20, 100),
+    offset: parseListOffset(request.query.offset),
+    direction: request.query.direction
   }));
 
   app.post('/withdrawals/estimate', {
