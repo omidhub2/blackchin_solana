@@ -6,20 +6,20 @@ test('records HTTP request counts and latency histograms using route templates o
   const metrics = createMetricsService({ now: () => 1_700_000_000_000 });
   metrics.recordHttpRequest({
     method: 'GET',
-    route: '/api/v1/wallets/:publicKey',
+    route: '/api/v1/tenant/wallets/:publicKey',
     statusCode: 200,
     durationMs: 12
   });
   metrics.recordHttpRequest({
     method: 'GET',
-    route: '/api/v1/wallets/:publicKey',
+    route: '/api/v1/tenant/wallets/:publicKey',
     statusCode: 500,
     durationMs: 140
   });
 
   const output = metrics.render();
-  assert.match(output, /blackchin_http_requests_total\{method="GET",route="\/api\/v1\/wallets\/\:publicKey",status="200"\} 1/);
-  assert.match(output, /blackchin_http_requests_total\{method="GET",route="\/api\/v1\/wallets\/\:publicKey",status="500"\} 1/);
+  assert.match(output, /blackchin_http_requests_total\{method="GET",route="\/api\/v1\/tenant\/wallets\/\:publicKey",status="200"\} 1/);
+  assert.match(output, /blackchin_http_requests_total\{method="GET",route="\/api\/v1\/tenant\/wallets\/\:publicKey",status="500"\} 1/);
   assert.match(output, /blackchin_http_request_duration_seconds_count/);
   assert.match(output, /blackchin_http_request_duration_seconds_bucket/);
   assert.equal(output.includes('publicKey=111111'), false);
