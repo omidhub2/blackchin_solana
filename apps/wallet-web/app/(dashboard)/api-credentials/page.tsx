@@ -67,9 +67,9 @@ export default function ApiCredentialsPage() {
     ) },
     { key: 'prefix', header: t('credentials.keyPrefix'), render: (row) => <span className="mono text-slate-400">{row.keyPrefix}…</span> },
     { key: 'scopes', header: t('credentials.scopes'), render: (row) => (
-      <div className="flex flex-wrap gap-1">
-        {row.scopes.slice(0, 3).map((scope) => <span key={scope} className="chip border-white/10 bg-white/[0.04] text-[10px] text-slate-400">{scope}</span>)}
-        {row.scopes.length > 3 ? <span className="chip border-white/10 bg-white/[0.04] text-[10px] text-slate-500">+{row.scopes.length - 3}</span> : null}
+      <div className="flex max-w-[420px] flex-wrap gap-1" title={row.scopes.join(', ')}>
+        {row.scopes.map((scope) => <span key={scope} className="chip border-white/10 bg-white/[0.04] text-[10px] text-slate-400">{scope}</span>)}
+        {row.scopes.length === 0 ? <span className="text-[11px] text-slate-500">—</span> : null}
       </div>
     ) },
     { key: 'status', header: t('common.status'), render: (row) => <StatusBadge status={row.status} /> },
