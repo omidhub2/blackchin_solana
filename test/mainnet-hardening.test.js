@@ -56,3 +56,14 @@ test('blocked DNS destination never reaches transport, and slow DNS obeys cancel
   controller.abort(new Error('cancelled'));
   await assert.rejects(result, /cancelled/);
 });
+
+
+test('DNS policy rejects dotted IPv4-mapped private IPv6 answers', async () => {
+  const { isBlockedAddress, validateWebhookDestination } = await import('../src/infrastructure/security/ssrf-guard.js');
+  for (const address of ['::ffff:127.0.0.1','::ffff:10.0.0.1','::ffff:169.254.169.254','0:0:0:0:0:ffff:192.168.1.1']) {
+    assert.equal(isBlockedAddress(address),true,address);
+    const result=await validateWebhookDestination('https://hooks.example.com',{lookup:async()=>[{address}]});
+    assert.equal(result.ok,false,address);
+  }
+  assert.equal(isBlockedAddress('::ffff:93.184.216.34'),false);
+});

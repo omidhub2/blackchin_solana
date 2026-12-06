@@ -103,7 +103,10 @@ function parseIpv6(address) {
     if (v4 === null) return null;
 
     tail = [(v4 >>> 16) & 0xffff, v4 & 0xffff];
-    input = `${input.slice(0, lastColon)}:0:0`;
+    // The IPv4 tail already contributes two groups below. Do not also add
+    // placeholder groups: that shifts ffff out of its canonical position.
+    input = input.slice(0, lastColon);
+    if (input.endsWith(':')) input += ':';
   }
 
   const [head, rest] = input.split('::');
