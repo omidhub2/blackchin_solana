@@ -42,7 +42,7 @@ function makeCredentialDb({ tenantId = '41', scopes = ['wallets:read', 'wallets:
           secret_hash: secretHash, scopes, credential_status: 'active', expires_at: null,
           revoked_at: null, credential_created_at: new Date(), tenant_code: 'tenant-test',
           display_name: 'Tenant Test', tenant_status: 'active', metadata: {},
-          tenant_created_at: new Date(), tenant_updated_at: new Date()
+          tenant_created_at: new Date(), tenant_updated_at: new Date(), database_now: new Date()
         }] };
       }
       return { rowCount: 1, rows: [] };

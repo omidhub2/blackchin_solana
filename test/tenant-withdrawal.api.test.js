@@ -43,7 +43,7 @@ function harness(scopes = ['withdrawals:estimate', 'withdrawals:submit']) {
           secret_hash: secretHash, scopes, credential_status: 'active', expires_at: null,
           revoked_at: null, credential_created_at: new Date(), tenant_code: 'tenant-42',
           display_name: 'Tenant 42', tenant_status: 'active', metadata: {},
-          tenant_created_at: new Date(), tenant_updated_at: new Date()
+          tenant_created_at: new Date(), tenant_updated_at: new Date(), database_now: new Date()
         }]
       };
       return { rows: [], rowCount: 1 };
