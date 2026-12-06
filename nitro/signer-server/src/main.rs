@@ -98,6 +98,16 @@ fn validate_transfer(message: &[u8], from: &[u8; 32], to: &[u8; 32], lamports: u
 }
 
 impl Service {
+    // Every worker owns a connection. A restart may invalidate all of them;
+    // a read-only probe can safely reconnect before any nonce or intent write.
+    // Never retry a transaction or a potentially committed signing operation.
+    fn ensure_database_ready(&mut self) -> Result<()> {
+        if self.db.is_closed() || self.db.simple_query("SELECT 1").is_err() {
+            self.db = self.db_config.connect(NoTls)?;
+        }
+        Ok(())
+    }
+
     fn authenticate(&self, supplied: &str) -> Result<()> {
         if supplied.len() != self.token.trim().len()
             || !bool::from(supplied.as_bytes().ct_eq(self.token.trim().as_bytes()))
@@ -109,9 +119,7 @@ impl Service {
 
     fn health(&mut self, token: &str) -> Result<Value> {
         self.authenticate(token)?;
-        if self.db.is_closed() {
-            self.db = self.db_config.connect(NoTls)?;
-        }
+        self.ensure_database_ready()?;
         let mut tx = self.db.transaction()?;
         tx.batch_execute("SET LOCAL statement_timeout='2s'")?;
         tx.query_one("SELECT 1", &[])?;
@@ -157,9 +165,7 @@ impl Service {
             ((self.network == "mainnet-beta" && grant.lifecycle_version.is_none()) || grant.lifecycle_version.is_some_and(|v| v < 1)) { return reject(); }
         let aad = envelope::wallet_aad(&grant.tenant_id, &grant.hd_wallet_id, &grant.network)?;
         let hash = hex::encode(Sha256::digest(&payload));
-        if self.db.is_closed() {
-            self.db = self.db_config.connect(NoTls)?;
-        }
+        self.ensure_database_ready()?;
         let mut tx = self.db.transaction()?;
         tx.batch_execute("SET LOCAL synchronous_commit=on; SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'")?;
         tx.execute(
