@@ -348,3 +348,28 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
           BLACKCHIN_API_URL: "http://127.0.0.1:3000"
         run: npm run build
+
+  production-release:
+    name: Build isolated Linux production artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/wallet-web/package-lock.json
+      - name: Build from clean tracked source without deployment secrets
+        run: bash scripts/build-production-release.sh
+      - name: Preserve artifact digest
+        run: sha256sum dist/*.tar.gz > dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blackchin-production-${{ github.sha }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          retention-days: 7

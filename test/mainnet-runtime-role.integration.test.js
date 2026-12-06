@@ -10,6 +10,7 @@ test('Mainnet deployment grants support DML without schema ownership or migratio
   // Disposable CI database only. This test creates a unique temporary login.
   const admin = new pg.Pool({ connectionString: process.env.DATABASE_URL });
   const login = `mainnet_test_${process.pid}`;
+  const elevated = `${login}_elevated`;
   let runtime;
   try {
     await admin.query(`CREATE ROLE ${login} LOGIN INHERIT BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'disposable-ci-only'`);
@@ -29,10 +30,15 @@ test('Mainnet deployment grants support DML without schema ownership or migratio
       'UPDATE private.tenant_context_secrets SET secret_key=secret_key WHERE false'
     ]) await assert.rejects(runtime.query(sql), error => error.code === '42501');
     await assert.rejects(assertApplicationRuntimeRole(admin), /DML-only/);
+    await admin.query(`CREATE ROLE ${elevated} NOLOGIN CREATEDB`);
+    await admin.query(`ALTER ROLE ${login} NOINHERIT`);
+    await admin.query(`GRANT ${elevated} TO ${login}`);
+    await assert.rejects(assertApplicationRuntimeRole(runtime), /DML-only/);
   } finally {
     await runtime?.end();
     await admin.query(`DROP OWNED BY ${login}`).catch(() => {});
     await admin.query(`DROP ROLE IF EXISTS ${login}`).catch(() => {});
+    await admin.query(`DROP ROLE IF EXISTS ${elevated}`).catch(() => {});
     await admin.end();
   }
 });

@@ -6,7 +6,7 @@ Run `node scripts/authority-server.mjs` under an OS identity separate from the A
 
 Apply `authority-schema.sql` to a dedicated database using its owner identity. Give a separate approval administrator INSERT and the ability to revoke approvals. Give the authority runtime only SELECT and UPDATE(request_hash,capability) on `signer_authority_approvals`. The API and signer identities must have no access. Keep database credentials and the private key outside the repository in mode-0600 files.
 
-Each approval contains a unique reference, an exact public operation context, a maximum fee in lamports and an expiry. The authority compares the request with that stored context. For signing, it independently checks the Devnet genesis hash, blockhash validity and current fee before producing an Ed25519 capability. It commits the issued capability before returning it. Retrying the same approval with the same message returns the same capability while valid. Changing its message fails. Expired signing or creation capabilities require reconciliation and explicit operator action. Derivation capabilities may be renewed under the same unexpired approval because they return public data.
+Each approval contains a unique reference, an exact public operation context, a maximum fee in lamports and an expiry. The authority compares the request with that stored context. For signing, it independently checks the configured network's canonical genesis hash, blockhash validity and current fee before producing an Ed25519 capability. It commits the issued capability before returning it. Retrying the same approval with the same message returns the same capability while valid. Changing its message fails. Expired signing or creation capabilities require reconciliation and explicit operator action. Derivation capabilities may be renewed under the same unexpired approval because they return public data.
 
 The approval administrator must establish tenant ownership and approve the business action independently. Do not give the API credentials to insert or alter approvals. The existing application withdrawal approval alone does not create an independent authority approval.
 
@@ -16,13 +16,15 @@ The approval administrator must establish tenant ownership and approve the busin
 | `AUTHORITY_TOKEN_FILE` | Authority transport token, at least 32 characters |
 | `AUTHORITY_PRIVATE_KEY_FILE` | Ed25519 private key in PEM format |
 | `AUTHORITY_DATABASE_CONFIG_FILE` | JSON PostgreSQL configuration using an absolute local socket `host` |
-| `AUTHORITY_SOLANA_RPC_URL` | Independently configured HTTPS Solana Devnet RPC endpoint |
+| `AUTHORITY_SOLANA_RPC_URL` | Independently configured HTTPS RPC endpoint for the selected network |
+| `AUTHORITY_SOLANA_NETWORK` | `devnet` by default; explicitly `mainnet-beta` for an isolated Mainnet deployment |
+| `MAINNET_CUSTODY_ENABLED` | Must be `true` for the Mainnet Authority profile |
 
 The Node API uses `WALLET_SIGNING_MODE=remote`, `SIGNER_SOCKET_PATH`, `SIGNER_TRANSPORT_TOKEN`, `AUTHORITY_SOCKET_PATH` and `AUTHORITY_TRANSPORT_TOKEN`. Missing remote settings fail configuration. Local private-key creation, loading and signing are disabled in this mode. Legacy mode remains available for existing installations and must be selected deliberately when deploying an existing legacy system.
 
 ## Public context
 
-All contexts have `operation`, positive string `tenantId` and `hdWalletId`, `network` equal to `devnet`, and hardened `accountIndex` from zero through 2147483647.
+All contexts have `operation`, positive string `tenantId` and `hdWalletId`, `network` equal to the selected `devnet` or `mainnet-beta` profile, and hardened `accountIndex` from zero through 2147483647. Mainnet requires a fresh independent environment; use [the rollout procedure](../../docs/MAINNET_PRODUCTION_DEPLOYMENT.md).
 
 Signing adds `publicKey`, `toPublicKey`, integer `lamports` and a stable `intentId`. The exact serialized `message` is bound when the authority consumes the approval. Only canonical native SOL transfers with the sender as fee payer are accepted. A separate approval for the same tenant business intent is blocked by the database unique index.
 
@@ -40,7 +42,7 @@ Creating child accounts uses independent derivation references `hd-wallet-derive
 
 Root status changes use the existing tenant root PATCH endpoint with `status` and `approvalReference`. Child status changes use `PATCH /api/v1/tenant/accounts/{publicKey}/status` with the same fields. Disabling updates the signer before application metadata. Enabling first permits the application metadata, while Rust continues to deny signing until the independent enable operation succeeds. Partial failures need reconciliation and retry with the original approval. The two databases do not provide a distributed transaction.
 
-Sweeps require tenant-owned HD wallets and an approval reference `sweep-approval-job:{jobId}`. The business intent is `sweep-job-intent:{jobId}`. The approval must bind the planned source, destination, amount and derivation identity. The signer rechecks its own registered wallet state. Authority or signer failure propagates without local key fallback.
+The sweeper service has remote signing hooks, but its scheduled worker does not yet supply the independent remote signer and approval context. Automated sweeping is not qualified for Mainnet and Mainnet startup rejects enabled sweeper switches. Do not treat the presence of the hook as an implemented production execution path.
 
 ## Verification boundaries
 
