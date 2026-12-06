@@ -1,3 +1,4 @@
+import { assertCustodyNetwork } from '../src/infrastructure/security/custody-network.js';
 import { readFileSync, statSync } from 'node:fs';
 import { createPrivateKey } from 'node:crypto';
 import { Connection } from '@solana/web3.js';
@@ -12,6 +13,8 @@ function secret(name) {
   return readFileSync(path, 'utf8').trim();
 }
 try {
+  const network = process.env.AUTHORITY_SOLANA_NETWORK ?? 'devnet';
+  const genesis = assertCustodyNetwork(network);
   const config = JSON.parse(secret('AUTHORITY_DATABASE_CONFIG_FILE'));
   if (typeof config.host !== 'string' || !config.host.startsWith('/')) throw new Error('Local authority database socket is required');
   const db = new pg.Pool({ ...config, max: 4, connectionTimeoutMillis: 3000 });
@@ -23,7 +26,7 @@ try {
     fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(3000), redirect: 'error' }) });
   const socketPath = process.env.AUTHORITY_SOCKET_PATH;
   if (typeof socketPath !== 'string' || !socketPath.startsWith('/')) throw new Error('Absolute authority socket is required');
-  const server = createAuthorityServer({ socketPath, token: secret('AUTHORITY_TOKEN_FILE'), health: async () => { await db.query('SELECT 1'); if (!Number.isSafeInteger(await rpc.getSlot('confirmed'))) throw new Error('RPC unavailable'); if (await rpc.getGenesisHash() !== 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG') throw new Error('Invalid network'); }, audit: (event) => console.info(JSON.stringify({ event })), authorize: createIndependentAuthority({ db, privateKey: key, rpc }) });
+  const server = createAuthorityServer({ socketPath, token: secret('AUTHORITY_TOKEN_FILE'), health: async () => { await db.query('SELECT 1'); if (!Number.isSafeInteger(await rpc.getSlot('confirmed'))) throw new Error('RPC unavailable'); if (await rpc.getGenesisHash() !== genesis) throw new Error('Invalid network'); }, audit: (event) => console.info(JSON.stringify({ event })), authorize: createIndependentAuthority({ db, privateKey: key, rpc, network }) });
   server.on('error', () => { console.error('Authority listener failed'); process.exitCode = 1; db.end(); });
   server.listen(socketPath);
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { server.close(() => db.end()); });

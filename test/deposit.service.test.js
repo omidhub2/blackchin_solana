@@ -67,6 +67,7 @@ function buildDepositHarness() {
         inserted.push(row);
         return { rows: [row], rowCount: 1 };
       }
+      if (sql.includes('INSERT INTO webhook_outbox')) return {rows:[],rowCount:1};
       throw new Error('Unexpected database query: ' + sql);
     }
   };
@@ -223,6 +224,7 @@ test('previously credited deposits enter review when missing from chain and reco
         if (params[6]) existing.metadata = { ...existing.metadata, ...JSON.parse(params[6]) };
         return { rows: [existing], rowCount: 1 };
       }
+      if (sql.includes('INSERT INTO webhook_outbox')) return {rows:[],rowCount:1};
       throw new Error('Unexpected database query: ' + sql);
     }
   };

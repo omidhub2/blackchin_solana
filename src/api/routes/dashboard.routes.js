@@ -86,7 +86,7 @@ export async function dashboardRoutes(app) {
 
   app.post('/auth/login', { preHandler: loginLimiter }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
-    rejectUnknownKeys(body, ['email', 'password']);
+    rejectUnknownKeys(body, ['email', 'password', 'totp']);
     const email = requireString(body.email, 'email', { min: 3, max: 320 });
     const password = requireString(body.password, 'password', { min: 1, max: 256 });
 
@@ -98,7 +98,7 @@ export async function dashboardRoutes(app) {
       });
     }
 
-    const session = await auth.login({ email, password });
+    const session = await auth.login({ email, password, totp: body.totp });
     const ttlSeconds = Math.max(60, Math.floor((new Date(session.expiresAt).getTime() - Date.now()) / 1000));
 
     reply.header('Set-Cookie', [

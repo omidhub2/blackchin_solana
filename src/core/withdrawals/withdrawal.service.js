@@ -20,7 +20,7 @@ import {
   findTransactionBySignature,
   insertBlockchainTransaction
 } from '../../infrastructure/database/blockchain-transaction.repository.js';
-import { emitEventSafe } from '../../infrastructure/database/webhook-outbox.repository.js';
+import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
 import { recordOperationalEventSafe } from '../../infrastructure/database/operational-event.repository.js';
 import { assertNoActiveSweep, tryLockWalletOperation } from '../../infrastructure/database/wallet-operation.repository.js';
 
@@ -273,6 +273,15 @@ export function createWithdrawalService({ db, rpc, network, commitment, cipher }
       // The ledger insert and idempotency completion are one commit. If either
       // fails after broadcast, the reservation remains processing and the
       // reconciliation worker is the only path allowed to resolve it.
+      const eventPayload = {
+        signature: sent.signature,
+        fromPublicKey,
+        toPublicKey,
+        amountLamports: sent.amountLamports,
+        feeLamports: sent.feeLamports,
+        status: 'confirmed',
+        slot: sent.slot ?? null
+      };
       let client;
       try {
         // Connection acquisition is part of the post-broadcast commit boundary:
@@ -332,6 +341,13 @@ export function createWithdrawalService({ db, rpc, network, commitment, cipher }
         if (completed.rowCount !== 1) {
           throw new Error('Legacy withdrawal idempotency state changed before atomic completion');
         }
+      await emitEvent(client, {
+        eventType: 'withdrawal.confirmed',
+        network,
+        walletPublicKey: fromPublicKey,
+        hdWalletId: wallet.hdWalletId,
+        payload: eventPayload
+      });
         await client.query('COMMIT');
       } catch (cause) {
         if (client) await client.query('ROLLBACK').catch(() => {});
@@ -359,22 +375,6 @@ export function createWithdrawalService({ db, rpc, network, commitment, cipher }
       // Publish only after the ledger and idempotency completion have committed.
       // The dashboard SSE stream uses this durable event to refresh transaction
       // and withdrawal queries without requiring a page reload.
-      const eventPayload = {
-        signature: sent.signature,
-        fromPublicKey,
-        toPublicKey,
-        amountLamports: sent.amountLamports,
-        feeLamports: sent.feeLamports,
-        status: 'confirmed',
-        slot: sent.slot ?? null
-      };
-      await emitEventSafe(db, {
-        eventType: 'withdrawal.confirmed',
-        network,
-        walletPublicKey: fromPublicKey,
-        hdWalletId: wallet.hdWalletId,
-        payload: eventPayload
-      });
       await recordOperationalEventSafe(db, {
         eventType: 'withdrawal.confirmed',
         network,

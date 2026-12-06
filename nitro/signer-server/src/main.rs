@@ -55,6 +55,7 @@ struct Grant {
     lamports: Option<u64>,
     intent_id: Option<String>,
     active: Option<bool>,
+    lifecycle_version: Option<i64>,
 }
 
 struct Service {
@@ -63,6 +64,7 @@ struct Service {
     vault: VaultTransit,
     authority: VerifyingKey,
     token: Zeroizing<String>,
+    network: String,
 }
 
 fn public_key(value: &str) -> Result<[u8; 32]> {
@@ -96,6 +98,16 @@ fn validate_transfer(message: &[u8], from: &[u8; 32], to: &[u8; 32], lamports: u
 }
 
 impl Service {
+    // Every worker owns a connection. A restart may invalidate all of them;
+    // a read-only probe can safely reconnect before any nonce or intent write.
+    // Never retry a transaction or a potentially committed signing operation.
+    fn ensure_database_ready(&mut self) -> Result<()> {
+        if self.db.is_closed() || self.db.simple_query("SELECT 1").is_err() {
+            self.db = self.db_config.connect(NoTls)?;
+        }
+        Ok(())
+    }
+
     fn authenticate(&self, supplied: &str) -> Result<()> {
         if supplied.len() != self.token.trim().len()
             || !bool::from(supplied.as_bytes().ct_eq(self.token.trim().as_bytes()))
@@ -107,9 +119,7 @@ impl Service {
 
     fn health(&mut self, token: &str) -> Result<Value> {
         self.authenticate(token)?;
-        if self.db.is_closed() {
-            self.db = self.db_config.connect(NoTls)?;
-        }
+        self.ensure_database_ready()?;
         let mut tx = self.db.transaction()?;
         tx.batch_execute("SET LOCAL statement_timeout='2s'")?;
         tx.query_one("SELECT 1", &[])?;
@@ -137,7 +147,7 @@ impl Service {
         let grant: Grant = serde_json::from_slice(&payload)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         if grant.version != 1
-            || grant.network != "devnet"
+            || grant.network != self.network
             || grant.expires_at <= now
             || grant.expires_at > now + 120
             || grant.nonce.len() < 16
@@ -150,11 +160,12 @@ impl Service {
         {
             return reject();
         }
+        if !grant.operation.starts_with("set-") && grant.lifecycle_version.is_some() { return reject(); }
+        if grant.operation.starts_with("set-") &&
+            ((self.network == "mainnet-beta" && grant.lifecycle_version.is_none()) || grant.lifecycle_version.is_some_and(|v| v < 1)) { return reject(); }
         let aad = envelope::wallet_aad(&grant.tenant_id, &grant.hd_wallet_id, &grant.network)?;
         let hash = hex::encode(Sha256::digest(&payload));
-        if self.db.is_closed() {
-            self.db = self.db_config.connect(NoTls)?;
-        }
+        self.ensure_database_ready()?;
         let mut tx = self.db.transaction()?;
         tx.batch_execute("SET LOCAL synchronous_commit=on; SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'")?;
         tx.execute(
@@ -169,6 +180,19 @@ impl Service {
             return reject();
         }
         if let Some(response) = previous.get::<_, Option<String>>(1) {
+            // A cached lifecycle acknowledgement must still describe current
+            // signer state; an old activation cannot acknowledge a later freeze.
+            if grant.operation.starts_with("set-") {
+                let row = if grant.operation == "set-root-status" {
+                    tx.query_one("SELECT active,lifecycle_version FROM signer_roots WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3",
+                        &[&grant.tenant_id,&grant.hd_wallet_id,&grant.network])?
+                } else {
+                    let index = i64::from(grant.account_index);
+                    tx.query_one("SELECT c.active,c.lifecycle_version FROM signer_children c JOIN signer_roots r ON r.tenant_id=c.tenant_id AND r.wallet_id=c.wallet_id WHERE c.tenant_id=$1 AND c.wallet_id=$2 AND c.account_index=$3 AND r.network=$4",
+                        &[&grant.tenant_id,&grant.hd_wallet_id,&index,&grant.network])?
+                };
+                if Some(row.get::<_,bool>(0)) != grant.active || row.get::<_,i64>(1) != grant.lifecycle_version.unwrap_or(0) { return reject(); }
+            }
             let result = serde_json::from_str(&response)?;
             tx.commit()?;
             return Ok(result);
@@ -249,12 +273,12 @@ impl Service {
                     if grant.account_index != 0 {
                         return reject();
                     }
-                    tx.execute("UPDATE signer_roots SET active=$4 WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3",
-                        &[&grant.tenant_id, &grant.hd_wallet_id, &grant.network, &active])?
+                    tx.execute("UPDATE signer_roots SET active=$4,lifecycle_version=COALESCE($5,lifecycle_version) WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3 AND (($5::bigint IS NULL AND lifecycle_version=0) OR lifecycle_version < $5 OR (lifecycle_version=$5 AND active=$4))",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &grant.network, &active, &grant.lifecycle_version])?
                 } else {
                     let index = i64::from(grant.account_index);
-                    tx.execute("UPDATE signer_children c SET active=$4 FROM signer_roots r WHERE c.tenant_id=$1 AND c.wallet_id=$2 AND c.account_index=$3 AND r.tenant_id=c.tenant_id AND r.wallet_id=c.wallet_id AND r.network=$5",
-                        &[&grant.tenant_id, &grant.hd_wallet_id, &index, &active, &grant.network])?
+                    tx.execute("UPDATE signer_children c SET active=$4,lifecycle_version=COALESCE($6,c.lifecycle_version) FROM signer_roots r WHERE c.tenant_id=$1 AND c.wallet_id=$2 AND c.account_index=$3 AND r.tenant_id=c.tenant_id AND r.wallet_id=c.wallet_id AND r.network=$5 AND (($6::bigint IS NULL AND c.lifecycle_version=0) OR c.lifecycle_version < $6 OR (c.lifecycle_version=$6 AND c.active=$4))",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &index, &active, &grant.network, &grant.lifecycle_version])?
                 };
                 if changed != 1 {
                     return reject();
@@ -454,18 +478,49 @@ fn run() -> Result<()> {
         &PathBuf::from(std::env::var("VAULT_SIGNER_TOKEN_FILE")?),
         "blackchin-envelope",
     )?;
-    let mut service = Service {
+    let network = std::env::var("SIGNER_SOLANA_NETWORK").unwrap_or_else(|_| "devnet".into());
+    if !["devnet", "mainnet-beta"].contains(&network.as_str())
+        || (network == "mainnet-beta" && std::env::var("MAINNET_CUSTODY_ENABLED").as_deref() != Ok("true")) {
+        return reject();
+    }
+    let mut db = db;
+    // A signer instance serves exactly one cluster. Never relabel Devnet roots.
+    if db.query_one("SELECT count(*) FROM signer_roots WHERE network <> $1", &[&network])?.get::<_, i64>(0) != 0 {
+        return reject();
+    }
+    let service = Service {
         db,
         db_config: config,
         vault,
         authority,
         token,
+        network,
     };
-    for mut stream in listener.incoming().flatten() {
-        // Request errors are deliberately sanitized and carry no secret diagnostics.
-        if handle(&mut stream, &mut service).is_err() {
-            eprintln!("signer_transport_rejected");
-        }
+    let workers: usize = std::env::var("SIGNER_WORKERS").unwrap_or_else(|_| "4".into()).parse()?;
+    if workers == 0 || workers > 16 { return reject(); }
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<UnixStream>(32);
+    let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
+    let mut services = vec![service];
+    for _ in 1..workers {
+        let template = &services[0];
+        services.push(Service {
+            db: template.db_config.connect(NoTls)?, db_config: template.db_config.clone(),
+            vault: template.vault.clone(), authority: template.authority,
+            token: Zeroizing::new(template.token.to_string()), network: template.network.clone(),
+        });
+    }
+    for mut service in services {
+        let queue = receiver.clone();
+        std::thread::spawn(move || loop {
+            let next = queue.lock().expect("signer queue poisoned").recv();
+            match next {
+                Ok(mut stream) => if handle(&mut stream, &mut service).is_err() { eprintln!("signer_transport_rejected"); },
+                Err(_) => break,
+            }
+        });
+    }
+    for stream in listener.incoming().flatten() {
+        if sender.try_send(stream).is_err() { eprintln!("signer_queue_full"); }
     }
     Ok(())
 }

@@ -3,9 +3,10 @@
 CREATE TABLE signer_roots (
   tenant_id text NOT NULL,
   wallet_id text NOT NULL,
-  network text NOT NULL CHECK (network = 'devnet'),
+  network text NOT NULL CHECK (network IN ('devnet','mainnet-beta')),
   envelope jsonb NOT NULL,
   active boolean NOT NULL DEFAULT true,
+  lifecycle_version bigint NOT NULL DEFAULT 0 CHECK (lifecycle_version >= 0),
   PRIMARY KEY (tenant_id, wallet_id)
 );
 CREATE TABLE signer_requests (
@@ -22,6 +23,7 @@ CREATE TABLE signer_children (
   account_index bigint NOT NULL CHECK (account_index BETWEEN 0 AND 2147483647),
   public_key text NOT NULL UNIQUE,
   active boolean NOT NULL DEFAULT true,
+  lifecycle_version bigint NOT NULL DEFAULT 0 CHECK (lifecycle_version >= 0),
   PRIMARY KEY(tenant_id,wallet_id,account_index),
   FOREIGN KEY(tenant_id,wallet_id) REFERENCES signer_roots(tenant_id,wallet_id)
 );

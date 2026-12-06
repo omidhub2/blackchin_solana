@@ -64,6 +64,7 @@ function harness({ row = candidate(), signatureStatus, parsed, rpcError, failCom
           }
           if (query.includes('UPDATE withdrawal_reconciliation_cursors')) return { rows: [], rowCount: 1 };
           if (query.includes('UPDATE api_idempotency_keys')) return { rows: [], rowCount: 1 };
+          if (query.includes('INSERT INTO webhook_outbox')) return { rows: [], rowCount: 1 };
           throw new Error('Unexpected client SQL: ' + query);
         },
         release() { clientCalls.push({ query: 'RELEASE' }); }

@@ -2,12 +2,12 @@ import { createHash, randomUUID, sign, createPublicKey, verify } from 'node:cryp
 import { Message, PublicKey } from '@solana/web3.js';
 
 const FIELDS = ['operation', 'tenantId', 'hdWalletId', 'network', 'accountIndex', 'publicKey', 'toPublicKey', 'lamports', 'intentId', 'active'];
-const GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+import { assertCustodyNetwork } from './custody-network.js';
 
 function deny() { throw new Error('Independent authorization rejected'); }
 
-function identity(context) {
-  if (!context || !['create', 'derive', 'sign', 'set-root-status', 'set-child-status', 'lookup-intent'].includes(context.operation) || context.network !== 'devnet' ||
+function identity(context, network) {
+  if (!context || !['create', 'derive', 'sign', 'set-root-status', 'set-child-status', 'lookup-intent'].includes(context.operation) || context.network !== network ||
       !/^[1-9][0-9]{0,18}$/.test(context.tenantId) || !/^[1-9][0-9]{0,18}$/.test(context.hdWalletId) ||
       !Number.isSafeInteger(context.accountIndex) || context.accountIndex < 0 || context.accountIndex > 0x7fffffff) deny();
   return JSON.stringify(FIELDS.map((field) => context[field] ?? null));
@@ -29,9 +29,9 @@ function validateTransfer(context) {
   return Message.from(bytes);
 }
 
-async function checkTransfer(context, rpc, maxFee) {
+async function checkTransfer(context, rpc, maxFee, genesis) {
   const parsed = validateTransfer(context);
-  if (await rpc.getGenesisHash() !== GENESIS) deny();
+  if (await rpc.getGenesisHash() !== genesis) deny();
   if ((await rpc.isBlockhashValid(parsed.recentBlockhash, { commitment: 'confirmed' })).value !== true) deny();
   const fee = (await rpc.getFeeForMessage(parsed, 'confirmed')).value;
   if (!Number.isSafeInteger(fee) || fee < 0 || BigInt(fee) > BigInt(maxFee)) deny();
@@ -39,12 +39,13 @@ async function checkTransfer(context, rpc, maxFee) {
 
 /** Approval records are written by a separate trusted control-plane identity.
  * The API supplies only a reference and public request context. */
-export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now() }) {
+export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now(), network = 'devnet', env = process.env }) {
+  const genesis = assertCustodyNetwork(network, env);
   if (privateKey?.asymmetricKeyType !== 'ed25519') throw new TypeError('An Ed25519 authority key is required');
   const verificationKey = createPublicKey(privateKey);
   return async function authorize({ approvalReference, context }) {
     if (typeof approvalReference !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(approvalReference)) deny();
-    const requestedIdentity = identity(context);
+    const requestedIdentity = identity(context, network);
     const hash = createHash('sha256').update(requestedIdentity).update('\n').update(context.message ?? '').digest('hex');
     const client = await db.connect();
     try {
@@ -54,7 +55,7 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
         FROM signer_authority_approvals WHERE reference=$1 AND enabled
         AND expires_at > clock_timestamp() FOR UPDATE`, [approvalReference]);
       const row = found.rows[0];
-      if (!row || identity(row.context) !== requestedIdentity) deny();
+      if (!row || identity(row.context, network) !== requestedIdentity) deny();
       if (row.request_hash) {
         if (row.request_hash !== hash || !row.capability) deny();
         const grant = JSON.parse(Buffer.from(row.capability.payload, 'base64').toString('utf8'));
@@ -63,11 +64,11 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
           await client.query('COMMIT');
           return row.capability;
         }
-        if (context.operation !== 'derive') deny();
+        if (!['derive','set-root-status','set-child-status'].includes(context.operation)) deny();
       }
       if (context.operation === 'sign') {
         if (context.active !== undefined) deny();
-        await checkTransfer(context, rpc, row.max_fee_lamports);
+        await checkTransfer(context, rpc, row.max_fee_lamports, genesis);
       } else if (context.operation === 'lookup-intent') {
         validateTransfer(context);
       } else if (context.message !== undefined || context.publicKey !== undefined || context.toPublicKey !== undefined ||
@@ -75,15 +76,20 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
           (['create', 'set-root-status'].includes(context.operation) && context.accountIndex !== 0)) deny();
       if (context.operation.startsWith('set-')) {
         if (typeof context.active !== 'boolean') deny();
+        const revision = row.context.lifecycleVersion;
+        if ((network === 'mainnet-beta' && revision === undefined) ||
+            (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) ||
+            (context.lifecycleVersion !== undefined && context.lifecycleVersion !== revision)) deny();
       } else if (context.active !== undefined) deny();
       const expiresAt = Math.min(Math.floor(now() / 1000) + 90, Math.floor(new Date(row.expires_at).getTime() / 1000));
       if (expiresAt * 1000 <= now()) deny();
       const approved = Object.fromEntries(FIELDS.filter((field) => row.context[field] !== undefined).map((field) => [field, row.context[field]]));
       const payload = Buffer.from(JSON.stringify({ version: 1, nonce: randomUUID(), expiresAt, ...approved,
+        ...(context.operation.startsWith('set-') && row.context.lifecycleVersion !== undefined ? { lifecycleVersion: row.context.lifecycleVersion } : {}),
         ...(['sign', 'lookup-intent'].includes(context.operation) ? { message: context.message } : {}) }));
       const capability = { payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') };
       const updated = await client.query(`UPDATE signer_authority_approvals SET request_hash=$2, capability=$3::jsonb
-        WHERE reference=$1 AND (request_hash IS NULL OR (request_hash=$2 AND context->>'operation'='derive'))`, [approvalReference, hash, JSON.stringify(capability)]);
+        WHERE reference=$1 AND (request_hash IS NULL OR (request_hash=$2 AND context->>'operation' IN ('derive','set-root-status','set-child-status')))`, [approvalReference, hash, JSON.stringify(capability)]);
       if (updated.rowCount !== 1) deny();
       await client.query('COMMIT');
       return capability;

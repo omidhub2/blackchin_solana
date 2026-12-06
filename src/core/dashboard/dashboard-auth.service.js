@@ -1,3 +1,4 @@
+import { decodeTotpSecret, verifyTotp } from '../../infrastructure/security/totp.js';
 /**
  * Dashboard operator authentication.
  *
@@ -110,6 +111,8 @@ function normalizeEmail(email) {
 
 export function createDashboardAuthService({
   db,
+  cipher = null,
+  requireMfa = process.env.DASHBOARD_REQUIRE_MFA === 'true' || process.env.SOLANA_NETWORK === 'mainnet-beta',
   now = () => Date.now(),
   sessionTtlMs = DEFAULT_SESSION_TTL_MS,
   log = () => {}
@@ -121,7 +124,7 @@ export function createDashboardAuthService({
     throw new TypeError('sessionTtlMs must be at least one minute');
   }
 
-  async function issueSession(user) {
+  async function issueSession(user, mfaVerified) {
     const token = crypto.randomBytes(32).toString('base64url');
     const csrfToken = crypto.randomBytes(32).toString('base64url');
     const expiresAt = new Date(now() + sessionTtlMs);
@@ -130,7 +133,7 @@ export function createDashboardAuthService({
       userId: user.id,
       tokenHash: sha256(token),
       csrfTokenHash: sha256(csrfToken),
-      expiresAt
+      expiresAt, mfaVerified
     });
 
     return {
@@ -169,7 +172,7 @@ export function createDashboardAuthService({
       });
     },
 
-    async login({ email, password } = {}) {
+    async login({ email, password, totp } = {}) {
       const normalizedEmail = normalizeEmail(email);
 
       if (typeof password !== 'string' || password.length === 0 || password.length > PASSWORD_MAX) {
@@ -188,8 +191,25 @@ export function createDashboardAuthService({
         throw unauthorized('Invalid email or password');
       }
 
+      let mfaVerified = false;
+      if (requireMfa || user.totpEnvelope) {
+        if (!user.totpEnvelope || !cipher) throw unauthorized('Invalid email, password or verification code');
+        const envelope = user.totpEnvelope;
+        let secret;
+        try {
+          secret = decodeTotpSecret(cipher.decrypt(envelope.ciphertext, envelope.iv, envelope.authTag,
+            { aad: `dashboard_users:${user.id}:totp:v1`, keyVersion: envelope.keyVersion }));
+          const step = verifyTotp(secret, totp, now());
+          if (step === null) throw unauthorized('Invalid email, password or verification code');
+          const consumed = await db.query(`UPDATE dashboard_users SET totp_last_step=$2
+            WHERE id=$1 AND totp_envelope=$3::jsonb AND (totp_last_step IS NULL OR totp_last_step < $2)`,
+          [user.id, step, JSON.stringify(envelope)]);
+          if (consumed.rowCount !== 1) throw unauthorized('Invalid email, password or verification code');
+          mfaVerified = true;
+        } finally { secret?.fill(0); }
+      }
       await touchDashboardLogin(db, user.id);
-      const session = await issueSession(user);
+      const session = await issueSession(user, mfaVerified);
       log('dashboard.login_succeeded', { userId: user.id, role: user.role });
       return session;
     },
@@ -200,6 +220,7 @@ export function createDashboardAuthService({
       const session = await findDashboardSession(db, sha256(token));
       if (!session) return null;
       if (session.revokedAt) return null;
+      if (requireMfa && !session.mfaVerified) return null;
       if (session.user.status !== 'active') return null;
       if (new Date(session.expiresAt).getTime() <= now()) return null;
 
@@ -272,7 +293,7 @@ export function parseCookies(header) {
     if (index === -1) continue;
     const key = segment.slice(0, index).trim();
     const value = segment.slice(index + 1).trim();
-    if (key) cookies[key] = decodeURIComponent(value);
+    if (key) { try { cookies[key] = decodeURIComponent(value); } catch { /* Ignore malformed cookies. */ } }
   }
 
   return cookies;

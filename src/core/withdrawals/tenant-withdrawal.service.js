@@ -12,7 +12,7 @@ import {
   findTransactionBySignatureForTenant,
   insertBlockchainTransaction
 } from '../../infrastructure/database/blockchain-transaction.repository.js';
-import { emitEventSafe } from '../../infrastructure/database/webhook-outbox.repository.js';
+import { emitEvent, emitEventSafe } from '../../infrastructure/database/webhook-outbox.repository.js';
 import { recordOperationalEventSafe } from '../../infrastructure/database/operational-event.repository.js';
 import { hashTenantWithdrawalRequest } from './tenant-withdrawal-policy.service.js';
 import { assertNoActiveSweep, tryLockWalletOperation } from '../../infrastructure/database/wallet-operation.repository.js';
@@ -291,7 +291,13 @@ export function createTenantWithdrawalService({
           sent = await send({ signMessage: remoteWalletSigner.forWallet({
             tenantId, hdWalletId: wallet.hdWalletId, accountIndex: wallet.accountIndex,
             publicKey: fromPublicKey, network, toPublicKey, amountLamports,
-            intentId: idempotencyKey, approvalReference
+            intentId: idempotencyKey, approvalReference,
+            onPrepared: async (context) => {
+              const stored = await db.query(`UPDATE api_idempotency_keys SET signing_context=$3::jsonb,updated_at=now()
+                WHERE tenant_id=$1 AND idempotency_key=$2 AND status='processing' AND transaction_signature IS NULL`,
+              [tenantId, idempotencyKey, JSON.stringify(context)]);
+              if (stored.rowCount !== 1) throw new Error('Signing context could not be persisted');
+            }
           }) });
         } else {
           sent = await withTenantSigningKey(db, tenantId, fromPublicKey,
@@ -299,9 +305,15 @@ export function createTenantWithdrawalService({
             { cipher, deploymentNetwork: network });
         }
       } catch (error) {
-        if (!signaturePersisted) {
+        if (!signaturePersisted && !remoteWalletSigner) {
           await failReservation(tenantId, idempotencyKey);
+        } else if (!signaturePersisted) {
+          // The signer may have committed an intent before the socket failed.
+          // Keep the wallet locked until the independently authorized result is recovered.
+          error.code = 'WITHDRAWAL_RECONCILIATION_REQUIRED';
+          error.statusCode = 503;
         } else {
+          error.statusCode = 503;
           error.code = 'WITHDRAWAL_RECONCILIATION_REQUIRED';
           error.message = 'Tenant withdrawal signature was persisted; do not retry with a new idempotency key. Reconciliation is required.';
           await recordOperationalEventSafe(db, {
@@ -366,6 +378,24 @@ export function createTenantWithdrawalService({
           [tenantId, idempotencyKey, JSON.stringify(response), sent.signature]
         );
         if (completed.rowCount !== 1) throw new Error('Tenant withdrawal idempotency state changed before completion');
+      await emitEvent(client, {
+        eventType: 'withdrawal.broadcast',
+        tenantId,
+        network,
+        walletPublicKey: fromPublicKey,
+        hdWalletId: wallet.hdWalletId,
+        payload: {
+          idempotencyKey,
+          signature: response.signature,
+          fromPublicKey,
+          toPublicKey,
+          amountLamports: response.amountLamports,
+          network,
+          slot: response.slot,
+          confirmationStatus: response.confirmationStatus
+        }
+      });
+
         await client.query('COMMIT');
       } catch (cause) {
         if (client) await client.query('ROLLBACK').catch(() => {});
@@ -391,23 +421,6 @@ export function createTenantWithdrawalService({
         client?.release();
       }
 
-      await emitEventSafe(db, {
-        eventType: 'withdrawal.broadcast',
-        tenantId,
-        network,
-        walletPublicKey: fromPublicKey,
-        hdWalletId: wallet.hdWalletId,
-        payload: {
-          idempotencyKey,
-          signature: response.signature,
-          fromPublicKey,
-          toPublicKey,
-          amountLamports: response.amountLamports,
-          network,
-          slot: response.slot,
-          confirmationStatus: response.confirmationStatus
-        }
-      }, log);
       await recordOperationalEventSafe(db, {
         eventType: 'withdrawal.broadcast',
         tenantId,

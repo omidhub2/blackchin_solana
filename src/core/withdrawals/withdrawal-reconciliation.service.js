@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
 /**
  * Reconciles ambiguous native SOL withdrawals against finalized Solana evidence.
  *
@@ -66,6 +68,7 @@ export function createWithdrawalReconciliationService({
   rpc,
   network,
   batchSize = DEFAULT_BATCH_SIZE,
+  remoteWalletCustody = null,
   log = () => {}
 }) {
   if (!db || !rpc || typeof rpc.getSignatureStatuses !== 'function' ||
@@ -99,6 +102,15 @@ export function createWithdrawalReconciliationService({
         outcome,
         details
       });
+      if (['finalized_success', 'finalized_failure'].includes(outcome)) {
+        await emitEvent(client, {
+          eventType: outcome === 'finalized_success' ? 'withdrawal.confirmed' : 'withdrawal.failed',
+          tenantId: candidate.tenant_id ?? null, network,
+          walletPublicKey: candidate.wallet_public_key,
+          payload: { idempotencyKey: candidate.idempotency_key, signature: candidate.transaction_signature,
+            amountLamports: String(candidate.amount_lamports), outcome }
+        });
+      }
       await repository.advanceWithdrawalReconciliationCursor(client, network, candidate.id);
       await client.query('COMMIT');
     } catch (error) {
@@ -110,8 +122,41 @@ export function createWithdrawalReconciliationService({
   }
 
   async function reconcileCandidate(candidate) {
-    const signature = candidate.transaction_signature;
+    let signature = candidate.transaction_signature;
 
+    if (!signature && remoteWalletCustody && candidate.signing_context) {
+      const context = candidate.signing_context;
+      const approvalReference = 'withdrawal-recovery:' + createHash('sha256')
+        .update(`${candidate.tenant_id}:${candidate.idempotency_key}`).digest('hex');
+      try {
+        if (String(context.tenantId) !== String(candidate.tenant_id) || context.intentId !== candidate.idempotency_key ||
+            context.publicKey !== candidate.wallet_public_key || context.toPublicKey !== candidate.to_public_key ||
+            String(context.lamports) !== String(candidate.amount_lamports) || context.network !== network) throw new Error('Recovery context mismatch');
+        // Independent Authority must approve this exact lookup. It cannot sign anew.
+        const result = await remoteWalletCustody.execute({ ...context, operation: 'lookup-intent', approvalReference });
+        let number = BigInt('0x' + result.signature.toString('hex'));
+        const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+        let encoded = '';
+        while (number > 0n) { encoded = alphabet[Number(number % 58n)] + encoded; number /= 58n; }
+        for (const byte of result.signature) { if (byte !== 0) break; encoded = '1' + encoded; }
+        const updated = await db.query(`UPDATE api_idempotency_keys SET transaction_signature=$3,updated_at=now()
+          WHERE id=$1 AND tenant_id=$2 AND status='processing' AND transaction_signature IS NULL`,
+        [candidate.id, candidate.tenant_id, encoded]);
+        if (updated.rowCount !== 1) throw new Error('Recovery state changed');
+        signature = encoded;
+      } catch {
+        await persistOutcome(candidate, 'under_review', { reason: 'Independent remote intent recovery approval required', approvalReference });
+        metrics.underReview += 1;
+        return 'under_review';
+      }
+    }
+    if (!signature && (remoteWalletCustody || process.env.WALLET_SIGNING_MODE === 'remote')) {
+      await persistOutcome(candidate, 'under_review', {
+        reason: 'Remote signer outcome must be recovered with lookup-intent before releasing this reservation'
+      });
+      metrics.underReview += 1;
+      return 'under_review';
+    }
     if (!signature) {
       await persistOutcome(candidate, 'safe_prebroadcast_failed', {
         reason: 'No signature was persisted before the signing/broadcast boundary',
@@ -130,6 +175,7 @@ export function createWithdrawalReconciliationService({
       return 'safe_prebroadcast_failed';
     }
 
+    candidate = { ...candidate, transaction_signature: signature };
     let status;
     let parsed;
     try {

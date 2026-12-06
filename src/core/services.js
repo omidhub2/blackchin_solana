@@ -56,7 +56,7 @@ export function createServices(overrides = {}) {
     log: deps.log ?? (() => {})
   });
   const dashboardAuth = createDashboardAuthService({
-    db: deps.db,
+    db: deps.db, cipher,
     log: deps.log ?? (() => {})
   });
   const dashboard = createDashboardService({
@@ -82,6 +82,7 @@ export function createServices(overrides = {}) {
 
   const depositService = createDepositService({ ...deps, log: deps.log ?? (() => {}) });
   const withdrawalReconciliation = createWithdrawalReconciliationService({
+    remoteWalletCustody: deps.remoteWalletCustody,
     db: deps.db,
     rpc: deps.rpc,
     network: deps.network,

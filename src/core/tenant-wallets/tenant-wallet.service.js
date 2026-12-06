@@ -1,3 +1,6 @@
+import { createRemoteAccounts } from './remote-accounts.js';
+import { transitionRemoteWallet } from './remote-lifecycle.js';
+import { assertCustodyNetwork } from '../../infrastructure/security/custody-network.js';
 /**
  * Tenant-isolated Solana HD wallet operations.
  *
@@ -127,7 +130,7 @@ export function createTenantWalletService({
     async createHdWallet({ tenantId, label = null, ownerId = null } = {}) {
       tenantId = assertTenantContext(tenantId);
       if (remoteWalletCustody) {
-        if (network !== 'devnet') throw conflict('Remote custody currently requires Devnet', 'REMOTE_NETWORK_UNSUPPORTED');
+        assertCustodyNetwork(network);
         const created = await insertRemoteHdWalletForTenant(db, tenantId, { ownerId, label, network });
         await recordOperationalEventSafe(db, { eventType: 'wallet.provisioning', tenantId, network, hdWalletId: created.id, payload: { custodyProvider: 'rust-remote' } }, log);
         return { wallet: toHdWalletMetadata(created), recovery: null,
@@ -268,9 +271,8 @@ export function createTenantWalletService({
         if (!remoteWalletCustody || !['active','disabled','archived'].includes(status) || typeof approvalReference !== 'string') {
           throw conflict('Remote lifecycle requires an independently authorized transition', 'REMOTE_LIFECYCLE_AUTHORIZATION_REQUIRED');
         }
-        if (status === 'active') await updateHdWalletStatusForTenant(db, tenantId, hdWalletId, status);
-        await remoteWalletCustody.execute({ operation: 'set-root-status', tenantId: String(tenantId), hdWalletId: String(hdWalletId),
-          network: current.network, accountIndex: 0, active: status === 'active', approvalReference });
+        await transitionRemoteWallet({ db, custody: remoteWalletCustody, tenantId, wallet: current, status, approvalReference });
+        return toHdWalletMetadata(await requireHdWallet(tenantId, hdWalletId));
       }
       const updated = await updateHdWalletStatusForTenant(db, tenantId, hdWalletId, status);
       if (!updated) throw notFound('HD wallet was not found', 'HD_WALLET_NOT_FOUND');
@@ -312,6 +314,11 @@ export function createTenantWalletService({
       tenantId = assertTenantContext(tenantId);
       if (!Number.isSafeInteger(count) || count < 1 || count > MAX_BATCH_SIZE) {
         throw conflict(`count must be an integer between 1 and ${MAX_BATCH_SIZE}`, 'INVALID_BATCH_SIZE');
+      }
+      const root = await requireHdWallet(tenantId, hdWalletId);
+      if (root.custodyProvider === 'rust-remote') {
+        if (!remoteWalletCustody) throw conflict('Remote custody is unavailable', 'REMOTE_CUSTODY_UNAVAILABLE');
+        return createRemoteAccounts({ db, custody: remoteWalletCustody, tenantId, hdWalletId, count });
       }
       const client = await db.connect();
       let mnemonic = '';
@@ -430,9 +437,8 @@ export function createTenantWalletService({
       const parent = await requireHdWallet(tenantId, account.hdWalletId);
       if (parent.custodyProvider === 'rust-remote') {
         if (!remoteWalletCustody || typeof approvalReference !== 'string') throw conflict('Independent lifecycle approval is required', 'REMOTE_LIFECYCLE_AUTHORIZATION_REQUIRED');
-        if (status === 'active') await updateAccountStatusForTenant(db, tenantId, publicKey, status);
-        await remoteWalletCustody.execute({ operation: 'set-child-status', tenantId: String(tenantId), hdWalletId: account.hdWalletId,
-          network: account.network, accountIndex: account.accountIndex, active: status === 'active', approvalReference });
+        await transitionRemoteWallet({ db, custody: remoteWalletCustody, tenantId, wallet: parent, account, status, approvalReference });
+        return findAccountByPublicKeyForTenant(db, tenantId, publicKey);
       }
       const updated = await updateAccountStatusForTenant(db, tenantId, publicKey, status);
       if (!updated) throw notFound('Wallet account was not found', 'WALLET_ACCOUNT_NOT_FOUND');

@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::{io::Read, time::Duration};
 use zeroize::Zeroizing;
 
+#[derive(Clone)]
 pub struct VaultTransit {
     client: Client,
     origin: Url,

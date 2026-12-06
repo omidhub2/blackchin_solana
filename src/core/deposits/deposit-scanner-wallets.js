@@ -7,7 +7,7 @@ import {
 } from '../../infrastructure/database/wallet-account.repository.js';
 
 /**
- * Scopes: `all` (active HD children plus legacy standalone wallets) and `hd:<id>`.
+ * Scopes: `all` (provisioned HD children plus legacy standalone wallets) and `hd:<id>`.
  */
 export async function resolveScanWallets(deps, scope, network) {
   if (scope === 'all') {

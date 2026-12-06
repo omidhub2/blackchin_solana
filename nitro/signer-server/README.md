@@ -1,6 +1,6 @@
 # Independent signer verification and operation
 
-This service currently supports Devnet HD roots and canonical native SOL transfers. It has been exercised with disposable PostgreSQL and Vault. Production readiness requires the remaining integration and operational checks below.
+This service supports isolated Devnet or explicitly activated Mainnet profiles and canonical native SOL transfers. See ../../docs/MAINNET_VAULT_ROLLOUT.md for configuration and release gates. It has been exercised with disposable PostgreSQL and Vault. Production readiness requires the remaining integration and operational checks below.
 
 ## Trust and authorization
 
@@ -56,7 +56,7 @@ The service refuses to unlink existing socket paths. After stopping it, verify t
 
 ## Remaining verification
 
-The API and sweeper now accept explicit remote custody configuration and an independent approval service. Root provisioning metadata, public identity recovery and authorized lifecycle transitions are covered by the disposable integration test. Legacy migration, authority key rotation, crash-at-commit tests, resource limits, authenticated operational health and OS deployment isolation still need completion. Remote roots use operator-managed encrypted database and Vault backups. Phrase recovery endpoints reject remote custody operations. Mainnet support is disabled. The optional live Devnet test has also passed using explicit operator-authorized wallet funding. A target VPS deployment and its operational isolation checks still require verification.
+The API and sweeper now accept explicit remote custody configuration and an independent approval service. Root provisioning metadata, public identity recovery and authorized lifecycle transitions are covered by the disposable integration test. Legacy migration, authority key rotation, crash-at-commit tests, resource limits, authenticated operational health and OS deployment isolation still need completion. Remote roots use operator-managed encrypted database and Vault backups. Phrase recovery endpoints reject remote custody operations. Mainnet requires SIGNER_SOLANA_NETWORK=mainnet-beta and MAINNET_CUSTODY_ENABLED=true with a dedicated empty Mainnet signer database. The optional live Devnet test has also passed using explicit operator-authorized wallet funding. A target VPS deployment and its operational isolation checks still require verification.
 
 Process separation on a VPS depends on OS security and operator access. Root can inspect process memory. Sensitive buffers receive best-effort zeroization, and library/network serialization can retain temporary copies.
 

@@ -22,13 +22,13 @@ function mapUser(row) {
 
 export async function findDashboardUserByEmail(db, email) {
   const result = await db.query(
-    `SELECT id, email, display_name, password_hash, role, status, last_login_at, created_at
+    `SELECT id, email, display_name, password_hash, totp_envelope, role, status, last_login_at, created_at
      FROM dashboard_users WHERE email = lower(btrim($1)) LIMIT 1`,
     [email]
   );
   const row = result.rows[0];
   if (!row) return null;
-  return { ...mapUser(row), passwordHash: row.password_hash };
+  return { ...mapUser(row), passwordHash: row.password_hash, totpEnvelope: row.totp_envelope };
 }
 
 export async function findDashboardUserById(db, id) {
@@ -58,13 +58,13 @@ export async function touchDashboardLogin(db, userId) {
 }
 
 export async function insertDashboardSession(db, {
-  userId, tokenHash, csrfTokenHash, expiresAt
+  userId, tokenHash, csrfTokenHash, expiresAt, mfaVerified = false
 }) {
   const result = await db.query(
-    `INSERT INTO dashboard_sessions (user_id, token_hash, csrf_token_hash, expires_at)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO dashboard_sessions (user_id, token_hash, csrf_token_hash, expires_at, mfa_verified)
+     VALUES ($1, $2, $3, $4, $5)
      RETURNING id, user_id, expires_at, created_at`,
-    [userId, tokenHash, csrfTokenHash, expiresAt]
+    [userId, tokenHash, csrfTokenHash, expiresAt, mfaVerified]
   );
   return result.rows[0];
 }
@@ -72,7 +72,7 @@ export async function insertDashboardSession(db, {
 export async function findDashboardSession(db, tokenHash) {
   const result = await db.query(
     `SELECT s.id AS session_id, s.user_id, s.csrf_token_hash, s.expires_at,
-            s.revoked_at, u.id, u.email, u.display_name, u.role, u.status,
+            s.revoked_at, s.mfa_verified, u.id, u.email, u.display_name, u.role, u.status,
             u.last_login_at, u.created_at
      FROM dashboard_sessions s
      INNER JOIN dashboard_users u ON u.id = s.user_id
@@ -87,6 +87,7 @@ export async function findDashboardSession(db, tokenHash) {
     csrfTokenHash: row.csrf_token_hash,
     expiresAt: row.expires_at,
     revokedAt: row.revoked_at,
+    mfaVerified: row.mfa_verified === true,
     user: mapUser(row)
   };
 }
@@ -495,6 +496,7 @@ export async function listTenantCredentials(db, { limit = 100, offset = 0 } = {}
     expiresAt: row.expires_at,
     lastUsedAt: row.last_used_at,
     revokedAt: row.revoked_at,
+    mfaVerified: row.mfa_verified === true,
     createdAt: row.created_at
   }));
 }

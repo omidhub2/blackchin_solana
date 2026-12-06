@@ -13,6 +13,7 @@ export default function LoginPage() {
   const { t, locale, setLocale } = useI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totp, setTotp] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -21,7 +22,7 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      await api.post('/auth/login', { email, password });
+      await api.post('/auth/login', { email, password, totp });
       router.replace('/');
       router.refresh();
     } catch (cause) {
@@ -91,6 +92,12 @@ export default function LoginPage() {
                   placeholder="••••••••••••"
                 />
               </span>
+            </label>
+
+            <label className="block">
+              <span className="field-label">{locale === 'fa' ? 'کد برنامهٔ احراز هویت' : 'Authenticator code'}</span>
+              <input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}"
+                maxLength={6} value={totp} onChange={event => setTotp(event.target.value)} className="input" />
             </label>
 
             {error ? (
