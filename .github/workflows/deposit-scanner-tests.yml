@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches:
+      - "feat/mainnet-production-rollout"
       - "fix/mainnet-readiness-hardening"
       - "fix/withdrawal-deposit-safety"
       - "feat/nitro-enclave-remote-signer"
@@ -100,6 +101,11 @@ jobs:
 
       - name: Install backend dependencies
         run: npm ci
+
+      - name: Check production shell scripts and systemd units
+        run: |
+          bash -n scripts/build-production-release.sh infra/vps/inspect-deployment.sh
+          systemd-analyze verify infra/vps/blackchin-api.service infra/vps/blackchin-web.service
 
       - name: Start disposable Vault dev server
         run: |
@@ -293,7 +299,7 @@ jobs:
         run: npm test
 
       - name: Webhook crash recovery and lease fencing
-        run: RUN_HARDENING_DB_TESTS=1 node --test test/webhook-leases.integration.test.js test/remote-custody-operations.integration.test.js
+        run: RUN_HARDENING_DB_TESTS=1 node --test test/webhook-leases.integration.test.js test/remote-custody-operations.integration.test.js test/mainnet-runtime-role.integration.test.js
 
       - name: Check backend imports
         run: npm run check:imports

@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import { requireApiKey, assertApiKeyConfigured } from './middleware/api-key-auth.js';
 import { tenantWalletRoutes } from './routes/tenant-wallet.routes.js';
 import { dashboardRoutes } from './routes/dashboard.routes.js';
+import { trustedProxies } from './trusted-proxies.js';
 
 const OPEN_PATHS = new Set(['/health', '/health/ready']);
 
@@ -43,7 +44,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
         }
       : logger,
     bodyLimit: 32 * 1024,
-    trustProxy: false,
+    trustProxy: trustedProxies(process.env.API_TRUSTED_PROXIES),
     // Socket-level request timeout (defends against slow clients).
     requestTimeout: 35_000
   });
@@ -108,6 +109,15 @@ export function buildServer({ services, logger = true, health = null, metrics = 
       return reply.code(503).send({ ready: false, checks: { health: 'unconfigured' } });
     }
 
+    const result = await health.ready();
+    return reply.code(result.statusCode).send(result.body);
+  });
+
+  // Operator readiness uses the platform API key, including authenticated
+  // Signer/Authority probes. Keep this route off the public reverse proxy.
+  app.get('/ops/ready', async (_request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (!health) return reply.code(503).send({ ready: false });
     const result = await health.ready();
     return reply.code(result.statusCode).send(result.body);
   });

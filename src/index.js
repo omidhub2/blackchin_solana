@@ -209,6 +209,8 @@ async function shutdown(signal) {
 try {
   await connectToPostgres();
   if (scannerNetwork === 'mainnet-beta') {
+    const { assertApplicationRuntimeRole } = await import('./infrastructure/security/application-runtime-role.js');
+    await assertApplicationRuntimeRole(pool);
     const mismatch = await pool.query("SELECT count(*)::int AS count FROM hd_wallets WHERE network <> 'mainnet-beta' OR custody_provider <> 'rust-remote'");
     if (mismatch.rows[0].count !== 0) throw new Error('Mainnet requires a dedicated database with remote Mainnet roots only');
   }
@@ -383,11 +385,18 @@ try {
     let running = false;
     let stopped = false;
     let inFlight = null;
+    let consecutiveFailures = 0;
+    let lastSuccessAt = null;
     const timer = setInterval(() => {
       if (running || shuttingDown || stopped) return;
       running = true;
       inFlight = worker.runOnce()
+        .then(() => {
+          if (worker.metrics.lastError) consecutiveFailures += 1;
+          else { consecutiveFailures = 0; lastSuccessAt = new Date().toISOString(); }
+        })
         .catch((error) => {
+          consecutiveFailures += 1;
           log('webhook.worker_error', { code: error.code ?? 'UNKNOWN' });
         })
         .finally(() => {
@@ -401,14 +410,15 @@ try {
       metrics: worker.metrics,
       runOnce: worker.runOnce,
       health() {
-        const lastRun = worker.metrics.lastRunAt ? new Date(worker.metrics.lastRunAt).getTime() : null;
+        const lastRun = worker.metrics.lastProgressAt ? new Date(worker.metrics.lastProgressAt).getTime() : null;
         return {
           state: stopped ? 'stopped' : 'running',
-          stale: lastRun === null ? false : Date.now() - lastRun > webhookDeliveryIntervalMs * 4,
+          stale: consecutiveFailures >= 3 || (lastRun !== null && Date.now() - lastRun > Math.max(30_000, webhookDeliveryIntervalMs * 4)),
           hasLock: true,
           runs: worker.metrics.runs,
           failures: worker.metrics.lastError ? 1 : 0,
-          lastSuccessAt: worker.metrics.lastRunAt
+          consecutiveFailures,
+          lastSuccessAt
         };
       },
       async stop() {

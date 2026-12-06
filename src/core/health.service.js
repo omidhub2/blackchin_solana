@@ -196,8 +196,8 @@ export function createHealthService({
           metrics.setGauge('blackchin_worker_up', snapshot.state === 'running' && !snapshot.stale ? 1 : 0, { worker: name });
           metrics.setGauge('blackchin_worker_consecutive_failures', snapshot.consecutiveFailures, { worker: name });
         }
-        if (name !== 'webhookDelivery' &&
-            (snapshot.state !== 'running' || snapshot.stale || !snapshot.hasLock)) {
+        if (snapshot.state !== 'running' || snapshot.stale ||
+            (name !== 'webhookDelivery' && !snapshot.hasLock)) {
           ready = false;
         }
         if (snapshot.consecutiveFailures >= 3 || snapshot.stale) {

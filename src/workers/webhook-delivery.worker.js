@@ -73,6 +73,7 @@ export function createWebhookDeliveryWorker({
     discarded: 0,
     blocked: 0,
     lastRunAt: null,
+    lastProgressAt: null,
     lastError: null
   };
 
@@ -229,12 +230,15 @@ export function createWebhookDeliveryWorker({
     async runOnce() {
       metrics.runs += 1;
       metrics.lastRunAt = new Date(now()).toISOString();
+      metrics.lastProgressAt = metrics.lastRunAt;
+      metrics.lastError = null;
 
       let claimed = 0;
       const results = [];
       // Claim just before delivery: queued entries must not expire behind a slow request.
       for (let i = 0; i < batchSize; i += 1) {
         const events = await outbox.claimDueEvents(db, { limit: 1, leaseMs: Math.max(60_000, timeoutMs + 30_000) });
+        metrics.lastProgressAt = new Date(now()).toISOString();
         if (events.length === 0) break;
         const event = events[0];
         claimed += 1;
@@ -252,6 +256,7 @@ export function createWebhookDeliveryWorker({
             nextAttemptAt: new Date(now() + backoffFor(event.attempts))
           }).catch(() => { });
         }
+        metrics.lastProgressAt = new Date(now()).toISOString();
       }
 
       return { claimed, results };

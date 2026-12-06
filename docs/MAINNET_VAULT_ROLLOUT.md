@@ -5,6 +5,10 @@ certify the existing VPS or migrate Devnet wallets into Mainnet. Real-funds
 activation remains an operator-controlled deployment after the evidence below.
 AWS Nitro is not used by this profile. Host root can inspect signer memory.
 
+For production process installation, separate application runtime grants,
+configuration templates and read-only preflight, follow
+[MAINNET_PRODUCTION_DEPLOYMENT.md](MAINNET_PRODUCTION_DEPLOYMENT.md).
+
 ## Deployment order
 
 1. Pause API mutations and all workers; preserve application, signer, authority,

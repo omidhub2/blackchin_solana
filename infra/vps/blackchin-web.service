@@ -1,0 +1,38 @@
+[Unit]
+Description=BLACKCHIN production operator dashboard
+After=network-online.target blackchin-api.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=blackchin-web
+Group=blackchin-web
+WorkingDirectory=/opt/blackchin-production/current/apps/wallet-web
+Environment=NODE_ENV=production
+Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=NODE_OPTIONS=--max-old-space-size=512
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3001
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+ReadWritePaths=/opt/blackchin-production/current/apps/wallet-web/.next/cache
+InaccessiblePaths=-/etc/blackchin -/etc/blackchin-production -/etc/blackchin-signer -/etc/blackchin-authority -/opt/vault/data
+MemoryMax=768M
+TasksMax=128
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

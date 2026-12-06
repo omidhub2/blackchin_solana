@@ -11,7 +11,6 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_MIGRATIONS_DIR = path.join(PROJECT_ROOT, 'migrations');
 const LOCK_NAME = 'blackchin-wallet-engine:migrations:v1';
 
-dotenv.config({ path: path.join(PROJECT_ROOT, '.env') });
 
 const MIGRATION_FILENAME = /^(\d{4,})_([a-z0-9][a-z0-9_-]*)\.sql$/i;
 
@@ -282,6 +281,7 @@ export async function getMigrationStatus({
 }
 
 async function main() {
+  dotenv.config({ path: path.join(PROJECT_ROOT, '.env') });
   const command = process.argv[2] ?? 'up';
 
   if (!['up', 'status'].includes(command)) {
