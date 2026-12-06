@@ -53,8 +53,8 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
   let vaultName = `blackchin-vault-${suffix}`;
   const vaultContainers = [vaultName];
   const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
-  const wait = async (check) => {
-    const deadline = Date.now() + 20000;
+  const wait = async (check, timeoutMs = 20000) => {
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       try { if (await check()) return; } catch {}
       await new Promise((r) => setTimeout(r, 200));
