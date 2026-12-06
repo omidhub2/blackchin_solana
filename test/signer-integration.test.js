@@ -1,3 +1,4 @@
+import { exerciseMainnetProfile } from './helpers/mainnet-profile.js';
 import test from 'node:test';
 import { exerciseAuthorityRotation } from './helpers/custody-rotation.js';
 import { exerciseMigrationRehearsal } from './helpers/custody-migration.js';
@@ -183,6 +184,7 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
       await wait(() => { if (child.exitCode !== null) throw new Error('signer exited'); return existsSync(socketPath); });
     };
     await start();
+    if (!liveDevnet) await exerciseMainnetProfile({directory,socketDirectory,environment,token,authority,authorityDb,approve,wait});
     const client = createUnixSignerClient({ socketPath, bearerToken: token });
     const signerProbe = createCustodyProbe({ socketPath, token });
     const authorityProbe = createCustodyProbe({ socketPath: authoritySocket, token: authorityToken });
