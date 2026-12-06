@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,8 +24,26 @@ export async function startPersistentTestVault({ docker, name, wait, archive, un
   if (archive) binaryDocker(['cp', '-', `${name}:/vault/file`], archive);
   docker('start', name);
   const address = `http://127.0.0.1:${docker('port', name, '8200/tcp').split(':').at(-1)}`;
-  try { await wait(async () => [200, 501, 503].includes((await fetch(`${address}/v1/sys/health`, { signal: AbortSignal.timeout(2000) })).status)); }
-  catch { throw new Error('Persistent test Vault startup failed: ' + docker('logs', name)); }
+  // A cold Vault image can take longer than the generic 20-second service wait.
+  // Sealed/uninitialized responses are ready for the init/unseal steps below.
+  try {
+    await wait(async () => [200, 501, 503].includes(
+      (await fetch(`${address}/v1/sys/health`, { signal: AbortSignal.timeout(2000) })).status
+    ), 60000);
+  } catch (cause) {
+    // Docker sends Vault logs to stderr as well as stdout. The generic docker
+    // helper returns stdout only, which previously hid the actual failure.
+    const logs = spawnSync('docker', ['logs', '--tail', '60', name], {
+      encoding: 'utf8', timeout: 5000, maxBuffer: 64 * 1024
+    });
+    const state = spawnSync('docker', ['inspect', '--format',
+      'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}', name], {
+      encoding: 'utf8', timeout: 5000, maxBuffer: 4096
+    });
+    const details = [state.stdout, state.stderr, logs.stdout, logs.stderr]
+      .filter(Boolean).join('\n').slice(-16384);
+    throw new Error('Persistent test Vault startup failed after 60s:\n' + details, { cause });
+  }
   let rootToken;
   if (!archive) {
     const init = await fetch(`${address}/v1/sys/init`, { method: 'POST', body: JSON.stringify({ secret_shares: 1, secret_threshold: 1 }) });
