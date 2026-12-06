@@ -76,11 +76,16 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
           (['create', 'set-root-status'].includes(context.operation) && context.accountIndex !== 0)) deny();
       if (context.operation.startsWith('set-')) {
         if (typeof context.active !== 'boolean') deny();
+        const revision = row.context.lifecycleVersion;
+        if ((network === 'mainnet-beta' && revision === undefined) ||
+            (revision !== undefined && (!Number.isSafeInteger(revision) || revision < 1)) ||
+            (context.lifecycleVersion !== undefined && context.lifecycleVersion !== revision)) deny();
       } else if (context.active !== undefined) deny();
       const expiresAt = Math.min(Math.floor(now() / 1000) + 90, Math.floor(new Date(row.expires_at).getTime() / 1000));
       if (expiresAt * 1000 <= now()) deny();
       const approved = Object.fromEntries(FIELDS.filter((field) => row.context[field] !== undefined).map((field) => [field, row.context[field]]));
       const payload = Buffer.from(JSON.stringify({ version: 1, nonce: randomUUID(), expiresAt, ...approved,
+        ...(context.operation.startsWith('set-') && row.context.lifecycleVersion !== undefined ? { lifecycleVersion: row.context.lifecycleVersion } : {}),
         ...(['sign', 'lookup-intent'].includes(context.operation) ? { message: context.message } : {}) }));
       const capability = { payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') };
       const updated = await client.query(`UPDATE signer_authority_approvals SET request_hash=$2, capability=$3::jsonb

@@ -14,13 +14,14 @@ export async function transitionRemoteWallet({ db, custody, tenantId, wallet, ac
     const pending = await client.query(`SELECT id,request FROM custody_operations
       WHERE tenant_id=$1 AND hd_wallet_id=$2 AND target=$3 AND status='pending' FOR UPDATE`, [tenantId, wallet.id, target]);
     operation = pending.rows[0];
-    if (operation && (operation.request.status !== status || operation.request.approvalReference !== approvalReference)) throw conflict('Finish the pending lifecycle transition first', 'CUSTODY_OPERATION_PENDING');
+    if (operation && operation.request.status !== status) throw conflict('Finish the pending lifecycle transition first', 'CUSTODY_OPERATION_PENDING');
     if (!operation) {
       const inserted = await client.query(`INSERT INTO custody_operations(tenant_id,hd_wallet_id,target,operation,request)
         VALUES($1,$2,$3,'lifecycle',$4::jsonb) RETURNING id`, [tenantId, wallet.id, target, JSON.stringify(request)]);
       operation = inserted.rows[0];
     }
-    // Keep the exact independent approval reference across interrupted requests.
+    // A fresh independent approval may recover the same target state. The signer
+    // fences stale lifecycle grants with authority-controlled monotonic revisions.
     await client.query('UPDATE custody_operations SET request=$2::jsonb,updated_at=now() WHERE id=$1', [operation.id, JSON.stringify(request)]);
     if (account) await client.query("UPDATE wallet_accounts SET status='disabled',updated_at=now() WHERE tenant_id=$1 AND public_key=$2", [tenantId, account.publicKey]);
     else await client.query("UPDATE hd_wallets SET status='disabled',updated_at=now() WHERE tenant_id=$1 AND id=$2", [tenantId, wallet.id]);

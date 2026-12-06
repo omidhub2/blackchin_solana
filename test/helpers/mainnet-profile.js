@@ -48,6 +48,18 @@ export async function exerciseMainnetProfile({directory,socketDirectory,environm
   const wrong=Buffer.from(JSON.stringify({...base,operation:'derive',network:'devnet',version:1,nonce:randomUUID(),expiresAt:Math.floor(Date.now()/1000)+90}));
   await assert.rejects(client.execute({payload:wrong.toString('base64'),signature:sign(null,wrong,authority.privateKey).toString('base64')}));
   assert.equal((await mainnetDb.query('SELECT network FROM signer_roots')).rows[0].network,'mainnet-beta');
+  async function lifecycle(reference,active,lifecycleVersion){
+    const request={...base,operation:'set-root-status',active};
+    await approve(reference,{...request,lifecycleVersion});
+    return authorize({approvalReference:reference,context:request});
+  }
+  const oldActivation=await lifecycle('mainnet-enable-revision-0001',true,1);
+  await client.execute(oldActivation);
+  await client.execute(await lifecycle('mainnet-disable-revision-0002',false,2));
+  await assert.rejects(client.execute(oldActivation));
+  await assert.rejects(client.execute(await lifecycle('mainnet-stale-enable-0001',true,1)));
+  assert.equal((await mainnetDb.query('SELECT active FROM signer_roots')).rows[0].active,false);
+
   console.log(JSON.stringify({mainnetProfile:'passed',realRustSignatures:true,wrongRpcRejected:true,wrongNetworkRejected:true,durableReplay:true,onChainBroadcasts:0}));
  } finally {
   if(child && child.exitCode===null && child.signalCode===null){const exited=once(child,'exit');child.kill('SIGTERM');await exited;}

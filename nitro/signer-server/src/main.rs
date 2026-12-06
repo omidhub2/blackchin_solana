@@ -55,6 +55,7 @@ struct Grant {
     lamports: Option<u64>,
     intent_id: Option<String>,
     active: Option<bool>,
+    lifecycle_version: Option<i64>,
 }
 
 struct Service {
@@ -151,6 +152,9 @@ impl Service {
         {
             return reject();
         }
+        if !grant.operation.starts_with("set-") && grant.lifecycle_version.is_some() { return reject(); }
+        if grant.operation.starts_with("set-") &&
+            ((self.network == "mainnet-beta" && grant.lifecycle_version.is_none()) || grant.lifecycle_version.is_some_and(|v| v < 1)) { return reject(); }
         let aad = envelope::wallet_aad(&grant.tenant_id, &grant.hd_wallet_id, &grant.network)?;
         let hash = hex::encode(Sha256::digest(&payload));
         if self.db.is_closed() {
@@ -170,6 +174,19 @@ impl Service {
             return reject();
         }
         if let Some(response) = previous.get::<_, Option<String>>(1) {
+            // A cached lifecycle acknowledgement must still describe current
+            // signer state; an old activation cannot acknowledge a later freeze.
+            if grant.operation.starts_with("set-") {
+                let row = if grant.operation == "set-root-status" {
+                    tx.query_one("SELECT active,lifecycle_version FROM signer_roots WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3",
+                        &[&grant.tenant_id,&grant.hd_wallet_id,&grant.network])?
+                } else {
+                    let index = i64::from(grant.account_index);
+                    tx.query_one("SELECT c.active,c.lifecycle_version FROM signer_children c JOIN signer_roots r ON r.tenant_id=c.tenant_id AND r.wallet_id=c.wallet_id WHERE c.tenant_id=$1 AND c.wallet_id=$2 AND c.account_index=$3 AND r.network=$4",
+                        &[&grant.tenant_id,&grant.hd_wallet_id,&index,&grant.network])?
+                };
+                if Some(row.get::<_,bool>(0)) != grant.active || row.get::<_,i64>(1) != grant.lifecycle_version.unwrap_or(0) { return reject(); }
+            }
             let result = serde_json::from_str(&response)?;
             tx.commit()?;
             return Ok(result);
@@ -250,12 +267,12 @@ impl Service {
                     if grant.account_index != 0 {
                         return reject();
                     }
-                    tx.execute("UPDATE signer_roots SET active=$4 WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3",
-                        &[&grant.tenant_id, &grant.hd_wallet_id, &grant.network, &active])?
+                    tx.execute("UPDATE signer_roots SET active=$4,lifecycle_version=COALESCE($5,lifecycle_version) WHERE tenant_id=$1 AND wallet_id=$2 AND network=$3 AND (($5::bigint IS NULL AND lifecycle_version=0) OR lifecycle_version < $5 OR (lifecycle_version=$5 AND active=$4))",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &grant.network, &active, &grant.lifecycle_version])?
                 } else {
                     let index = i64::from(grant.account_index);
-                    tx.execute("UPDATE signer_children c SET active=$4 FROM signer_roots r WHERE c.tenant_id=$1 AND c.wallet_id=$2 AND c.account_index=$3 AND r.tenant_id=c.tenant_id AND r.wallet_id=c.wallet_id AND r.network=$5",
-                        &[&grant.tenant_id, &grant.hd_wallet_id, &index, &active, &grant.network])?
+                    tx.execute("UPDATE signer_children c SET active=$4,lifecycle_version=COALESCE($6,c.lifecycle_version) FROM signer_roots r WHERE c.tenant_id=$1 AND c.wallet_id=$2 AND c.account_index=$3 AND r.tenant_id=c.tenant_id AND r.wallet_id=c.wallet_id AND r.network=$5 AND (($6::bigint IS NULL AND c.lifecycle_version=0) OR c.lifecycle_version < $6 OR (c.lifecycle_version=$6 AND c.active=$4))",
+                        &[&grant.tenant_id, &grant.hd_wallet_id, &index, &active, &grant.network, &grant.lifecycle_version])?
                 };
                 if changed != 1 {
                     return reject();

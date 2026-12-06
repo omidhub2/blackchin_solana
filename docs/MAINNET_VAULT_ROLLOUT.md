@@ -78,8 +78,11 @@ Do not give the API permission to write independent approval records.
   If the signer never committed an intent, retain the hold until an operator
   establishes that fact and follows a separately reviewed release procedure.
 - Interrupted lifecycle changes keep the local wallet disabled and a pending
-  `custody_operations` row. Retry the same target state and approval reference;
-  Authority can renew that exact non-payment capability. Conflicting requests
+  `custody_operations` row. Retry the same target state. Independent lifecycle approvals must contain a
+  positive, monotonically increasing `lifecycleVersion` per root/child on Mainnet.
+  The signer rejects older revisions, so reissuing an old activation cannot undo
+  a newer freeze. A replacement approval can resume the same pending target.
+  Authority can renew an identical non-payment capability. Conflicting requests
   are rejected. Do not delete pending rows as a retry mechanism.
 - Account batches reserve indexes durably, release SQL locks before remote
   derivation and resume a pending batch when retried with the same count.
