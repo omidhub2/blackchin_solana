@@ -313,9 +313,6 @@ export function createDepositService({ db, rpc, network, commitment, log = () =>
       if (!wallet) {
         throw notFound('Wallet address was not found in the local wallet database', 'WALLET_NOT_FOUND');
       }
-      if (wallet.effectiveStatus && wallet.effectiveStatus !== 'active') {
-        throw conflict('Inactive wallets cannot receive newly recorded deposits', 'WALLET_NOT_ACTIVE');
-      }
       if (wallet.network && wallet.network !== network) {
         throw conflict('Wallet network does not match the deposit service network', 'NETWORK_MISMATCH');
       }
@@ -354,6 +351,8 @@ export function createDepositService({ db, rpc, network, commitment, log = () =>
             confirmations,
             confirmationStatus,
             source: 'deposit-scanner',
+            walletStatusAtObservation: wallet.effectiveStatus ?? wallet.status,
+            accountingCreditApplied: false,
             walletType: hdWalletId ? 'hd_child' : 'standalone'
           }
         });
@@ -590,7 +589,11 @@ export function createDepositService({ db, rpc, network, commitment, log = () =>
       const updateStatus = tenantId === null || tenantId === undefined
         ? updateUnassignedTransactionStatus
         : (executor, id, input) => updateTransactionStatusForTenant(executor, tenantId, id, input);
-      return updateStatus(db, existing.id, {
+      const client = typeof db.connect === 'function' ? await db.connect() : db;
+      const ownsTransaction = client !== db;
+      try {
+        if (ownsTransaction) await client.query('BEGIN');
+      const updated = await updateStatus(client, existing.id, {
         status: nextStatus,
         commitment,
         slot: view.slot,
@@ -609,6 +612,23 @@ export function createDepositService({ db, rpc, network, commitment, log = () =>
           confirmations: view.confirmations ?? null
         }
       });
+        if (nextStatus !== existing.status) {
+          await emitEvent(client, {
+            eventType: nextStatus === 'credited' ? 'deposit.credited'
+              : nextStatus === 'under_review' ? 'transaction.under_review'
+                : nextStatus === 'rejected' ? 'deposit.failed' : 'transaction.status_changed',
+            tenantId, network, walletPublicKey: publicKey, hdWalletId: existing.hdWalletId,
+            payload: { signature, walletPublicKey: publicKey, amountLamports: existing.amountLamports,
+              status: nextStatus, accountingCreditApplied: false }
+          });
+        }
+        if (ownsTransaction) await client.query('COMMIT');
+        return updated;
+      } catch (error) {
+        if (ownsTransaction) await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally { if (ownsTransaction) client.release(); }
+
     }
   });
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { resolveScanWallets } from '../src/core/deposits/deposit-scanner-wallets.js';
 
-test('all scan scope combines active HD children and legacy standalone wallets without duplicates', async () => {
+test('all scan scope keeps provisioned HD children and legacy standalone wallets without duplicates', async () => {
   const queries = [];
   const db = {
     async query(sql, values) {
@@ -40,8 +40,8 @@ test('all scan scope combines active HD children and legacy standalone wallets w
   ]);
   assert.equal(queries.length, 2);
   assert.deepEqual(queries[0].values, ['devnet', 5_000, null]);
-  assert.match(queries[0].sql, /root\.status = 'active'/);
-  assert.match(queries[0].sql, /account\.status = 'active'/);
+  assert.match(queries[0].sql, /root\.status IN \('active','disabled','archived'\)/);
+  assert.match(queries[0].sql, /account\.status IN \('active','disabled','archived'\)/);
 });
 
 test('HD-only scan scope does not include legacy standalone wallets', async () => {
@@ -60,7 +60,7 @@ test('HD-only scan scope does not include legacy standalone wallets', async () =
   ]);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].values, ['mainnet-beta', 5_000, '42']);
-  assert.match(calls[0].sql, /root\.status = 'active'/);
+  assert.match(calls[0].sql, /root\.status IN \('active','disabled','archived'\)/);
 });
 
 test('tenant ownership is retained for tenant-owned HD scanner targets', async () => {

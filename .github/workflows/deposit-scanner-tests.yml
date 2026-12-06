@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches:
+      - "fix/mainnet-readiness-hardening"
       - "fix/withdrawal-deposit-safety"
       - "feat/nitro-enclave-remote-signer"
       - "feat/tenant-withdrawal-policy-management"
@@ -290,6 +291,9 @@ jobs:
 
       - name: Run the complete backend test suite
         run: npm test
+
+      - name: Webhook crash recovery and lease fencing
+        run: RUN_HARDENING_DB_TESTS=1 node --test test/webhook-leases.integration.test.js test/remote-custody-operations.integration.test.js
 
       - name: Check backend imports
         run: npm run check:imports

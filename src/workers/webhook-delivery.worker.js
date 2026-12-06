@@ -8,7 +8,8 @@
  * - never follows redirects, never sends credentials,
  * - logs contain event ids and statuses only (never payloads or secrets).
  */
-import { validateWebhookDestination } from '../infrastructure/security/ssrf-guard.js';
+import { pinnedHttpsRequest } from '../infrastructure/webhooks/pinned-https.js';
+import { validateWebhookUrlShape } from '../infrastructure/security/ssrf-guard.js';
 import {
   EVENT_ID_HEADER,
   EVENT_TYPE_HEADER,
@@ -45,7 +46,7 @@ export function createWebhookDeliveryWorker({
   backoffBaseMs = DEFAULT_BACKOFF_BASE_MS,
   backoffMaxMs = DEFAULT_BACKOFF_MAX_MS,
   maxAttempts,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = pinnedHttpsRequest,
   log = () => { },
   onDelivered = null,
   onFailed = null,
@@ -93,6 +94,7 @@ export function createWebhookDeliveryWorker({
         typeof destinationConfig.secret !== 'string' || destinationConfig.secret.length < 32) {
       metrics.blocked += 1;
       await outbox.markFailed(db, event.id, {
+        deliveryToken: event.deliveryToken,
         httpStatus: null,
         error: 'no_delivery_destination',
         discard: true
@@ -104,13 +106,14 @@ export function createWebhookDeliveryWorker({
       return { delivered: false, reason: 'no_delivery_destination' };
     }
 
-    // Re-validate on every attempt: DNS may have been re-pointed since claim.
-    const destination = await validateWebhookDestination(destinationConfig.endpointUrl);
+    // Check URL shape here; the default transport resolves, validates and pins DNS within its deadline.
+    const destination = validateWebhookUrlShape(destinationConfig.endpointUrl);
 
     if (!destination.ok) {
       metrics.blocked += 1;
 
       await outbox.markFailed(db, event.id, {
+        deliveryToken: event.deliveryToken,
         httpStatus: null,
         error: `destination_rejected:${destination.reason}`,
         discard: true
@@ -159,11 +162,13 @@ export function createWebhookDeliveryWorker({
     }
 
     if (response.status >= 200 && response.status < 300) {
-      await outbox.markDelivered(db, event.id, {
+      const delivered = await outbox.markDelivered(db, event.id, {
+        deliveryToken: event.deliveryToken,
         httpStatus: response.status,
         deliveredAt: new Date(now())
       });
 
+      if (!delivered) return { delivered: false, reason: 'lease_lost' };
       metrics.delivered += 1;
       log('webhook.delivered', { eventId: event.eventId, status: response.status });
       if (typeof onDelivered === 'function') {
@@ -187,6 +192,7 @@ export function createWebhookDeliveryWorker({
 
     if (exhausted) {
       await outbox.markFailed(db, event.id, {
+        deliveryToken: event.deliveryToken,
         httpStatus,
         error,
         discard: true
@@ -202,6 +208,7 @@ export function createWebhookDeliveryWorker({
     }
 
     await outbox.markFailed(db, event.id, {
+        deliveryToken: event.deliveryToken,
       httpStatus,
       error,
       nextAttemptAt: new Date(now() + backoffFor(attempts))
@@ -223,12 +230,15 @@ export function createWebhookDeliveryWorker({
       metrics.runs += 1;
       metrics.lastRunAt = new Date(now()).toISOString();
 
-      const events = await outbox.claimDueEvents(db, { limit: batchSize });
-      metrics.claimed += events.length;
-
+      let claimed = 0;
       const results = [];
-
-      for (const event of events) {
+      // Claim just before delivery: queued entries must not expire behind a slow request.
+      for (let i = 0; i < batchSize; i += 1) {
+        const events = await outbox.claimDueEvents(db, { limit: 1, leaseMs: Math.max(60_000, timeoutMs + 30_000) });
+        if (events.length === 0) break;
+        const event = events[0];
+        claimed += 1;
+        metrics.claimed += 1;
         try {
           results.push(await deliverOne(event));
         } catch (error) {
@@ -237,13 +247,14 @@ export function createWebhookDeliveryWorker({
 
           // Put the event back so another worker can retry it.
           await outbox.markFailed(db, event.id, {
+        deliveryToken: event.deliveryToken,
             error: `worker_error:${error.message}`,
             nextAttemptAt: new Date(now() + backoffFor(event.attempts))
           }).catch(() => { });
         }
       }
 
-      return { claimed: events.length, results };
+      return { claimed, results };
     }
   });
 }

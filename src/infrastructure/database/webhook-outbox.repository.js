@@ -48,7 +48,9 @@ const OUTBOX_COLUMNS = `
   last_error,
   delivered_at,
   created_at,
-  updated_at
+  updated_at,
+  delivery_token,
+  lease_expires_at
 `;
 
 function mapOutboxRow(row) {
@@ -73,6 +75,8 @@ function mapOutboxRow(row) {
     lastError: row.last_error,
     deliveredAt: row.delivered_at,
     createdAt: row.created_at,
+    deliveryToken: row.delivery_token,
+    leaseExpiresAt: row.lease_expires_at,
     updatedAt: row.updated_at
   };
 }
@@ -180,33 +184,41 @@ export async function emitEventSafe(db, event, log = () => {}) {
  * `FOR UPDATE SKIP LOCKED` lets multiple delivery workers run concurrently
  * without handing the same event to two of them.
  */
-export async function claimDueEvents(db, { limit = 20 } = {}) {
+export async function claimDueEvents(db, { limit = 20, leaseMs = 60_000 } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000 ||
+      !Number.isInteger(leaseMs) || leaseMs < 1000 || leaseMs > 300_000) {
+    throw new TypeError('Invalid webhook claim bounds');
+  }
+  const deliveryToken = crypto.randomUUID();
   const result = await db.query(
     `
       WITH due AS (
         SELECT id
         FROM webhook_outbox
-        WHERE status IN ('pending', 'failed')
-          AND next_attempt_at <= NOW()
+        WHERE ((status IN ('pending', 'failed') AND next_attempt_at <= NOW())
+            OR (status = 'delivering' AND lease_expires_at <= NOW()))
         ORDER BY next_attempt_at ASC, id ASC
         LIMIT $1
         FOR UPDATE SKIP LOCKED
       )
       UPDATE webhook_outbox o
-      SET status = 'delivering',
-          attempts = o.attempts + 1,
+      SET status = CASE WHEN o.attempts >= o.max_attempts THEN 'discarded' ELSE 'delivering' END,
+          delivery_token = $2::uuid,
+          lease_expires_at = NOW() + $3 * interval '1 millisecond',
+          attempts = CASE WHEN o.attempts >= o.max_attempts THEN o.attempts ELSE o.attempts + 1 END,
           updated_at = NOW()
       FROM due
       WHERE o.id = due.id
       RETURNING ${OUTBOX_COLUMNS.split(',').map(column => 'o.' + column.trim()).join(', ')}
     `,
-    [limit]
+    [limit, deliveryToken, leaseMs]
   );
 
-  return result.rows.map(mapOutboxRow);
+  return result.rows.filter(row => row.status === 'delivering').map(mapOutboxRow);
 }
 
-export async function markDelivered(db, id, { httpStatus, deliveredAt = new Date() }) {
+export async function markDelivered(db, id, { httpStatus, deliveredAt = new Date(), deliveryToken }) {
+  if (!deliveryToken) throw new TypeError('A webhook delivery token is required');
   const result = await db.query(
     `
       UPDATE webhook_outbox
@@ -214,11 +226,13 @@ export async function markDelivered(db, id, { httpStatus, deliveredAt = new Date
           delivered_at = $3,
           last_http_status = $2,
           last_error = NULL,
+          delivery_token = NULL, lease_expires_at = NULL,
           updated_at = NOW()
-      WHERE id = $1
+      WHERE id = $1 AND status = 'delivering' AND delivery_token = $4::uuid
+        AND lease_expires_at > NOW()
       RETURNING ${OUTBOX_COLUMNS}
     `,
-    [id, httpStatus, deliveredAt]
+    [id, httpStatus, deliveredAt, deliveryToken]
   );
 
   return mapOutboxRow(result.rows[0]);
@@ -231,16 +245,18 @@ export async function markFailed(db, id, {
   httpStatus = null,
   error = 'delivery failed',
   nextAttemptAt,
-  discard = false
+  discard = false,
+  deliveryToken
 }) {
+  if (!deliveryToken) throw new TypeError('A webhook delivery token is required');
   const result = await db.query(
     `
       UPDATE webhook_outbox
       SET status = CASE
-            WHEN $4::boolean THEN 'discarded'
-            WHEN attempts >= max_attempts THEN 'failed'
+            WHEN $4::boolean OR attempts >= max_attempts THEN 'discarded'
             ELSE 'pending'
           END,
+          delivery_token = NULL, lease_expires_at = NULL,
           last_http_status = $2,
           last_error = $3,
           next_attempt_at = CASE
@@ -248,10 +264,11 @@ export async function markFailed(db, id, {
             ELSE $5
           END,
           updated_at = NOW()
-      WHERE id = $1
+      WHERE id = $1 AND status = 'delivering' AND delivery_token = $6::uuid
+        AND lease_expires_at > NOW()
       RETURNING ${OUTBOX_COLUMNS}
     `,
-    [id, httpStatus, String(error).slice(0, 500), discard, nextAttemptAt ?? new Date()]
+    [id, httpStatus, String(error).slice(0, 500), discard, nextAttemptAt ?? new Date(), deliveryToken]
   );
 
   return mapOutboxRow(result.rows[0]);

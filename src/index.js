@@ -6,6 +6,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
+const { assertMainnetRuntime } = await import('./infrastructure/security/custody-network.js');
+assertMainnetRuntime();
+
 const { assertSolanaNetworkIdentity } = await import('../config/connection.js');
 await assertSolanaNetworkIdentity();
 
@@ -205,6 +208,10 @@ async function shutdown(signal) {
 
 try {
   await connectToPostgres();
+  if (scannerNetwork === 'mainnet-beta') {
+    const mismatch = await pool.query("SELECT count(*)::int AS count FROM hd_wallets WHERE network <> 'mainnet-beta' OR custody_provider <> 'rust-remote'");
+    if (mismatch.rows[0].count !== 0) throw new Error('Mainnet requires a dedicated database with remote Mainnet roots only');
+  }
 
   let tenantContextSigner = null;
   if (tenantPool) {
@@ -242,7 +249,11 @@ try {
   await pool.query('SELECT account_index FROM wallet_accounts LIMIT 0');
   await pool.query('SELECT direction FROM blockchain_transactions LIMIT 0');
   await pool.query('SELECT last_signature FROM deposit_scanner_cursors LIMIT 0');
-  await pool.query('SELECT event_id FROM webhook_outbox LIMIT 0');
+  await pool.query('SELECT event_id, delivery_token, lease_expires_at FROM webhook_outbox LIMIT 0');
+  await pool.query('SELECT totp_envelope FROM dashboard_users LIMIT 0');
+  await pool.query('SELECT mfa_verified FROM dashboard_sessions LIMIT 0');
+  await pool.query('SELECT request FROM custody_operations LIMIT 0');
+  await pool.query('SELECT signing_context FROM api_idempotency_keys LIMIT 0');
   await pool.query('SELECT bucket_key FROM rate_limit_counters LIMIT 0');
   await pool.query('SELECT last_transaction_id FROM deposit_reconciliation_cursors LIMIT 0');
   await pool.query('SELECT checked_at FROM deposit_reconciliation_events LIMIT 0');

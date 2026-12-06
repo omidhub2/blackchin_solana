@@ -3,7 +3,7 @@
 CREATE TABLE signer_roots (
   tenant_id text NOT NULL,
   wallet_id text NOT NULL,
-  network text NOT NULL CHECK (network = 'devnet'),
+  network text NOT NULL CHECK (network IN ('devnet','mainnet-beta')),
   envelope jsonb NOT NULL,
   active boolean NOT NULL DEFAULT true,
   PRIMARY KEY (tenant_id, wallet_id)

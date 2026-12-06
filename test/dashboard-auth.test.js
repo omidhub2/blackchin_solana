@@ -13,6 +13,7 @@ import {
 function sessionDb(user) {
   const sessions = new Map();
   const calls = [];
+  let lastStep = -1;
 
   return {
     calls,
@@ -24,6 +25,11 @@ function sessionDb(user) {
       if (text.includes('FROM dashboard_users WHERE email')) {
         return { rows: user ? [user] : [], rowCount: user ? 1 : 0 };
       }
+      if (text.includes('UPDATE dashboard_users SET totp_last_step')) {
+        const changed = params[1] > lastStep;
+        if (changed) lastStep = params[1];
+        return { rows: [], rowCount: changed ? 1 : 0 };
+      }
       if (text.includes('UPDATE dashboard_users SET last_login_at')) {
         return { rows: [], rowCount: 1 };
       }
@@ -34,6 +40,7 @@ function sessionDb(user) {
           user_id: params[0],
           csrf_token_hash: params[2],
           expires_at: params[3],
+          mfa_verified: params[4],
           revoked_at: null
         });
         return { rows: [{ id, user_id: params[0], expires_at: params[3] }], rowCount: 1 };
@@ -48,6 +55,7 @@ function sessionDb(user) {
             csrf_token_hash: stored.csrf_token_hash,
             expires_at: stored.expires_at,
             revoked_at: stored.revoked_at,
+            mfa_verified: stored.mfa_verified,
             id: user.id,
             email: user.email,
             display_name: user.display_name,
@@ -132,4 +140,21 @@ test('dashboard cookie and CSRF parsing helpers are strict', () => {
   assert.match(cookie, /SameSite=Strict/);
   assert.match(cookie, /Secure/);
   assert.equal(crypto.createHash('sha256').update('x').digest('hex').length, 64);
+});
+
+test('mandatory MFA rejects missing codes, consumes a code once and authenticates the verified session', async () => {
+  const { createCipher, createEnvKeyProvider } = await import('../src/infrastructure/security/hd-envelope.js');
+  const { totpCode, decodeTotpSecret } = await import('../src/infrastructure/security/totp.js');
+  const cipher = createCipher(createEnvKeyProvider({ ENCRYPTION_KEY:'a'.repeat(64) }));
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const user = { id:'7', email:'ops@example.com', display_name:'Ops', role:'admin', status:'active',
+    password_hash: await hashPassword('a-very-long-password'),
+    totp_envelope: cipher.encrypt(secret,{aad:'dashboard_users:7:totp:v1'}) };
+  const db = sessionDb(user);
+  const auth = createDashboardAuthService({ db, cipher, requireMfa:true, now:()=>59000 });
+  await assert.rejects(auth.login({email:user.email,password:'a-very-long-password'}));
+  const session = await auth.login({email:user.email,password:'a-very-long-password',totp:totpCode(decodeTotpSecret(secret),1)});
+  assert.ok(await auth.authenticate(session.token));
+  await assert.rejects(auth.login({email:user.email,password:'a-very-long-password',totp:'287082'}));
+  assert.equal(parseCookies('broken=%XX; good=value').good,'value');
 });

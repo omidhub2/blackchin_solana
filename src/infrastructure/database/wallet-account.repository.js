@@ -24,7 +24,7 @@ export const MAX_SCAN_ACCOUNTS = 5_000;
 /**
  * Watch-list for the deposit scanner.
  *
- * Only ACTIVE HD children whose parent HD wallet is also ACTIVE are watched.
+ * Provisioned HD addresses remain watched even when spending is disabled or archived.
  *
  * @param {object} db
  * @param {string} network Deployment network; rows of another network never
@@ -39,9 +39,9 @@ export async function listActiveWatchedWallets(db, network, { hdWalletId = null,
       INNER JOIN hd_wallets AS root
         ON root.id = account.hd_wallet_id
        AND root.tenant_id IS NOT DISTINCT FROM account.tenant_id
-       AND root.status = 'active'
+       AND root.status IN ('active','disabled','archived')
       WHERE account.network = $1
-        AND account.status = 'active'
+        AND account.status IN ('active','disabled','archived')
         AND ($3::bigint IS NULL OR account.hd_wallet_id = $3)
       ORDER BY account.hd_wallet_id ASC, account.account_index ASC
       LIMIT $2

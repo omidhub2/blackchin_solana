@@ -6,7 +6,7 @@ BLACKCHIN CORE provides wallet infrastructure, deposit-address generation, block
 
 Partner companies own their customer relationship and internal financial accounting. BLACKCHIN operates the blockchain infrastructure and maintains the operational records required to secure, execute and reconcile blockchain activity.
 
-> **Implementation status:** Solana-first. Tenant-authenticated partner routes, tenant-isolated HD wallets, native SOL deposits/withdrawals, durable signed webhooks and a real-time Next.js operator dashboard are implemented. Production KMS/HSM signing, a reviewed tenant withdrawal policy provider, EVM/TRON/token adapters and cloud provisioning remain external blockers. See [Product Scope](docs/PRODUCT_SCOPE.md) and [Architecture](docs/ARCHITECTURE.md).
+> **Implementation status:** Solana-first. Tenant-authenticated partner routes, tenant-isolated HD wallets, native SOL deposits/withdrawals, durable signed webhooks and a real-time Next.js operator dashboard are implemented. An independent Rust/Vault signer and explicit Mainnet network profile are available. Production activation requires the deployment and recovery evidence in docs/MAINNET_VAULT_ROLLOUT.md. EVM/TRON/token adapters and Nitro attestation remain outside the implemented profile. See [Product Scope](docs/PRODUCT_SCOPE.md) and [Architecture](docs/ARCHITECTURE.md).
 
 ## Responsibility boundary
 
@@ -50,7 +50,7 @@ BLACKCHIN does not decide whether a partner's end customer has sufficient intern
 - Hot-wallet registry with freeze controls and a single-transfer ceiling.
 - Next.js App Router operator dashboard with English/Persian and RTL support.
 
-**Not currently implemented / external blockers:** production KMS/HSM or isolated signer integration, a reviewed `tenantWithdrawalPolicy.authorize` provider, EVM/TRON/SPL token adapters, cloud infrastructure provisioning, and a per-company operational asset attribution ledger. The legacy `/api/v1/` routes still use the single trusted-backend `API_ACCESS_KEY`; partner integrations must use `/api/v1/tenant/`.
+**Remaining deployment/product work:** measured Nitro/KMS isolation, EVM/TRON/SPL adapters, cloud provisioning and a per-company operational asset attribution ledger. Rust/Vault process separation depends on the VPS security boundary. Partner integrations use `/api/v1/tenant/`; legacy global wallet routes are not mounted. See [Mainnet rollout](docs/MAINNET_VAULT_ROLLOUT.md).
 
 ## Repository layout
 

@@ -27,6 +27,9 @@ export function buildServer({ services, logger = true, health = null, metrics = 
               'req.headers["x-api-key"]',
               'req.headers["idempotency-key"]',
               'req.body.token',
+              'req.body.password',
+              'req.body.totp',
+              'req.headers.cookie',
               'req.body.mnemonic',
               'req.body.confirm',
               '*.token',
@@ -147,7 +150,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
 
     return reply.code(statusCode).send({
       error: statusCode >= 500
-        ? 'INTERNAL_SERVER_ERROR'
+        ? (error.code === 'WITHDRAWAL_RECONCILIATION_REQUIRED' ? error.code : 'INTERNAL_SERVER_ERROR')
         : keepErrorCode
           ? error.code
           : (error.code ?? 'REQUEST_ERROR'),

@@ -40,6 +40,7 @@ function preparedRoot(memory) {
 function basePool(memory) {
   const pool = createFakePool();
 
+  pool.onQuery('INSERT INTO webhook_outbox', () => ({rows:[],rowCount:1}));
   pool.onQuery('BEGIN', () => undefined);
   pool.onQuery('COMMIT', () => undefined);
   pool.onQuery('ROLLBACK', () => undefined);

@@ -5,7 +5,7 @@ export function createRemoteWalletSigner({ signer, authorize }) {
     throw new TypeError('Remote signer and independent authorization provider are required');
   }
   return Object.freeze({
-    forWallet({ tenantId, hdWalletId, accountIndex, publicKey, network, toPublicKey, amountLamports, intentId, approvalReference }) {
+    forWallet({ tenantId, hdWalletId, accountIndex, publicKey, network, toPublicKey, amountLamports, intentId, approvalReference, onPrepared }) {
       return async (message) => {
         const context = {
           operation: 'sign', approvalReference,
@@ -17,6 +17,7 @@ export function createRemoteWalletSigner({ signer, authorize }) {
         if (!Number.isSafeInteger(context.lamports) || context.lamports <= 0) {
           throw new TypeError('Transfer amount must be a safe positive lamport integer');
         }
+        if (onPrepared) await onPrepared(context);
         const authorization = await authorize(context);
         return signer.signMessage({ ...context, authorization: JSON.stringify(authorization) });
       };

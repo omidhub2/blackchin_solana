@@ -1,3 +1,4 @@
+import { CUSTODY_GENESIS } from '../src/infrastructure/security/custody-network.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -187,6 +188,7 @@ export async function assertSolanaNetworkIdentity({
       !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(expectedGenesisHash)) {
     throw new Error('SOLANA_EXPECTED_GENESIS_HASH must be configured with the expected cluster genesis hash');
   }
+  if (CUSTODY_GENESIS[SOLANA_NETWORK] && expectedGenesisHash !== CUSTODY_GENESIS[SOLANA_NETWORK]) throw new Error('Configured genesis does not match the named network');
   const actualGenesisHash = await rpcConnection.getGenesisHash();
   if (actualGenesisHash !== expectedGenesisHash) {
     throw new Error(

@@ -63,6 +63,7 @@ struct Service {
     vault: VaultTransit,
     authority: VerifyingKey,
     token: Zeroizing<String>,
+    network: String,
 }
 
 fn public_key(value: &str) -> Result<[u8; 32]> {
@@ -137,7 +138,7 @@ impl Service {
         let grant: Grant = serde_json::from_slice(&payload)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         if grant.version != 1
-            || grant.network != "devnet"
+            || grant.network != self.network
             || grant.expires_at <= now
             || grant.expires_at > now + 120
             || grant.nonce.len() < 16
@@ -454,18 +455,49 @@ fn run() -> Result<()> {
         &PathBuf::from(std::env::var("VAULT_SIGNER_TOKEN_FILE")?),
         "blackchin-envelope",
     )?;
-    let mut service = Service {
+    let network = std::env::var("SIGNER_SOLANA_NETWORK").unwrap_or_else(|_| "devnet".into());
+    if !["devnet", "mainnet-beta"].contains(&network.as_str())
+        || (network == "mainnet-beta" && std::env::var("MAINNET_CUSTODY_ENABLED").as_deref() != Ok("true")) {
+        return reject();
+    }
+    let mut db = db;
+    // A signer instance serves exactly one cluster. Never relabel Devnet roots.
+    if db.query_one("SELECT count(*) FROM signer_roots WHERE network <> $1", &[&network])?.get::<_, i64>(0) != 0 {
+        return reject();
+    }
+    let service = Service {
         db,
         db_config: config,
         vault,
         authority,
         token,
+        network,
     };
-    for mut stream in listener.incoming().flatten() {
-        // Request errors are deliberately sanitized and carry no secret diagnostics.
-        if handle(&mut stream, &mut service).is_err() {
-            eprintln!("signer_transport_rejected");
-        }
+    let workers: usize = std::env::var("SIGNER_WORKERS").unwrap_or_else(|_| "4".into()).parse()?;
+    if workers == 0 || workers > 16 { return reject(); }
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<UnixStream>(32);
+    let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
+    let mut services = vec![service];
+    for _ in 1..workers {
+        let template = &services[0];
+        services.push(Service {
+            db: template.db_config.connect(NoTls)?, db_config: template.db_config.clone(),
+            vault: template.vault.clone(), authority: template.authority,
+            token: Zeroizing::new(template.token.to_string()), network: template.network.clone(),
+        });
+    }
+    for mut service in services {
+        let queue = receiver.clone();
+        std::thread::spawn(move || loop {
+            let next = queue.lock().expect("signer queue poisoned").recv();
+            match next {
+                Ok(mut stream) => if handle(&mut stream, &mut service).is_err() { eprintln!("signer_transport_rejected"); },
+                Err(_) => break,
+            }
+        });
+    }
+    for stream in listener.incoming().flatten() {
+        if sender.try_send(stream).is_err() { eprintln!("signer_queue_full"); }
     }
     Ok(())
 }
