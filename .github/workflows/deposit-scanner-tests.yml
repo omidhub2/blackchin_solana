@@ -104,7 +104,9 @@ jobs:
 
       - name: Check production shell scripts and systemd units
         run: |
-          bash -n scripts/build-production-release.sh infra/vps/inspect-deployment.sh
+          for script in scripts/build-production-release.sh infra/vps/inspect-deployment.sh; do
+            bash -n "$script"
+          done
           unit_dir=$(mktemp -d)
           for unit in blackchin-api blackchin-web; do
             sed "s|/usr/bin/node|$(command -v node)|g" "infra/vps/$unit.service" > "$unit_dir/$unit.service"

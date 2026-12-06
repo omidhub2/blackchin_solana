@@ -16,7 +16,7 @@ git archive "$COMMIT" | tar -xf - -C "$BUILD_DIR"
   npm ci --prefix apps/wallet-web
   npm run typecheck --prefix apps/wallet-web
   # Only the local backend address is embedded. No deployment secrets at build.
-  BLACKCHIN_API_URL=http://127.0.0.1:3000 NEXT_TELEMETRY_DISABLED=1 npm run build --prefix apps/wallet-web
+  env -i PATH="$PATH" BLACKCHIN_API_URL=http://127.0.0.1:3000 NEXT_TELEMETRY_DISABLED=1 npm run build --prefix apps/wallet-web
   printf '%s\n' "$COMMIT" > DEPLOYED_COMMIT
 )
 mkdir -p "$REPO_ROOT/dist"

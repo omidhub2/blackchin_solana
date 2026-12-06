@@ -10,6 +10,9 @@ Partner companies own their customer relationship and internal financial account
 
 ## Responsibility boundary
 
+For isolated Mainnet configuration, production service installation, preflight
+and recovery evidence, follow [Production deployment](docs/MAINNET_PRODUCTION_DEPLOYMENT.md).
+
 | Capability | BLACKCHIN CORE | Partner company |
 |---|---|---|
 | Blockchain nodes/RPC and chain adapters | Operates | Consumes API |
