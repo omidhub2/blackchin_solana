@@ -209,10 +209,9 @@ async function shutdown(signal) {
 try {
   await connectToPostgres();
   if (scannerNetwork === 'mainnet-beta') {
-    const { assertApplicationRuntimeRole } = await import('./infrastructure/security/application-runtime-role.js');
+    const { assertApplicationRuntimeRole, assertMainnetWalletIsolation } = await import('./infrastructure/security/application-runtime-role.js');
     await assertApplicationRuntimeRole(pool);
-    const mismatch = await pool.query("SELECT count(*)::int AS count FROM hd_wallets WHERE network <> 'mainnet-beta' OR custody_provider <> 'rust-remote'");
-    if (mismatch.rows[0].count !== 0) throw new Error('Mainnet requires a dedicated database with remote Mainnet roots only');
+    await assertMainnetWalletIsolation(pool);
   }
 
   let tenantContextSigner = null;

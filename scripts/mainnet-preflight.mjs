@@ -3,7 +3,7 @@
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { assertMainnetRuntime, CUSTODY_GENESIS } from '../src/infrastructure/security/custody-network.js';
-import { assertApplicationRuntimeRole } from '../src/infrastructure/security/application-runtime-role.js';
+import { assertApplicationRuntimeRole, assertMainnetWalletIsolation } from '../src/infrastructure/security/application-runtime-role.js';
 import { assertTenantRuntimeRole } from '../src/infrastructure/security/tenant-context.js';
 import { assertDepositWorkerRuntimeRole } from '../src/infrastructure/security/deposit-worker-role.js';
 import { loadMigrationFiles, createMigrationPlan } from './migrate.js';
@@ -35,14 +35,7 @@ export async function runMainnetPreflight({ env = process.env, configOnly = fals
       const { rows } = await control.query('SELECT version,filename,checksum FROM schema_migrations');
       if (createMigrationPlan(files, rows).pending.length) throw new Error('Pending migrations');
     });
-    await check('isolated_mainnet_wallets', async () => {
-      const { rows } = await control.query(`SELECT
-        EXISTS (SELECT 1 FROM wallets) OR
-        EXISTS (SELECT 1 FROM hd_wallets WHERE network <> 'mainnet-beta' OR custody_provider <> 'rust-remote') OR
-        EXISTS (SELECT 1 FROM wallet_accounts WHERE network <> 'mainnet-beta') OR
-        EXISTS (SELECT 1 FROM blockchain_transactions WHERE network <> 'mainnet-beta') AS mixed`);
-      if (rows[0].mixed) throw new Error('Mixed wallet networks');
-    });
+    await check('isolated_mainnet_wallets', () => assertMainnetWalletIsolation(control));
     await check('operator_mfa_enrollment', async () => {
       const { rows } = await control.query(`SELECT
         count(*) FILTER (WHERE role='admin' AND totp_envelope IS NOT NULL)::int AS admins,

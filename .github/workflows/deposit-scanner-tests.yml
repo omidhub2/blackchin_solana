@@ -96,7 +96,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install backend dependencies
@@ -105,7 +105,11 @@ jobs:
       - name: Check production shell scripts and systemd units
         run: |
           bash -n scripts/build-production-release.sh infra/vps/inspect-deployment.sh
-          systemd-analyze verify infra/vps/blackchin-api.service infra/vps/blackchin-web.service
+          unit_dir=$(mktemp -d)
+          for unit in blackchin-api blackchin-web; do
+            sed "s|/usr/bin/node|$(command -v node)|g" "infra/vps/$unit.service" > "$unit_dir/$unit.service"
+          done
+          systemd-analyze verify "$unit_dir/blackchin-api.service" "$unit_dir/blackchin-web.service"
 
       - name: Start disposable Vault dev server
         run: |
@@ -151,7 +155,7 @@ jobs:
         run: docker rm -f blackchin-vault-ci || true
 
   backend:
-    name: Backend tests (Node 20 + PostgreSQL 16)
+    name: Backend tests (Node 24 + PostgreSQL 16)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -188,7 +192,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install backend dependencies
@@ -322,7 +326,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: apps/wallet-web/package-lock.json
 

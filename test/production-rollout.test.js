@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mainnetEnv } from './helpers/mainnet-env.js';
 import { runMainnetPreflight } from '../scripts/mainnet-preflight.mjs';
 import { trustedProxies } from '../src/api/trusted-proxies.js';
-import { assertApplicationRuntimeRole } from '../src/infrastructure/security/application-runtime-role.js';
+import { assertApplicationRuntimeRole, assertMainnetWalletIsolation } from '../src/infrastructure/security/application-runtime-role.js';
 import { buildServer } from '../src/api/server.js';
 
 test('configuration preflight never prints invalid URLs or credentials and rejects Devnet', async () => {
@@ -18,11 +18,17 @@ test('configuration preflight never prints invalid URLs or credentials and rejec
 test('runtime identity rejects DDL, ownership and migration writes independently', async () => {
   const valid = { direct_login: true, rolbypassrls: true, rolsuper: false, rolcreatedb: false,
     rolcreaterole: false, rolreplication: false, database_ddl: false, schema_ddl: false,
-    owns_objects: false, migration_write: false };
+    owns_objects: false, owns_database: false, elevated_membership: false, migration_write: false };
   await assertApplicationRuntimeRole({ query: async () => ({ rows: [valid] }) });
   for (const key of Object.keys(valid)) {
     await assert.rejects(assertApplicationRuntimeRole({ query: async () => ({ rows: [{ ...valid, [key]: !valid[key] }] }) }), /DML-only/, key);
   }
+});
+
+test('Mainnet rejects legacy wallets and mixed network records even with valid runtime privileges', async () => {
+  await assertMainnetWalletIsolation({ query: async () => ({ rows: [{ mixed: false }] }) });
+  await assert.rejects(assertMainnetWalletIsolation({ query: async () => ({ rows: [{ mixed: true }] }) }), /isolated/);
+  await assert.rejects(assertMainnetWalletIsolation({ query: async () => ({ rows: [] }) }), /isolated/);
 });
 
 test('trusted proxy configuration rejects universal trust and accepts explicit addresses', () => {

@@ -17,7 +17,7 @@ BEGIN
     RAISE EXCEPTION 'Provision a separate restricted BYPASSRLS control login first';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-    WHERE n.nspname IN ('public','private') AND pg_has_role(login_name,c.relowner,'USAGE')) THEN
+    WHERE n.nspname IN ('public','private') AND pg_has_role(login_name,c.relowner,'MEMBER')) THEN
     RAISE EXCEPTION 'Control login must not own or inherit application objects';
   END IF;
   -- Prevent CREATE through the default public-schema grant on older PG.

@@ -99,6 +99,10 @@ values. Pin the new Authority public key in the new Signer configuration.
 
 Build on Linux as an unprivileged user from the exact clean reviewed commit:
 
+Use the Node major pinned in `.node-version` (24). The dependency graph requires
+Node 22 or newer; Node 20 is no longer a supported application runtime. Confirm
+that the systemd executable `/usr/bin/node` points to the reviewed installation.
+
 ```bash
 bash scripts/build-production-release.sh
 ```
