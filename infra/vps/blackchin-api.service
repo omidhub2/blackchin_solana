@@ -1,0 +1,41 @@
+[Unit]
+Description=BLACKCHIN wallet API and reconciliation workers
+After=network-online.target blackchin-signer.service blackchin-authority.service
+Wants=network-online.target blackchin-signer.service blackchin-authority.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=blackchin
+Group=blackchin
+SupplementaryGroups=blackchin-signer-rpc blackchin-authority-rpc
+WorkingDirectory=/opt/blackchin-production/current
+EnvironmentFile=/etc/blackchin-production/api.env
+EnvironmentFile=/etc/blackchin-production/api-remote.env
+Environment=NODE_ENV=production
+Environment=NODE_OPTIONS=--max-old-space-size=512
+ExecStartPre=/usr/bin/node scripts/validate-runtime.mjs
+ExecStart=/usr/bin/node src/index.js
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=300
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+InaccessiblePaths=-/etc/blackchin-signer -/etc/blackchin-authority -/opt/vault/data
+MemoryMax=768M
+TasksMax=128
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

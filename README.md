@@ -10,6 +10,9 @@ Partner companies own their customer relationship and internal financial account
 
 ## Responsibility boundary
 
+For isolated Mainnet configuration, production service installation, preflight
+and recovery evidence, follow [Production deployment](docs/MAINNET_PRODUCTION_DEPLOYMENT.md).
+
 | Capability | BLACKCHIN CORE | Partner company |
 |---|---|---|
 | Blockchain nodes/RPC and chain adapters | Operates | Consumes API |
@@ -38,7 +41,7 @@ BLACKCHIN does not decide whether a partner's end customer has sufficient intern
 
 ## Current implementation
 
-- Node.js 20+ (ES modules), Fastify REST API and PostgreSQL.
+- Node.js 22+ (ES modules; CI/release builds use Node 24), Fastify REST API and PostgreSQL.
 - Solana native SOL wallet operations.
 - Legacy standalone wallets and BIP39/SLIP-0010 Ed25519 HD roots/child accounts.
 - AES-256-GCM encrypted secret storage, one-time recovery provisioning and idempotent withdrawal handling.
@@ -68,7 +71,7 @@ apps/wallet-web/      Next.js App Router operator dashboard
 
 ## Requirements and local setup
 
-- Node.js 20+
+- Node.js 22+ (use the major pinned in `.node-version` for production builds)
 - PostgreSQL 13+
 - Solana RPC endpoint for the currently implemented chain adapter
 

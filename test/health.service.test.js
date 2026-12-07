@@ -121,7 +121,7 @@ test('readiness reports webhook worker health and stale state without leaking it
     }
   });
   const result = await health.ready();
-  assert.equal(result.statusCode, 200);
+  assert.equal(result.statusCode, 503);
   assert.equal(result.body.workers.webhookDelivery.stale, true);
   assert.ok(result.body.degraded.includes('webhookDelivery_degraded'));
   assert.equal(JSON.stringify(result.body).includes('sensitive internal details'), false);
@@ -150,4 +150,12 @@ test('configured remote custody cannot be ready with a missing probe', async () 
 test('healthy authenticated custody probes permit readiness', async () => {
   const result = await createHealthService({ pool: pool(), custodyProbes: { signer: async () => true, authority: async () => true } }).ready();
   assert.equal(result.statusCode, 200);
+});
+
+test('enabled webhook delivery must be running but does not require a singleton lock', async () => {
+  for (const state of ['not_started', 'stopped', 'running']) {
+    const result = await createHealthService({ pool: pool(), webhookDeliveryEnabled: true,
+      webhookWorker: workerHealth({ state, hasLock: false }) }).ready();
+    assert.equal(result.statusCode, state === 'running' ? 200 : 503);
+  }
 });

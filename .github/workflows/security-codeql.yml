@@ -3,6 +3,7 @@ name: CodeQL Security Analysis
 on:
   push:
     branches:
+      - "feat/mainnet-production-rollout"
       - "fix/withdrawal-deposit-safety"
   pull_request:
     branches:

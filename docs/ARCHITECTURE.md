@@ -1,7 +1,7 @@
 # BLACKCHIN CORE — System Architecture
 
 **Architecture target:** cloud-hosted, multi-tenant wallet/blockchain infrastructure.  
-**Current implementation:** Solana-first modular monolith with tenant-authenticated partner routes, a separate operator dashboard, durable webhooks and real-time operational events. Production KMS/HSM signing and the tenant withdrawal policy provider remain external blockers.
+**Current implementation:** Solana-first modular monolith with tenant-authenticated partner routes, a separate operator dashboard, durable webhooks, tenant withdrawal policies and real-time operational events. Remote custody uses an independent Rust signer, Vault Transit and approval Authority. Mainnet activation requires the target-host evidence in [the production deployment procedure](MAINNET_PRODUCTION_DEPLOYMENT.md). Host root can inspect signer memory; HSM/Nitro attestation is outside this profile.
 
 ## 1. Logical architecture
 

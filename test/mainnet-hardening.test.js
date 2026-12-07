@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { pinnedHttpsRequest } from '../src/infrastructure/webhooks/pinned-https.js';
 import { decodeTotpSecret, verifyTotp, totpCode } from '../src/infrastructure/security/totp.js';
 import { assertMainnetRuntime, assertCustodyNetwork, CUSTODY_GENESIS } from '../src/infrastructure/security/custody-network.js';
+import { mainnetEnv } from './helpers/mainnet-env.js';
 
 test('TOTP matches RFC 6238 SHA1 vector, rejects changed codes and accepts clock skew', () => {
   const secret = decodeTotpSecret('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
@@ -20,10 +21,35 @@ test('Mainnet activation rejects local signing and incomplete security configura
     WALLET_SIGNING_MODE: 'remote', DASHBOARD_REQUIRE_MFA: 'true', DEPOSIT_SCANNER_ENABLED: 'true',
     DEPOSIT_RECONCILIATION_ENABLED: 'true', WITHDRAWAL_RECONCILIATION_ENABLED: 'true', WEBHOOK_DELIVERY_ENABLED: 'true',
     SOLANA_EXPECTED_GENESIS_HASH: CUSTODY_GENESIS['mainnet-beta'], SOLANA_RPC_URL: 'https://rpc.example.com',
-    TENANT_DATABASE_URL: 'configured', DEPOSIT_WORKER_DATABASE_URL: 'configured', SIGNER_SOCKET_PATH: '/signer', AUTHORITY_SOCKET_PATH: '/authority' };
+    ...mainnetEnv() };
   assert.doesNotThrow(() => assertMainnetRuntime(env));
   for (const field of ['MAINNET_CUSTODY_ENABLED','WALLET_SIGNING_MODE','DASHBOARD_REQUIRE_MFA','WITHDRAWAL_RECONCILIATION_ENABLED','SOLANA_EXPECTED_GENESIS_HASH']) {
     assert.throws(() => assertMainnetRuntime({ ...env, [field]: 'wrong' }), field);
+  }
+});
+
+test('Mainnet rejects mixed databases, shared identities, unsafe sockets and unqualified sweeping', () => {
+  const env = mainnetEnv();
+  for (const [key, value] of [
+    ['DATABASE_URL', 'not-a-url-with-a-secret'],
+    ['TENANT_DATABASE_URL', env.TENANT_DATABASE_URL.replace('/mainnet?', '/devnet?')],
+    ['TENANT_DATABASE_URL', env.DATABASE_URL],
+    ['DATABASE_URL', env.DATABASE_URL.replace('verify-full', 'require')],
+    ['SIGNER_SOCKET_PATH', 'relative.sock'],
+    ['AUTHORITY_SOCKET_PATH', env.SIGNER_SOCKET_PATH],
+    ['SIGNER_TRANSPORT_TOKEN', 'REPLACE_WITH_A_LONG_RANDOM_SECRET'],
+    ['AUTHORITY_TRANSPORT_TOKEN', env.SIGNER_TRANSPORT_TOKEN],
+    ['ENCRYPTION_KEY', env.TENANT_CONTEXT_HMAC_KEY],
+    ['SOLANA_RPC_URL', 'https://user:secret@rpc.example.com'],
+    ['SOLANA_RPC_URL', 'bad-url-secret'],
+    ['HEALTH_RPC_REQUIRED', 'false'], ['API_HOST', '0.0.0.0'],
+    ['DEPOSIT_SCANNER_SCOPE', 'tenant:1'],
+    ['SWEEPER_ENABLED', 'true'], ['SWEEPER_EXECUTION_ENABLED', 'true'], ['SWEEPER_MAINNET_EXECUTION_ENABLED', 'true']
+  ]) {
+    assert.throws(() => assertMainnetRuntime({ ...env, [key]: value }), error => {
+      assert.doesNotMatch(error.message, /not-a-url-with-a-secret|bad-url-secret|user:secret/);
+      return true;
+    }, key);
   }
 });
 test('HTTPS connection is pinned to validated DNS answers while retaining hostname and TLS verification', async () => {

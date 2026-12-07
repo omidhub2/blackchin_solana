@@ -34,3 +34,4 @@ nitro/signer-core/target/
 nitro/signer-server/target/
 
 apps/wallet-web/test-artifacts/
+dist/

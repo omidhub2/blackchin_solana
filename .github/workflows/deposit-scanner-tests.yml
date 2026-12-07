@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches:
+      - "feat/mainnet-production-rollout"
       - "fix/mainnet-readiness-hardening"
       - "fix/withdrawal-deposit-safety"
       - "feat/nitro-enclave-remote-signer"
@@ -95,11 +96,22 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install backend dependencies
         run: npm ci
+
+      - name: Check production shell scripts and systemd units
+        run: |
+          for script in scripts/build-production-release.sh infra/vps/inspect-deployment.sh; do
+            bash -n "$script"
+          done
+          unit_dir=$(mktemp -d)
+          for unit in blackchin-api blackchin-web; do
+            sed "s|/usr/bin/node|$(command -v node)|g" "infra/vps/$unit.service" > "$unit_dir/$unit.service"
+          done
+          systemd-analyze verify "$unit_dir/blackchin-api.service" "$unit_dir/blackchin-web.service"
 
       - name: Start disposable Vault dev server
         run: |
@@ -145,7 +157,7 @@ jobs:
         run: docker rm -f blackchin-vault-ci || true
 
   backend:
-    name: Backend tests (Node 20 + PostgreSQL 16)
+    name: Backend tests (Node 24 + PostgreSQL 16)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -182,7 +194,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install backend dependencies
@@ -293,7 +305,7 @@ jobs:
         run: npm test
 
       - name: Webhook crash recovery and lease fencing
-        run: RUN_HARDENING_DB_TESTS=1 node --test test/webhook-leases.integration.test.js test/remote-custody-operations.integration.test.js
+        run: RUN_HARDENING_DB_TESTS=1 node --test test/webhook-leases.integration.test.js test/remote-custody-operations.integration.test.js test/mainnet-runtime-role.integration.test.js
 
       - name: Check backend imports
         run: npm run check:imports
@@ -316,7 +328,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: apps/wallet-web/package-lock.json
 
@@ -338,3 +350,28 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
           BLACKCHIN_API_URL: "http://127.0.0.1:3000"
         run: npm run build
+
+  production-release:
+    name: Build isolated Linux production artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/wallet-web/package-lock.json
+      - name: Build from clean tracked source without deployment secrets
+        run: bash scripts/build-production-release.sh
+      - name: Preserve artifact digest
+        run: sha256sum dist/*.tar.gz > dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blackchin-production-${{ github.sha }}
+          path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          retention-days: 7
