@@ -18,10 +18,16 @@ export async function ensureWithdrawalReconciliationCursor(db, network) {
 export async function listWithdrawalReconciliationCandidates(db, network, afterId, limit) {
   const result = await db.query(
     `SELECT id, tenant_id, idempotency_key, wallet_public_key, transaction_signature,
-            to_public_key, amount_lamports, status, operation, response_json, signing_context, created_at, updated_at
+            to_public_key, amount_lamports, status, operation, response_json, signing_context, created_at, updated_at, workflow_stage
        FROM api_idempotency_keys
       WHERE operation = 'withdrawal'
         AND status = 'processing'
+        AND (workflow_stage <> 'awaiting_authority' OR NOT EXISTS (
+          SELECT 1 FROM tenant_withdrawal_approvals a
+          WHERE a.tenant_id=api_idempotency_keys.tenant_id
+            AND a.approval_reference=api_idempotency_keys.approval_reference
+            AND a.status IN ('approved','consumed') AND a.expires_at>clock_timestamp()
+        ))
         AND network = $1
         AND to_public_key IS NOT NULL
         AND amount_lamports IS NOT NULL

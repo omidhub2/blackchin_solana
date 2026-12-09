@@ -765,6 +765,7 @@ export async function sendSolWithSigner({
   getKeypair,
   signMessage,
   onSigned,
+  onSubmitted,
   commitment: requestedCommitment = defaultCommitment,
   rpcConnection = connection
 }) {
@@ -867,6 +868,8 @@ export async function sendSolWithSigner({
     error.signature = locallySignedSignature;
     throw error;
   }
+
+  if (typeof onSubmitted === 'function') await onSubmitted({ signature });
 
   let confirmation;
 

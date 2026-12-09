@@ -123,6 +123,22 @@ export function createWithdrawalReconciliationService({
 
   async function reconcileCandidate(candidate) {
     let signature = candidate.transaction_signature;
+    if (candidate.workflow_stage === 'awaiting_authority' && !signature) {
+      // This phase is written only after a proven pre-signer pending response.
+      // CAS against it prevents racing a client that has claimed a resume.
+      await persistOutcome(candidate, 'safe_prebroadcast_failed', { reason: 'Authority review expired or tenant approval was revoked' }, async client => {
+        const updated = await client.query(`UPDATE api_idempotency_keys SET status='failed',
+          workflow_stage='authority_review_expired',last_error_code='AUTHORITY_REVIEW_EXPIRED',updated_at=now()
+          WHERE id=$1 AND status='processing' AND workflow_stage='awaiting_authority' AND transaction_signature IS NULL
+            AND NOT EXISTS (SELECT 1 FROM tenant_withdrawal_approvals a
+              WHERE a.tenant_id=api_idempotency_keys.tenant_id
+                AND a.approval_reference=api_idempotency_keys.approval_reference
+                AND a.status IN ('approved','consumed') AND a.expires_at>clock_timestamp())`, [candidate.id]);
+        if (updated.rowCount !== 1) throw new Error('Pending authority review changed; retry reconciliation');
+      });
+      metrics.safePrebroadcastFailed += 1;
+      return 'safe_prebroadcast_failed';
+    }
 
     if (!signature && remoteWalletCustody && candidate.signing_context) {
       const context = candidate.signing_context;
@@ -139,7 +155,7 @@ export function createWithdrawalReconciliationService({
         let encoded = '';
         while (number > 0n) { encoded = alphabet[Number(number % 58n)] + encoded; number /= 58n; }
         for (const byte of result.signature) { if (byte !== 0) break; encoded = '1' + encoded; }
-        const updated = await db.query(`UPDATE api_idempotency_keys SET transaction_signature=$3,updated_at=now()
+        const updated = await db.query(`UPDATE api_idempotency_keys SET transaction_signature=$3,workflow_stage='signed',last_error_code=NULL,updated_at=now()
           WHERE id=$1 AND tenant_id=$2 AND status='processing' AND transaction_signature IS NULL`,
         [candidate.id, candidate.tenant_id, encoded]);
         if (updated.rowCount !== 1) throw new Error('Recovery state changed');
@@ -164,7 +180,7 @@ export function createWithdrawalReconciliationService({
       }, async (client) => {
         const result = await client.query(
           `UPDATE api_idempotency_keys
-              SET status = 'failed', updated_at = NOW()
+              SET status = 'failed', workflow_stage='failed', updated_at = NOW()
             WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $2
               AND status = 'processing' AND transaction_signature IS NULL`,
           [candidate.id, candidate.tenant_id ?? null]
@@ -213,7 +229,7 @@ export function createWithdrawalReconciliationService({
       }, async (client) => {
         const result = await client.query(
           `UPDATE api_idempotency_keys
-              SET status = 'failed', updated_at = NOW()
+              SET status = 'failed', workflow_stage='failed', updated_at = NOW()
             WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $3
               AND status = 'processing' AND transaction_signature = $2`,
           [candidate.id, signature, candidate.tenant_id ?? null]
@@ -373,7 +389,7 @@ export function createWithdrawalReconciliationService({
 
       const completed = await client.query(
         `UPDATE api_idempotency_keys
-            SET status = 'completed', response_json = $2::jsonb, updated_at = NOW()
+            SET status = 'completed', workflow_stage='completed',last_error_code=NULL, response_json = $2::jsonb, updated_at = NOW()
           WHERE id = $1 AND tenant_id IS NOT DISTINCT FROM $4
             AND status = 'processing' AND transaction_signature = $3`,
         [candidate.id, JSON.stringify(response), signature, candidate.tenant_id ?? null]

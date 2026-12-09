@@ -26,7 +26,7 @@ try {
     fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(3000), redirect: 'error' }) });
   const socketPath = process.env.AUTHORITY_SOCKET_PATH;
   if (typeof socketPath !== 'string' || !socketPath.startsWith('/')) throw new Error('Absolute authority socket is required');
-  const server = createAuthorityServer({ socketPath, token: secret('AUTHORITY_TOKEN_FILE'), health: async () => { await db.query('SELECT 1'); if (!Number.isSafeInteger(await rpc.getSlot('confirmed'))) throw new Error('RPC unavailable'); if (await rpc.getGenesisHash() !== genesis) throw new Error('Invalid network'); }, audit: (event) => console.info(JSON.stringify({ event })), authorize: createIndependentAuthority({ db, privateKey: key, rpc, network }) });
+  const server = createAuthorityServer({ socketPath, token: secret('AUTHORITY_TOKEN_FILE'), health: async () => { await db.query('SELECT 1'); if (!Number.isSafeInteger(await rpc.getSlot('confirmed'))) throw new Error('RPC unavailable'); if (await rpc.getGenesisHash() !== genesis) throw new Error('Invalid network'); }, audit: (event) => console.info(JSON.stringify({ event })), authorize: createIndependentAuthority({ db, privateKey: key, rpc, network, reviewEnabled: process.env.AUTHORITY_REVIEW_ENABLED === 'true' }) });
   server.on('error', () => { console.error('Authority listener failed'); process.exitCode = 1; db.end(); });
   server.listen(socketPath);
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { server.close(() => db.end()); });

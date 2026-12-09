@@ -14,7 +14,7 @@ export function createAuthorityClient({ socketPath, token, timeoutMs = 12000 }) 
       let length = 0;
       let complete = false;
       const timer = setTimeout(fail, timeoutMs);
-      function fail() { clearTimeout(timer); socket.destroy(); reject(new Error('Independent authority is unavailable or rejected the request')); }
+      function fail() { clearTimeout(timer); socket.destroy(); const error = new Error('Independent authority is unavailable'); error.code = 'AUTHORITY_UNAVAILABLE'; reject(error); }
       socket.on('error', fail);
       socket.on('connect', () => socket.write(frame));
       socket.on('data', (chunk) => {
@@ -26,6 +26,15 @@ export function createAuthorityClient({ socketPath, token, timeoutMs = 12000 }) 
           const bytes = Buffer.concat(chunks);
           if (bytes.at(-1) !== 10 || bytes.subarray(0, -1).includes(10)) return fail();
           const response = JSON.parse(bytes.toString('utf8'));
+          if (response.ok === false && ['AUTHORIZATION_REJECTED', 'AUTHORITY_APPROVAL_PENDING'].includes(response.error)) {
+            complete = true;
+            clearTimeout(timer);
+            socket.destroy();
+            const error = new Error('Independent authority rejected the signing request');
+            error.code = response.error === 'AUTHORITY_APPROVAL_PENDING' ? 'AUTHORITY_APPROVAL_PENDING' : 'AUTHORITY_REJECTED';
+            reject(error);
+            return;
+          }
           if (response.ok !== true || typeof response.result?.payload !== 'string' || typeof response.result?.signature !== 'string') return fail();
           complete = true;
           clearTimeout(timer);

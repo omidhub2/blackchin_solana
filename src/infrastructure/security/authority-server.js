@@ -36,7 +36,13 @@ export function createAuthorityServer({ socketPath, token, authorize, health = n
         const result = await authorize(frame.request);
         audit('authority_grant_committed');
         socket.end(JSON.stringify({ ok: true, result }) + '\n');
-      } catch { audit('authority_request_rejected'); socket.end('{"ok":false,"error":"AUTHORIZATION_REJECTED"}\n'); }
+      } catch (error) {
+        if (error?.code === 'AUTHORITY_APPROVAL_PENDING') {
+          audit('authority_approval_pending');
+          socket.end('{"ok":false,"error":"AUTHORITY_APPROVAL_PENDING"}\n');
+          return;
+        }
+        audit('authority_request_rejected'); socket.end('{"ok":false,"error":"AUTHORIZATION_REJECTED"}\n'); }
     });
   });
   server.maxConnections = 16;

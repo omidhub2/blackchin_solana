@@ -1,3 +1,4 @@
+import { enqueueAuthorityReview } from './authority-review.js';
 import { createHash, randomUUID, sign, createPublicKey, verify } from 'node:crypto';
 import { Message, PublicKey } from '@solana/web3.js';
 
@@ -39,7 +40,7 @@ async function checkTransfer(context, rpc, maxFee, genesis) {
 
 /** Approval records are written by a separate trusted control-plane identity.
  * The API supplies only a reference and public request context. */
-export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now(), network = 'devnet', env = process.env }) {
+export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now(), network = 'devnet', env = process.env, reviewEnabled = false, reviewMaxFeeLamports = 5000 }) {
   const genesis = assertCustodyNetwork(network, env);
   if (privateKey?.asymmetricKeyType !== 'ed25519') throw new TypeError('An Ed25519 authority key is required');
   const verificationKey = createPublicKey(privateKey);
@@ -55,6 +56,12 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
         FROM signer_authority_approvals WHERE reference=$1 AND enabled
         AND expires_at > clock_timestamp() FOR UPDATE`, [approvalReference]);
       const row = found.rows[0];
+      if (!row && reviewEnabled && ['sign', 'lookup-intent'].includes(context.operation)) {
+        validateTransfer(context);
+        // Release this transaction before queuing; a pending response must be durable.
+        await client.query('ROLLBACK');
+        return await enqueueAuthorityReview(client, approvalReference, context, reviewMaxFeeLamports);
+      }
       if (!row || identity(row.context, network) !== requestedIdentity) deny();
       if (row.request_hash) {
         if (row.request_hash !== hash || !row.capability) deny();
@@ -95,6 +102,7 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
       return capability;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
+      if (error?.code === 'AUTHORITY_APPROVAL_PENDING') throw error;
       throw new Error('Independent authorization rejected');
     } finally { client.release(); }
   };

@@ -80,6 +80,16 @@ export async function dashboardRoutes(app) {
     distributed
   });
 
+  app.get('/authority-review', { preHandler: authHook }, async () => {
+    const configured = process.env.AUTHORITY_REVIEW_PUBLIC_URL;
+    if (!configured) return { url: null };
+    const url = new URL(configured);
+    if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.pathname !== '/authority-review/') {
+      throw serviceUnavailable('Independent Authority review URL is invalid');
+    }
+    return { url: url.toString() };
+  });
+
   // -------------------------------------------------------------------------
   // Authentication
   // -------------------------------------------------------------------------

@@ -155,6 +155,9 @@ export type TransactionRecord = {
 };
 
 export type WithdrawalRecord = {
+  workflowStage?: string;
+  lastErrorCode?: string | null;
+  workflowHistory?: Array<{ stage: string; status: string; errorCode: string | null; signature: string | null; at: string }>;
   idempotencyKey: string;
   tenantId: string | null;
   status: string;
