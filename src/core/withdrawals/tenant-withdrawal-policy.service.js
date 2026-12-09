@@ -5,8 +5,8 @@
  * This serializes spending-limit checks per tenant and prevents concurrent
  * requests from exceeding configured daily/weekly limits.
  *
- * Approval records are issued only by the trusted platform control plane.
- * Partner API credentials can consume an approval, but cannot create one.
+ * Approval records are bound to the authenticated tenant credential and exact
+ * request. Creation verifies the signed tenant context and required credential scopes.
  */
 import crypto from 'node:crypto';
 
