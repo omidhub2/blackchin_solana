@@ -46,7 +46,7 @@ for index in (1, 2):
         valid |= hmac.compare_digest(code,expected)
     if not valid:
         raise SystemExit('MFA verification failed. No credentials were saved.')
-    users.append({'username':username,'passwordHash':password_hash,'totpSecret':seed})
+    users.append({'role':'second_approver' if index == 2 else 'viewer','username':username,'passwordHash':password_hash,'totpSecret':seed})
 with target.open('x',encoding='utf-8') as handle:
     json.dump(users,handle)
-print('Two independent Authority reviewers created. Passwords were not printed.')
+print('Authority viewer and designated second approver created. Passwords were not printed.')

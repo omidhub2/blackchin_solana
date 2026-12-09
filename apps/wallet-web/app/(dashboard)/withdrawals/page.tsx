@@ -60,7 +60,7 @@ export default function WithdrawalsPage() {
     <div className="space-y-6">
       <PageHeader title={t('withdrawals.title')} subtitle={t('withdrawals.subtitle')}
         actions={authorityReview.data?.url ? <a className="btn-primary" href={authorityReview.data.url} target="_blank" rel="noopener noreferrer">Independent Authority review</a> : undefined} />
-      <p className="text-sm text-slate-400">Awaiting authority means no signature has been requested from Rust. Two different administrators review the request in the independent panel. After approval, resume with the same withdrawal idempotency key. Reconciliation required means the signer outcome must be recovered before any new send.</p>
+      <p className="text-sm text-slate-400">Awaiting authority means no signature has been requested from Rust. The designated second administrator reviews requests in the independent panel. After approval, resume with the same withdrawal idempotency key. Reconciliation required means the signer outcome must be recovered before any new send.</p>
       <DataTable
         columns={columns}
         rows={withdrawals.data?.items ?? []}

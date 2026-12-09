@@ -25,7 +25,7 @@
     "dashboard:user": "node scripts/create-dashboard-user.js",
     "test:migrations": "node --test test/migrations.test.js",
     "test:withdrawal-reconciliation": "node --test test/withdrawal-reconciliation.service.test.js",
-    "test:authority-review": "node --test test/authority-review.integration.test.js test/authority-client-boundary.test.js test/tenant-withdrawal.service.test.js test/authority-rotation.test.js",
+    "test:authority-review": "node --test test/authority-review.integration.test.js test/authority-collection-policy.integration.test.js test/dashboard-second-approver.test.js test/authority-client-boundary.test.js test/tenant-withdrawal.service.test.js test/authority-rotation.test.js",
     "test:dashboard": "node --test test/dashboard-auth.test.js test/hot-wallet.service.test.js test/operational-event.repository.test.js",
     "load:test": "node scripts/http-load.mjs",
     "test:security:providers": "node --test test/envelope-crypto.test.js test/vault-transit-key-provider.test.js",

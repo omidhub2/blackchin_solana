@@ -23,6 +23,7 @@ test('independent review uses real PostgreSQL transactions, permissions, two adm
     await pg.exec(await readFile(new URL('../nitro/signer-server/authority-schema.sql',import.meta.url),'utf8'));
     const database=(await pg.query('SELECT current_database() AS name')).rows[0].name;
     await pg.exec((await readFile(new URL('../nitro/signer-server/authority-review-schema.sql',import.meta.url),'utf8')).replace('ON DATABASE blackchin_authority_mainnet','ON DATABASE "'+database+'"'));
+    await pg.exec(await readFile(new URL('../nitro/signer-server/authority-collection-schema.sql',import.meta.url),'utf8'));
     const sender=Keypair.generate().publicKey,to=Keypair.generate().publicKey;
     const context={operation:'sign',tenantId:'1',hdWalletId:'1',network:'devnet',accountIndex:0,
       publicKey:sender.toBase58(),toPublicKey:to.toBase58(),lamports:100000,intentId:'withdrawal-review-intent-001'};
@@ -47,7 +48,7 @@ test('independent review uses real PostgreSQL transactions, permissions, two adm
       await pg.exec('RESET ROLE');
     });
     const origin='https://review.example:8443',seed='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',password='review-only-test-password';
-    const users=await Promise.all(['admin1','admin2'].map(async username=>({username,passwordHash:await hashPassword(password),totpSecret:seed})));
+    const users=await Promise.all(['admin1','admin2'].map(async username=>({username,role:username==='admin2'?'second_approver':'viewer',passwordHash:await hashPassword(password),totpSecret:seed})));
     const app=createAuthorityReviewServer({db,users,origin});
     const sessions={};
     await t.test('login requires password, MFA and correct origin; duplicate TOTP is rejected',async()=>{
@@ -57,20 +58,23 @@ test('independent review uses real PostgreSQL transactions, permissions, two adm
         const currentCode=totpCode(decodeTotpSecret(seed),Math.floor(Date.now()/30000));
         const login=()=>app.inject({method:'POST',url:'/authority-review/login',headers:{origin},payload:{username,password,totp:currentCode}});
         const response=await login();assert.equal(response.statusCode,200,response.body);
+        assert.equal(response.json().canApprove,username==='admin2');
         sessions[username]={origin,cookie:response.headers['set-cookie'].split(';')[0],'x-csrf-token':response.json().csrf};
         assert.equal((await login()).statusCode,401);
       }
     });
-    await t.test('same administrator cannot approve twice; second administrator issues one immutable grant',async()=>{
+    await t.test('only the designated second administrator can approve with a chosen expiry',async()=>{
       const action=headers=>app.inject({method:'POST',url:'/authority-review/requests/'+reference+'/approve',headers,payload:{}});
-      assert.equal((await action({...sessions.admin1,'x-csrf-token':'forged'})).statusCode,403);
-      assert.equal((await action(sessions.admin1)).json().status,'pending');
-      assert.equal((await action(sessions.admin1)).statusCode,409);
+      assert.equal((await action({...sessions.admin2,'x-csrf-token':'forged'})).statusCode,403);
+      assert.equal((await action(sessions.admin1)).statusCode,403);
       assert.equal((await pg.query('SELECT * FROM signer_authority_approvals')).rows.length,0);
-      assert.equal((await action(sessions.admin2)).json().status,'approved');
+      const expiresAt=new Date(Date.now()+240000).toISOString();
+      const result=await app.inject({method:'POST',url:'/authority-review/requests/'+reference+'/approve',headers:sessions.admin2,payload:{expiresAt}});
+      assert.equal(result.json().status,'approved');assert.equal(result.json().grantExpiresAt,expiresAt);
       const grant=(await pg.query('SELECT * FROM signer_authority_approvals')).rows[0];
       assert.deepEqual(grant.context,context);
-      assert.equal((await pg.query('SELECT * FROM authority_review_audit')).rows.length,2);
+      assert.equal(new Date(grant.expires_at).toISOString(),expiresAt);
+      assert.equal((await pg.query('SELECT * FROM authority_review_audit')).rows.length,1);
       assert.equal((await action(sessions.admin2)).statusCode,409);
     });
     await t.test('only approved transfer identity can receive capability; consumed financial grant cannot change message',async()=>{
@@ -84,10 +88,21 @@ test('independent review uses real PostgreSQL transactions, permissions, two adm
       for(const suffix of ['rejected','expired']){
         const ref='review-'+suffix+'-00001';
         await pg.query('INSERT INTO authority_review_requests(reference,context,max_fee_lamports) VALUES($1,$2::jsonb,5000)',[ref,JSON.stringify(context)]);
-        if(suffix==='rejected')await reviewAuthorityRequest(db,{reference:ref,reviewer:'admin1',action:'reject'});
+        if(suffix==='rejected')await reviewAuthorityRequest(db,{reference:ref,reviewer:'admin2',action:'reject',isSecondApprover:true});
         else await pg.query("UPDATE authority_review_requests SET expires_at=now()-interval '1 second' WHERE reference=$1",[ref]);
-        await assert.rejects(()=>reviewAuthorityRequest(db,{reference:ref,reviewer:'admin2',action:'approve'}));
+        await assert.rejects(()=>reviewAuthorityRequest(db,{reference:ref,reviewer:'admin2',action:'approve',isSecondApprover:true}));
       }
+    });
+    await t.test('only the second manager may reject, and an invalid chosen expiry never creates a grant',async()=>{
+      const ref='review-expiry-validation-001';
+      await pg.query('INSERT INTO authority_review_requests(reference,context,max_fee_lamports) VALUES($1,$2::jsonb,5000)',[ref,JSON.stringify({...context,intentId:'expiry-validation-intent-001'})]);
+      const decide=(who,action,body)=>app.inject({method:'POST',url:'/authority-review/requests/'+ref+'/'+action,headers:sessions[who],payload:body});
+      assert.equal((await decide('admin1','reject',{})).statusCode,403);
+      for(const expiresAt of ['invalid',new Date(Date.now()-1000).toISOString(),new Date(Date.now()+3600000).toISOString()]){
+        assert.equal((await decide('admin2','approve',{expiresAt})).statusCode,409);
+      }
+      assert.equal((await pg.query('SELECT * FROM signer_authority_approvals WHERE reference=$1',[ref])).rows.length,0);
+      assert.equal((await decide('admin2','reject',{})).json().status,'rejected');
     });
     await app.close();
     await t.test('application migration records durable stage history and preserves existing ambiguous withdrawals',async()=>{
@@ -109,6 +124,9 @@ test('independent review uses real PostgreSQL transactions, permissions, two adm
         CREATE TABLE tenant_withdrawal_policy_events(tenant_id bigint,credential_id bigint,approval_reference text,idempotency_key text,
           decision text,reason_code text,request_hash text,wallet_public_key text,destination_public_key text,network text,amount_lamports bigint,
           policy_version bigint,correlation_id text,created_at timestamptz DEFAULT now());`);
+      await pg.exec(`CREATE TABLE hd_wallets(id bigint,tenant_id bigint,status text,network text);
+        CREATE TABLE wallet_accounts(id bigint,tenant_id bigint,hd_wallet_id bigint,public_key text,
+          account_index int,status text,network text);`);
       const input={tenantId:'1',credentialId:'1',fromPublicKey:context.publicKey,toPublicKey:context.toPublicKey,
         amountLamports:'100000',network:'devnet',approvalReference:reference,idempotencyKey:context.intentId};
       input.requestHash=hashTenantWithdrawalRequest(input);
@@ -123,6 +141,14 @@ test('independent review uses real PostgreSQL transactions, permissions, two adm
       await pg.exec('UPDATE tenant_withdrawal_policies SET emergency_frozen=true');
       assert.equal((await policy.authorize({...input,resume:true})).reasonCode,'EMERGENCY_FREEZE_ACTIVE');
       await pg.exec("UPDATE tenant_withdrawal_policies SET emergency_frozen=false;UPDATE tenant_withdrawal_destinations SET status='revoked'");
+      assert.equal((await policy.authorize({...input,resume:true})).reasonCode,'DESTINATION_NOT_ALLOWLISTED');
+      // A registered collection target does not need a separate manual allowlist entry.
+      await pg.exec("INSERT INTO hd_wallets VALUES(1,1,'active','devnet'),(2,1,'active','devnet')");
+      await pg.query("INSERT INTO wallet_accounts VALUES(1,1,1,$1,1,'active','devnet'),(2,1,1,$2,0,'active','devnet')",[context.publicKey,context.toPublicKey]);
+      assert.equal((await policy.authorize({...input,resume:true})).allowed,true);
+      await pg.exec('UPDATE wallet_accounts SET hd_wallet_id=2 WHERE id=2');
+      assert.equal((await policy.authorize({...input,resume:true})).reasonCode,'DESTINATION_NOT_ALLOWLISTED');
+      await pg.exec('UPDATE wallet_accounts SET hd_wallet_id=1 WHERE id=2;UPDATE wallet_accounts SET account_index=0 WHERE id=1');
       assert.equal((await policy.authorize({...input,resume:true})).reasonCode,'DESTINATION_NOT_ALLOWLISTED');
     });
   } finally { await pg.close(); }

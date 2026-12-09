@@ -1,3 +1,4 @@
+import { isSecondApprover, requireSecondApprover } from '../middleware/second-approver.js';
 /**
  * Platform operations dashboard API.
  *
@@ -137,6 +138,7 @@ export async function dashboardRoutes(app) {
     reply.header('Cache-Control', 'no-store');
     return {
       user: request.dashboard.user,
+      canSecondApprove: isSecondApprover(request.dashboard.user),
       expiresAt: request.dashboard.expiresAt,
       csrfToken: cookies[CSRF_COOKIE] ?? null
     };
@@ -442,7 +444,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-destinations/:destinationId/activate', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);
@@ -523,7 +525,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-approvals', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [

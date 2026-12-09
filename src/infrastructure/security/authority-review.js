@@ -24,29 +24,32 @@ export async function enqueueAuthorityReview(db, reference, context, maxFee = 50
   throw error;
 }
 
-export async function reviewAuthorityRequest(db, { reference, reviewer, action }) {
-  if (!['approve','reject'].includes(action) || typeof reviewer !== 'string' || !reviewer) throw new Error('Invalid review');
+export async function reviewAuthorityRequest(db, { reference, reviewer, action, isSecondApprover = false, expiresAt = null }) {
+  if (!isSecondApprover || !['approve','reject'].includes(action) || typeof reviewer !== 'string' || !reviewer) throw new Error('Invalid review');
   const client = await db.connect();
   try {
     await client.query('BEGIN');
     const result = await client.query(`SELECT * FROM authority_review_requests
       WHERE reference=$1 AND expires_at>clock_timestamp() FOR UPDATE`, [reference]);
     const row = result.rows[0];
-    if (!row || row.status !== 'pending' || row.reviewers.includes(reviewer)) throw new Error('Request expired, already reviewed, or requires another administrator');
-    const reviewers = [...row.reviewers, reviewer];
-    const status = action === 'reject' ? 'rejected' : reviewers.length >= 2 ? 'approved' : 'pending';
+    if (!row || row.status !== 'pending') throw new Error('Request expired or was already decided');
+    const reviewers = [...new Set([...row.reviewers, reviewer])];
+    const status = action === 'reject' ? 'rejected' : 'approved';
+    const grantExpiry = action === 'approve' ? new Date(expiresAt ?? Math.min(Date.now()+300000,new Date(row.expires_at).getTime())) : null;
+    if (grantExpiry && (!Number.isFinite(grantExpiry.getTime()) || grantExpiry.getTime()<Date.now()+30000 ||
+        grantExpiry.getTime()>Date.now()+900000 || grantExpiry.getTime()>new Date(row.expires_at).getTime())) throw new Error('Expiry must be within 30 seconds to 15 minutes and the request deadline');
     if (status === 'approved') {
       // The business identity is immutable. The exact fresh message is bound
       // by the Authority on consumption after its independent RPC checks.
       await client.query(`INSERT INTO signer_authority_approvals(reference,context,max_fee_lamports,expires_at)
-        VALUES($1,$2::jsonb,$3,LEAST($4::timestamptz,clock_timestamp()+interval '5 minutes'))`,
-        [reference, JSON.stringify(reviewContext(row.context)), row.max_fee_lamports, row.expires_at]);
+        VALUES($1,$2::jsonb,$3,$4::timestamptz)`,
+        [reference, JSON.stringify(reviewContext(row.context)), row.max_fee_lamports, grantExpiry.toISOString()]);
     }
-    await client.query(`UPDATE authority_review_requests SET status=$2,reviewers=$3,reviewed_at=clock_timestamp() WHERE reference=$1`,
-      [reference, status, reviewers]);
-    await client.query(`INSERT INTO authority_review_audit(reference,reviewer,action) VALUES($1,$2,$3)`, [reference,reviewer,action]);
+    await client.query(`UPDATE authority_review_requests SET status=$2,reviewers=$3,reviewed_at=clock_timestamp(),grant_expires_at=$4 WHERE reference=$1`,
+      [reference, status, reviewers, grantExpiry]);
+    await client.query(`INSERT INTO authority_review_audit(reference,reviewer,action,details) VALUES($1,$2,$3,$4::jsonb)`, [reference,reviewer,action,JSON.stringify({grantExpiresAt:grantExpiry?.toISOString()??null})]);
     await client.query('COMMIT');
-    return { reference, status, reviewers };
+    return { reference, status, reviewers, grantExpiresAt:grantExpiry?.toISOString()??null };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
     throw error;

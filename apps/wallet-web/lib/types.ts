@@ -9,6 +9,7 @@ export type DashboardUser = {
 };
 
 export type SessionResponse = {
+  canSecondApprove?: boolean;
   user: DashboardUser;
   expiresAt: string;
   csrfToken: string | null;

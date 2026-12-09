@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Fastify from 'fastify';
+import { dashboardRoutes } from '../src/api/routes/dashboard.routes.js';
+
+test('dashboard hides capability from the first admin and rejects forged direct approval HTTP requests',async()=>{
+  const previous=process.env.DASHBOARD_SECOND_APPROVER_EMAIL;
+  process.env.DASHBOARD_SECOND_APPROVER_EMAIL='admin2@example.com';
+  const calls=[];
+  const app=Fastify();
+  app.decorate('services',{
+    deps:{db:null},
+    dashboardAuth:{
+      async authenticate(token){if(!['first','second'].includes(token))return null;return {sessionId:token,expiresAt:new Date(Date.now()+60000),user:{id:token,role:'admin',email:token==='first'?'admin1@example.com':'admin2@example.com'}};},
+      verifyCsrf(){return true;}
+    },
+    tenantWithdrawalPolicy:{
+      async activateDestination(input){calls.push(input);return {id:'1',tenantId:'1',network:'devnet',destinationPublicKey:'11111111111111111111111111111111'};},
+      async issueApproval(input){calls.push(input);return {tenantId:'1',credentialId:'1',approvalReference:input.approvalReference};}
+    }
+  });
+  app.setErrorHandler((error,_request,reply)=>reply.code(error.statusCode??500).send({error:error.code}));
+  await app.register(dashboardRoutes,{prefix:'/api/v1/dashboard'});
+  try {
+    for(const token of ['first','second']){
+      const headers={cookie:'bc_dashboard_session='+token,'x-csrf-token':'test-csrf'};
+      const session=await app.inject({method:'GET',url:'/api/v1/dashboard/auth/session',headers});
+      assert.equal(session.json().canSecondApprove,token==='second');
+      const activated=await app.inject({method:'POST',url:'/api/v1/dashboard/tenants/1/withdrawal-destinations/1/activate',headers,payload:{}});
+      assert.equal(activated.statusCode,token==='second'?200:403,activated.body);
+      const approval=await app.inject({method:'POST',url:'/api/v1/dashboard/tenants/1/withdrawal-approvals',headers,payload:{
+        credentialId:'1',approvalReference:'second-admin-test-reference',walletPublicKey:'11111111111111111111111111111111',
+        destinationPublicKey:'Stake11111111111111111111111111111111111111',network:'devnet',amountSol:'0.0001',expiresInSeconds:300
+      }});
+      assert.equal(approval.statusCode,token==='second'?201:403,approval.body);
+    }
+    assert.equal(calls.length,2);
+    assert.equal(calls[0].approvedBy,'admin2@example.com');
+    assert.equal(calls[1].issuer,'dashboard:admin2@example.com');
+  }finally{
+    await app.close();
+    if(previous===undefined)delete process.env.DASHBOARD_SECOND_APPROVER_EMAIL;else process.env.DASHBOARD_SECOND_APPROVER_EMAIL=previous;
+  }
+});

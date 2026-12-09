@@ -11,7 +11,8 @@ const MAX_SESSIONS = 100;
 export function createAuthorityReviewServer({ db, users, origin, now = () => Date.now() }) {
   const url = new URL(origin);
   if (url.protocol !== 'https:' || url.origin !== origin || users.length < 2 ||
-      new Set(users.map(user => user.username)).size !== users.length) throw new Error('Independent HTTPS origin and at least two unique reviewers required');
+      new Set(users.map(user => user.username)).size !== users.length ||
+      users.filter(user=>user.role==='second_approver').length!==1 || users.some(user=>!['viewer','second_approver'].includes(user.role))) throw new Error('Independent HTTPS origin, distinct users and exactly one designated second approver required');
   for (const user of users) decodeTotpSecret(user.totpSecret);
   const app = Fastify({ logger: false, bodyLimit: 4096, trustProxy: false });
   const sessions = new Map(), attempts = new Map();
@@ -29,6 +30,7 @@ export function createAuthorityReviewServer({ db, users, origin, now = () => Dat
     if (!session || session.expires <= now()) return reply.code(401).send({ error: 'Independent login required' });
     if (request.method !== 'GET' && !safeEqual(request.headers['x-csrf-token'],session.csrf)) return reply.code(403).send({ error: 'CSRF rejected' });
     request.reviewer = session.username;
+    request.canApprove = session.role === 'second_approver';
   });
   app.get(`${PREFIX}/`, async (_request, reply) => reply.type('text/html').send(await readFile(new URL('./authority-review-panel.html',import.meta.url),'utf8')));
   app.get(`${PREFIX}/panel.js`, async (_request, reply) => reply.type('application/javascript').send(await readFile(new URL('./authority-review-panel.js',import.meta.url),'utf8')));
@@ -50,15 +52,16 @@ export function createAuthorityReviewServer({ db, users, origin, now = () => Dat
       WHERE authority_reviewer_totp.last_step<EXCLUDED.last_step RETURNING username`, [username,step]);
     if (consumed.rowCount !== 1) return reply.code(401).send({ error:'MFA code already used; wait for a new code' });
     const token = randomBytes(32).toString('base64url'), csrf=randomBytes(32).toString('base64url');
-    sessions.set(digest(token),{ username,csrf,expires:now()+15*60000 });
+    sessions.set(digest(token),{ username,role:user.role,csrf,expires:now()+15*60000 });
     reply.header('Set-Cookie',`${COOKIE}=${token}; Path=${PREFIX}/; Secure; HttpOnly; SameSite=Strict; Max-Age=900`);
-    return { username,csrf };
+    return { username,csrf,canApprove:user.role==='second_approver' };
   });
   app.get(`${PREFIX}/requests`, async () => ({ items:(await db.query(`SELECT reference,context,status,reviewers,
-    max_fee_lamports,created_at,expires_at FROM authority_review_requests ORDER BY created_at DESC LIMIT 100`)).rows }));
+    max_fee_lamports,created_at,expires_at,grant_expires_at FROM authority_review_requests ORDER BY created_at DESC LIMIT 100`)).rows }));
   app.post(`${PREFIX}/requests/:reference/:action`, async (request,reply) => {
+    if (!request.canApprove) return reply.code(403).send({error:'Only the designated second administrator may decide'});
     try {
-      return await reviewAuthorityRequest(db,{ reference:request.params.reference,reviewer:request.reviewer,action:request.params.action });
+      return await reviewAuthorityRequest(db,{ reference:request.params.reference,reviewer:request.reviewer,action:request.params.action,isSecondApprover:request.canApprove,expiresAt:request.body?.expiresAt });
     } catch { return reply.code(409).send({ error:'Expired, conflicting, or already reviewed by this administrator' }); }
   });
   app.post(`${PREFIX}/logout`, async (request,reply) => {

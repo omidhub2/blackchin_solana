@@ -1,4 +1,4 @@
-# Independent withdrawal approval and signing evidence
+# Independent withdrawal approval, collection policy and signing evidence
 
 The wallet API cannot insert independent signing approvals. The review service
 runs under `blackchin-authority-review`, with its own password hashes, TOTP
@@ -20,6 +20,16 @@ the wallet API, share its credential files, or grant its role to API roles.
    their own Authenticator QR. The script verifies enrollment and refuses to
    overwrite an existing reviewer file. These credentials differ from the
    existing wallet dashboard accounts; matching usernames are fine.
+   The first account has the `viewer` role. Only the second account has
+   `second_approver`. For an existing reviewer file, designate the existing
+   second manager without changing passwords or MFA:
+
+   ```sh
+   sudo node scripts/designate-second-approver.mjs ADMIN2_USERNAME
+   ```
+
+   Restart `blackchin-authority-review` after this change to invalidate old
+   sessions and enforce the new role assignment.
 4. Make `/etc/blackchin-authority-review` owned by
    `blackchin-authority-review:blackchin-authority-review`, mode 0700, and its
    files mode 0600. Create `database.json` in it:
@@ -50,9 +60,64 @@ the wallet API, share its credential files, or grant its role to API roles.
    must execute this release's `scripts/authority-server.mjs`; inspect its
    existing ExecStart because older installations use `/opt/blackchin/app`.
    Do not leave Authority running old code while enabling the queue.
-8. Verify Mainnet preflight and normal API readiness, both reviewer logins,
-   refusal to approve twice as the same user, and persisted reviewer audit.
+8. Apply `nitro/signer-server/authority-collection-schema.sql` to the local
+   Authority database **before starting this release's Authority**. It adds
+   grant-mode separation and administrator-chosen expiry evidence. Then apply
+   `nitro/signer-server/authority-public-registry.sql` in the local signer
+   database. The Authority role receives only selected public identity and
+   lifecycle columns; it must still be denied `envelope`, signer responses,
+   intent writes and lifecycle writes. Create a mode-0600 config readable only
+   by the Authority user at `/etc/blackchin-authority/public-registry.json`:
+
+   ```json
+   {"host":"/var/run/postgresql","database":"blackchin_signer_mainnet","user":"blackchin-authority"}
+   ```
+
+   Add `AUTHORITY_WALLET_REGISTRY_CONFIG_FILE` pointing to that file to the
+   Authority service environment. An unavailable or unconfigured registry
+   cannot exempt any transfer. Collection grants are always checked again
+   against the registry, including replay of an existing grant.
+9. Set `DASHBOARD_SECOND_APPROVER_EMAIL` in the API env to the existing second
+   administrator's exact dashboard email (`ah.babaie@gmail.com` on the current
+   deployment). Only that active admin account sees destination activation
+   and dashboard withdrawal-approval controls. The backend enforces the same
+   rule, so direct HTTP requests by other administrators are also forbidden.
+   The independent panel separately requires its designated `second_approver`
+   account, password and MFA. Register destinations using the first admin;
+   the existing different-creator rule still applies to destination activation.
+10. Verify Mainnet preflight and normal API readiness, both reviewer logins,
+   denial of decisions by the viewer, selected expiry bounds, and persisted reviewer audit.
    Receiving a request or approving it is not evidence of a chain transaction.
+
+
+## Transfers exempt from second-administrator approval
+
+Child 0 is the designated collection address of **each** HD root; it is still
+a child key, not the HD root secret or a universal address across roots.
+
+| Source | Destination | Second administrator |
+|---|---|---|
+| Child 1, 2, ... | Child 0 of the same tenant, root and network | Not required |
+| Child 0 | Any other child or independent wallet | Required |
+| Any nonzero child | Another nonzero child | Required |
+| Any child | Child 0 of another HD root or tenant | Required |
+| Any child | An independent or unregistered address | Required |
+
+The Authority proves the exemption using the public signer registry. It does
+not trust client labels, an `isMother` field, or a client-supplied exception.
+The source must match its registered tenant/root/index/address, its root and
+both children must be active, and the destination must be that root's actual
+index-0 public key on the same network. Tenant wallet ownership,
+freeze, amount limits, available balance and RPC fee/genesis checks still
+apply. The registered same-root Child 0 does not need separate manual
+allowlist activation for collection: the API verifies the complete ownership
+and index relationship in its tenant data, and Authority independently
+verifies it again in the public signer registry. Every other destination
+still requires active manual allowlisting. The auto-issued grant
+allows only a canonical native SOL transfer, is durably recorded as
+`authorization_mode=collection`, and binds the exact message on consumption.
+A forged collection-labelled row cannot bypass registry verification.
+`lookup-intent` recovery continues to require the second administrator.
 
 ## Operator flow
 
@@ -63,12 +128,18 @@ Authority validates the transfer structure and durably queues its business
 identity. The API returns `requiresAuthorityApproval: true`, with
 `workflowStage: awaiting_authority`. It does **not** invoke Rust or broadcast.
 
-Open **Withdrawals → Independent Authority review**. Administrator 1 reviews
-and records approval; administrator 2 signs in separately and confirms the
-same immutable source, destination, tenant, child, amount, intent and fee cap.
-Either may reject. The review expires after 15 minutes; the issued approval
-expires within five minutes. Login requires password and TOTP, with persistent
-TOTP replay prevention. Review actions and reviewer identities are audited.
+Open **Independent approvals** from the dashboard menu. The list contains
+withdrawals awaiting independent approval. Only the designated second
+administrator can approve or reject in the independent panel, with their own
+password and MFA. Other accounts can view requests but have no decision
+controls, and forged HTTP decisions receive 403.
+
+The second administrator chooses the signing permission's expiration directly
+in the request card. The chosen time must be 30 seconds to 15 minutes in the
+future and within the queue deadline. It is stored with both the grant and
+the audit event. It cannot revive an expired request or extend the original
+tenant approval. The request deadline remains 15 minutes. Login requires
+password and TOTP with persistent replay prevention.
 
 After final approval, submit the **same** withdrawal payload with the **same**
 idempotency key and the **same** tenant API credential. Only an explicit
