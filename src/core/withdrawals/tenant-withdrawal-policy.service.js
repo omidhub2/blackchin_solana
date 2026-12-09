@@ -716,14 +716,9 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
            wallet_public_key, destination_public_key, network, asset,
            amount_lamports, status, issuer, issuer_event_id, expires_at
          )
-         SELECT c.tenant_id, c.id, $3, $4, $5, $6, $7, 'SOL',
+         SELECT $1, $2, $3, $4, $5, $6, $7, 'SOL',
                 $8::numeric, 'approved', $9, $10, $11
-           FROM tenant_api_credentials c
-           INNER JOIN tenants t ON t.id = c.tenant_id
-          WHERE c.tenant_id = $1 AND c.id = $2
-            AND c.status = 'active' AND t.status = 'active'
-            AND c.scopes @> ARRAY['withdrawals:submit']::text[]
-            AND ($12::boolean = FALSE OR c.scopes @> ARRAY['withdrawals:approve']::text[])
+          WHERE private.can_issue_tenant_withdrawal_approval($1, $2, $12)
             AND $11 > clock_timestamp()
             AND $11 <= clock_timestamp() + INTERVAL '15 minutes'
          ON CONFLICT (issuer, issuer_event_id) DO NOTHING
