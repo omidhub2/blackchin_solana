@@ -18,6 +18,10 @@ function harness(role = 'admin') {
     }
   };
   const tenantWithdrawalPolicy = {
+    async requestDestinationReactivation(input) {
+      policyCalls.push(['requestDestinationReactivation', input]);
+      return { id: input.destinationId, tenantId: input.tenantId, status: 'pending', createdBy: input.requestedBy };
+    },
     async configurePolicy(input) {
       policyCalls.push(['configurePolicy', input]);
       return { tenantId: input.tenantId, enabled: input.enabled, emergencyFrozen: true, policyVersion: '2' };
@@ -234,3 +238,20 @@ test('admin policy deletion passes the authenticated actor to the service', asyn
     await app.close();
   }
 });
+
+for (const [role, csrf, expected] of [['viewer', true, 403], ['admin', false, 403], ['admin', true, 200]]) {
+  test(`destination reactivation requires admin and CSRF: ${role}/${csrf}`, async () => {
+    const h = harness(role);
+    const app = buildServer({ logger: false, services: h.services });
+    try {
+      const response = await app.inject({ method: 'POST',
+        url: '/api/v1/dashboard/tenants/42/withdrawal-destinations/9/reactivate',
+        headers: csrf ? headers() : { cookie: 'bc_dashboard_session=valid-session' }, payload: {} });
+      assert.equal(response.statusCode, expected);
+      assert.equal(h.policyCalls.length, expected === 200 ? 1 : 0);
+      if (expected === 200) assert.deepEqual(h.policyCalls[0], ['requestDestinationReactivation', {
+        tenantId: 42, destinationId: 9, requestedBy: 'admin@example.com'
+      }]);
+    } finally { await app.close(); }
+  });
+}

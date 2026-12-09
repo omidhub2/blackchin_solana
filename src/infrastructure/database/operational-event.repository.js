@@ -35,6 +35,7 @@ export const OPERATIONAL_EVENT_TYPES = Object.freeze([
   'tenant_withdrawal.policy_configured',
   'tenant_withdrawal.policy_frozen',
   'tenant_withdrawal.policy_unfrozen',
+  'tenant_withdrawal.destination_reactivation_requested',
   'tenant_withdrawal.policy_deleted'
 ]);
 

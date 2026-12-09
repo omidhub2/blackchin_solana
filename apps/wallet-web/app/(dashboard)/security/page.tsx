@@ -227,6 +227,10 @@ export default function SecurityPage() {
     mutationFn: (id: string) => api.post(`/tenants/${tenantId}/withdrawal-destinations/${id}/activate`, {}),
     onSuccess: refreshPolicyData
   });
+  const reactivateDestination = useMutation({
+    mutationFn: (id: string) => api.post(`/tenants/${tenantId}/withdrawal-destinations/${id}/reactivate`, {}),
+    onSuccess: refreshPolicyData
+  });
   const revokeDestination = useMutation({
     mutationFn: (id: string) => api.post(`/tenants/${tenantId}/withdrawal-destinations/${id}/revoke`, {}),
     onSuccess: refreshPolicyData
@@ -313,7 +317,7 @@ export default function SecurityPage() {
 
   const mutationError = createTenantMutation.error ?? tenantStatusMutation.error ?? configure.error ?? updatePolicy.error ??
     deletePolicy.error ?? freeze.error ?? unfreeze.error ?? addDestination.error ?? activateDestination.error ??
-    revokeDestination.error ?? issueApproval.error ?? revokeApproval.error;
+    reactivateDestination.error ?? revokeDestination.error ?? issueApproval.error ?? revokeApproval.error;
 
   return (
     <div className="space-y-6">
@@ -567,6 +571,7 @@ export default function SecurityPage() {
             {addDestination.isPending ? t('common.loading') : t('security.addDestination')}
           </button>
           <p className="text-xs text-slate-500">{t('security.secondApprover')}</p>
+          <p className="text-xs text-slate-500">{t('security.reactivationHint')}</p>
           <div className="space-y-2">
             {(destinations.data?.items ?? []).map((destination) => (
               <div key={destination.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-3">
@@ -580,6 +585,13 @@ export default function SecurityPage() {
                   {destination.status === 'pending' ? (
                     <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" disabled={activateDestination.isPending} onClick={() => activateDestination.mutate(destination.id)}>
                       {t('security.activate')}
+                    </button>
+                  ) : null}
+                  {destination.status === 'revoked' ? (
+                    <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs"
+                      disabled={reactivateDestination.isPending}
+                      onClick={() => reactivateDestination.mutate(destination.id)}>
+                      {t('security.reactivateDestination')}
                     </button>
                   ) : null}
                   {destination.status !== 'revoked' ? (

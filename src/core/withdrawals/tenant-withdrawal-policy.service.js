@@ -419,6 +419,52 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
       };
     },
 
+    async requestDestinationReactivation({ tenantId, destinationId, requestedBy } = {}) {
+      tenantId = assertId(tenantId, 'tenantId');
+      const id = assertId(destinationId, 'destinationId');
+      if (typeof requestedBy !== 'string' || !requestedBy.trim() || requestedBy.length > 128) {
+        throw new TypeError('requestedBy is required');
+      }
+      const client = await db.connect();
+      try {
+        await client.query('BEGIN');
+        // Match withdrawal authorization lock order: policy, then destination.
+        await client.query('SELECT tenant_id FROM tenant_withdrawal_policies WHERE tenant_id=$1 FOR UPDATE', [tenantId]);
+        const result = await client.query(
+          `UPDATE tenant_withdrawal_destinations
+              SET status='pending', created_by=$3, approved_by=NULL, approved_at=NULL,
+                  revoked_at=NULL
+            WHERE tenant_id=$1 AND id=$2 AND status='revoked'
+            RETURNING id, tenant_id, network, asset, destination_public_key, status,
+                      label, created_by, approved_by, approved_at, revoked_at, created_at`,
+          [tenantId, id, requestedBy]
+        );
+        if (result.rowCount !== 1) {
+          const error = new Error('Only a revoked destination can be submitted for approval again');
+          error.statusCode = 409;
+          error.code = 'DESTINATION_NOT_REVOKED';
+          throw error;
+        }
+        const row = result.rows[0];
+        await client.query(
+          `UPDATE tenant_withdrawal_approvals SET status='revoked'
+            WHERE tenant_id=$1 AND network=$2 AND destination_public_key=$3 AND status='approved'`,
+          [tenantId, row.network, row.destination_public_key]
+        );
+        await client.query('COMMIT');
+        return {
+          id: String(row.id), tenantId: String(row.tenant_id), network: row.network,
+          asset: row.asset, destinationPublicKey: row.destination_public_key,
+          status: row.status, label: row.label, createdBy: row.created_by,
+          approvedBy: row.approved_by, approvedAt: row.approved_at,
+          revokedAt: row.revoked_at, createdAt: row.created_at
+        };
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally { client.release(); }
+    },
+
     async activateDestination({ tenantId, destinationId, approvedBy } = {}) {
       tenantId = assertId(tenantId, 'tenantId');
       const id = assertId(destinationId, 'destinationId');

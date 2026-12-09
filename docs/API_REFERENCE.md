@@ -185,6 +185,7 @@ Base path: `/api/v1/dashboard`. Authentication uses the
 | `POST` | `/tenants/:tenantId/withdrawal-policy/unfreeze` | Explicitly unfreeze an enabled policy; unused approvals are revoked first |
 | `POST` | `/tenants/:tenantId/withdrawal-destinations` | Add a pending native-SOL destination |
 | `POST` | `/tenants/:tenantId/withdrawal-destinations/:destinationId/activate` | Activate only with a different second admin than the creator |
+| `POST` | `/tenants/:tenantId/withdrawal-destinations/:destinationId/reactivate` | Return a revoked destination to pending; invalidate unused withdrawal approvals. A different admin must activate it again |
 | `POST` | `/tenants/:tenantId/withdrawal-destinations/:destinationId/revoke` | Revoke a pending or active destination |
 | `POST` | `/tenants/:tenantId/withdrawal-approvals` | Issue a one-time approval bound to active tenant credential, HD child wallet, active destination, network and exact lamport amount; expires within 15 minutes |
 | `POST` | `/tenants/:tenantId/withdrawal-approvals/:approvalReference/revoke` | Revoke an unused approval |

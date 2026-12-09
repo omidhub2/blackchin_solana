@@ -429,3 +429,42 @@ test('policy deletion locks the row, revokes approvals and writes an audit event
   assert.equal(calls[5].query, 'COMMIT');
   assert.equal(calls.at(-1).query, 'RELEASE');
 });
+
+for (const failure of [null, 'not-revoked', 'approval-update']) {
+  test(`destination reactivation is atomic and clears old approvals: ${failure ?? 'success'}`, async () => {
+    const calls = [];
+    const client = {
+      async query(sql, params = []) {
+        calls.push({ sql, params });
+        if (sql.includes('UPDATE tenant_withdrawal_destinations')) {
+          assert.match(sql, /status='revoked'/);
+          assert.match(sql, /approved_by=NULL, approved_at=NULL/);
+          assert.deepEqual(params, ['42', '9', 'requester@example.com']);
+          return { rowCount: failure === 'not-revoked' ? 0 : 1, rows: [{
+            id: '9', tenant_id: '42', network: 'mainnet-beta', asset: 'SOL',
+            destination_public_key: RECIPIENT, status: 'pending', created_by: params[2],
+            approved_by: null, approved_at: null, revoked_at: null
+          }] };
+        }
+        if (sql.includes('UPDATE tenant_withdrawal_approvals')) {
+          if (failure === 'approval-update') throw new Error('write failed');
+          assert.deepEqual(params, ['42', 'mainnet-beta', RECIPIENT]);
+          assert.match(sql, /status='approved'/);
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() { calls.push({ sql: 'RELEASE' }); }
+    };
+    const service = createTenantWithdrawalPolicyService({ db: { connect: async () => client } });
+    const operation = service.requestDestinationReactivation({ tenantId: '42', destinationId: '9', requestedBy: 'requester@example.com' });
+    if (failure) {
+      await assert.rejects(operation);
+      assert.equal(calls.some(c => c.sql === 'COMMIT'), false);
+      assert.equal(calls.at(-2).sql, 'ROLLBACK');
+    } else {
+      assert.equal((await operation).status, 'pending');
+      assert.equal(calls.at(-2).sql, 'COMMIT');
+    }
+    assert.equal(calls.at(-1).sql, 'RELEASE');
+  });
+}

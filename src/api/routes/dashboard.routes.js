@@ -450,6 +450,25 @@ export async function dashboardRoutes(app) {
     return { destination };
   });
 
+  app.post('/tenants/:tenantId/withdrawal-destinations/:destinationId/reactivate', {
+    preHandler: [authHook, adminGuard, mutationLimiter]
+  }, async (request) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, []);
+    const destination = await services(request).tenantWithdrawalPolicy.requestDestinationReactivation({
+      tenantId: parseTenantId(request.params.tenantId),
+      destinationId: parseTenantId(request.params.destinationId),
+      requestedBy: request.dashboard.user.email
+    });
+    await recordOperationalEventSafe(db(), {
+      eventType: 'tenant_withdrawal.destination_reactivation_requested',
+      tenantId: destination.tenantId,
+      network: destination.network,
+      payload: { destinationId: destination.id, requestedBy: destination.createdBy, status: destination.status }
+    });
+    return { destination };
+  });
+
   app.post('/tenants/:tenantId/withdrawal-destinations/:destinationId/revoke', {
     preHandler: [authHook, adminGuard, mutationLimiter]
   }, async (request) => {
