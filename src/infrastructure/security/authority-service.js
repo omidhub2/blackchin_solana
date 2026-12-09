@@ -1,3 +1,4 @@
+import { enqueueAuthorityReview, reviewContext } from './authority-review.js';
 import { createHash, randomUUID, sign, createPublicKey, verify } from 'node:crypto';
 import { Message, PublicKey } from '@solana/web3.js';
 
@@ -37,10 +38,12 @@ async function checkTransfer(context, rpc, maxFee, genesis) {
   if (!Number.isSafeInteger(fee) || fee < 0 || BigInt(fee) > BigInt(maxFee)) deny();
 }
 
-/** Approval records are written by a separate trusted control-plane identity.
+/** Manual approvals are written by the designated independent reviewer.
+ * Collection-only approvals additionally require trusted signer-registry proof.
  * The API supplies only a reference and public request context. */
-export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now(), network = 'devnet', env = process.env }) {
+export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now(), network = 'devnet', env = process.env, reviewEnabled = false, reviewMaxFeeLamports = 5000, collectionPolicy = null }) {
   const genesis = assertCustodyNetwork(network, env);
+  if (collectionPolicy !== null && typeof collectionPolicy !== 'function') throw new TypeError('Invalid collection policy');
   if (privateKey?.asymmetricKeyType !== 'ed25519') throw new TypeError('An Ed25519 authority key is required');
   const verificationKey = createPublicKey(privateKey);
   return async function authorize({ approvalReference, context }) {
@@ -51,10 +54,29 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
     try {
       await client.query('BEGIN');
       await client.query("SET LOCAL synchronous_commit=on; SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'");
-      const found = await client.query(`SELECT context, max_fee_lamports, expires_at, request_hash, capability
+      let found = await client.query(`SELECT context, max_fee_lamports, expires_at, request_hash, capability, authorization_mode
         FROM signer_authority_approvals WHERE reference=$1 AND enabled
         AND expires_at > clock_timestamp() FOR UPDATE`, [approvalReference]);
-      const row = found.rows[0];
+      let row = found.rows[0];
+      let collectionVerified = false;
+      if (!row && reviewEnabled && context.operation === 'sign' && collectionPolicy) {
+        validateTransfer(context);
+        collectionVerified = await collectionPolicy(context);
+        if (collectionVerified) {
+          await client.query('SELECT public.prepare_collection_approval($1,$2::jsonb)',[approvalReference,JSON.stringify(reviewContext(context))]);
+          found = await client.query(`SELECT context,max_fee_lamports,expires_at,request_hash,capability,authorization_mode
+            FROM signer_authority_approvals WHERE reference=$1 AND enabled AND expires_at>clock_timestamp() FOR UPDATE`,[approvalReference]);
+          row = found.rows[0];
+        }
+      }
+      if (row?.authorization_mode === 'collection' && !collectionVerified &&
+          (!collectionPolicy || !await collectionPolicy(context))) deny();
+      if (!row && reviewEnabled && ['sign', 'lookup-intent'].includes(context.operation)) {
+        validateTransfer(context);
+        // Release this transaction before queuing; a pending response must be durable.
+        await client.query('ROLLBACK');
+        return await enqueueAuthorityReview(client, approvalReference, context, reviewMaxFeeLamports);
+      }
       if (!row || identity(row.context, network) !== requestedIdentity) deny();
       if (row.request_hash) {
         if (row.request_hash !== hash || !row.capability) deny();
@@ -95,6 +117,7 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
       return capability;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
+      if (error?.code === 'AUTHORITY_APPROVAL_PENDING') throw error;
       throw new Error('Independent authorization rejected');
     } finally { client.release(); }
   };

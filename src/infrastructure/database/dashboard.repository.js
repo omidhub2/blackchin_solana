@@ -414,7 +414,7 @@ export async function listWithdrawals(db, {
   const result = await db.query(
     `SELECT idempotency_key, tenant_id, status, network, wallet_public_key,
             to_public_key, amount_lamports, transaction_signature,
-            approval_reference, created_at, updated_at
+            approval_reference, created_at, updated_at, workflow_stage, last_error_code, workflow_history
      FROM api_idempotency_keys
      WHERE operation = 'withdrawal'
        AND ($1::text IS NULL OR status = $1)
@@ -434,6 +434,7 @@ export async function listWithdrawals(db, {
     amountLamports: row.amount_lamports === null ? null : String(row.amount_lamports),
     signature: row.transaction_signature,
     approvalReference: row.approval_reference,
+    workflowStage: row.workflow_stage, lastErrorCode: row.last_error_code, workflowHistory: row.workflow_history,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }));

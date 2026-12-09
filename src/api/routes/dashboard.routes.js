@@ -1,3 +1,4 @@
+import { isSecondApprover, requireSecondApprover } from '../middleware/second-approver.js';
 /**
  * Platform operations dashboard API.
  *
@@ -80,6 +81,16 @@ export async function dashboardRoutes(app) {
     distributed
   });
 
+  app.get('/authority-review', { preHandler: authHook }, async () => {
+    const configured = process.env.AUTHORITY_REVIEW_PUBLIC_URL;
+    if (!configured) return { url: null };
+    const url = new URL(configured);
+    if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.pathname !== '/authority-review/') {
+      throw serviceUnavailable('Independent Authority review URL is invalid');
+    }
+    return { url: url.toString() };
+  });
+
   // -------------------------------------------------------------------------
   // Authentication
   // -------------------------------------------------------------------------
@@ -127,6 +138,7 @@ export async function dashboardRoutes(app) {
     reply.header('Cache-Control', 'no-store');
     return {
       user: request.dashboard.user,
+      canSecondApprove: isSecondApprover(request.dashboard.user),
       expiresAt: request.dashboard.expiresAt,
       csrfToken: cookies[CSRF_COOKIE] ?? null
     };
@@ -432,7 +444,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-destinations/:destinationId/activate', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);
@@ -513,7 +525,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-approvals', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [

@@ -1,3 +1,4 @@
+import { createRemoteWalletSigner } from '../src/infrastructure/security/remote-wallet-signer.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTenantWithdrawalService } from '../src/core/withdrawals/tenant-withdrawal.service.js';
@@ -232,4 +233,44 @@ test('remote tenant withdrawal uses public context and propagates signer failure
     approvalReference: 'partner-approval-001'
   }), (error) => error === failure);
   assert.equal(signed, true);
+});
+
+for (const code of ['AUTHORITY_REJECTED', 'AUTHORITY_UNAVAILABLE', 'AUTHORITY_APPROVAL_PENDING']) {
+  test('pre-signer boundary: '+code+' never calls Rust or enters ambiguous recovery', async () => {
+    const db=walletDb();let signerCalls=0;
+    const remote=createRemoteWalletSigner({signer:{async signMessage(){signerCalls++;}},authorize:async()=>{const error=new Error('authority result');error.code=code;throw error;}});
+    const service=createTenantWithdrawalService({db,network:'devnet',commitment:'confirmed',cipher:{},
+      tenantWithdrawalPolicy:{async authorize(){return true;}},remoteWalletSigner:remote,
+      rpc:{async estimateTransfer(){return {};},async sendSolWithSigner({signMessage}){return signMessage(Buffer.alloc(150));}}});
+    const send=()=>service.submit({tenantId:'42',credentialId:'1',idempotencyKey:'tenant-withdrawal-key-review',fromPublicKey:SENDER,toPublicKey:RECIPIENT,amountSol:'0.1',approvalReference:'partner-approval-review'});
+    if(code==='AUTHORITY_APPROVAL_PENDING'){
+      const result=await send();assert.equal(result.requiresAuthorityApproval,true);assert.equal(result.signature,null);
+      assert.equal(db.calls.some(({query})=>query.includes("SET status = 'failed'")),false);
+    }else{
+      await assert.rejects(send,error=>error.code===code&&error.statusCode===409);
+      assert.equal(db.calls.some(({query,params})=>query.includes("SET status = 'failed'")&&params[3]===code),true);
+    }
+    assert.equal(signerCalls,0);
+    assert.equal(db.calls.some(({query})=>query.includes("workflow_stage='reconciliation_required'")),false);
+  });
+}
+
+test('only the same credential can atomically resume an explicitly pending authority request', async()=>{
+  for(const credentialId of ['1','2']){
+    const db=walletDb(),original=db.query.bind(db);let savedHash,called=false;
+    db.query=async(sql,params)=>{
+      const query=String(sql);
+      if(query.includes('INSERT INTO api_idempotency_keys')){savedHash=params[4];return {rows:[],rowCount:0};}
+      if(query.includes('SELECT id, request_hash, status'))return {rowCount:1,rows:[{id:'900',tenant_credential_id:'1',workflow_stage:'awaiting_authority',request_hash:savedHash,status:'processing',wallet_public_key:SENDER,approval_reference:'partner-approval-review',operation:'withdrawal',network:'devnet',to_public_key:RECIPIENT,amount_lamports:'100000000'}]};
+      if(query.includes("workflow_stage='reserved'"))return {rows:[{id:'900'}],rowCount:1};
+      return original(sql,params);
+    };
+    const remote=createRemoteWalletSigner({signer:{async signMessage(){throw new Error('must not sign');}},authorize:async()=>{const error=new Error('still pending');error.code='AUTHORITY_APPROVAL_PENDING';throw error;}});
+    const service=createTenantWithdrawalService({db,network:'devnet',commitment:'confirmed',cipher:{},remoteWalletSigner:remote,
+      tenantWithdrawalPolicy:{async authorize(input){called=true;assert.equal(input.resume,true);return true;}},
+      rpc:{async estimateTransfer(){return {};},async sendSolWithSigner({signMessage}){return signMessage(Buffer.alloc(150));}}});
+    const send=()=>service.submit({tenantId:'42',credentialId,idempotencyKey:'tenant-withdrawal-key-review',fromPublicKey:SENDER,toPublicKey:RECIPIENT,amountSol:'0.1',approvalReference:'partner-approval-review'});
+    if(credentialId==='1'){assert.equal((await send()).requiresAuthorityApproval,true);assert.equal(called,true);}
+    else{await assert.rejects(send,error=>error.code==='IDEMPOTENCY_IN_PROGRESS');assert.equal(called,false);}
+  }
 });

@@ -1,0 +1,26 @@
+[Unit]
+Description=BLACKCHIN independent dual administrator Authority review
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=blackchin-authority-review
+Group=blackchin-authority-review
+WorkingDirectory=/opt/blackchin-production/current
+EnvironmentFile=/etc/blackchin-authority-review/review.env
+ExecStart=/usr/bin/node scripts/authority-review-server.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

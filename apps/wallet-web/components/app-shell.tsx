@@ -55,6 +55,7 @@ const navigation = [
     items: [
       { href: '/deposits', key: 'nav.deposits', icon: ArrowDownToLine },
       { href: '/withdrawals', key: 'nav.withdrawals', icon: ArrowUpFromLine },
+      { href: '/independent-approvals', key: 'nav.independentApprovals', icon: ShieldCheck },
       { href: '/transactions', key: 'nav.transactions', icon: Activity },
       { href: '/activity', key: 'nav.activity', icon: Radio }
     ]

@@ -11,6 +11,7 @@ import { api } from '@/lib/api';
 import { formatDateTime, formatSol } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import type {
+  SessionResponse,
   ChildWallet,
   CredentialRecord,
   HotWallet,
@@ -34,6 +35,8 @@ const selectClass = 'field-input w-full';
 export default function SecurityPage() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
+  const session=useQuery({queryKey:['session'],queryFn:()=>api.get<SessionResponse>('/auth/session')});
+  const canSecondApprove=session.data?.canSecondApprove===true;
 
   const [tenantId, setTenantId] = useState('');
   const [editingPolicyTenantId, setEditingPolicyTenantId] = useState<string | null>(null);
@@ -606,7 +609,7 @@ export default function SecurityPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <StatusBadge status={destination.status} />
-                  {destination.status === 'pending' ? (
+                  {destination.status === 'pending' && canSecondApprove ? (
                     <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" disabled={activateDestination.isPending} onClick={() => activateDestination.mutate(destination.id)}>
                       {t('security.activate')}
                     </button>
@@ -634,7 +637,7 @@ export default function SecurityPage() {
       {tenantId ? (
         <Panel className="space-y-4 p-5">
           <h2 className="text-sm font-semibold text-slate-200">{t('security.approvalTitle')}</h2>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {canSecondApprove ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             <Field label={t('security.approvalCredential')}>
               <select className={selectClass} value={approvalCredentialId} onChange={(event) => setApprovalCredentialId(event.target.value)}>
                 <option value="">Select credential</option>
@@ -673,14 +676,14 @@ export default function SecurityPage() {
                 <option value="900">15 minutes</option>
               </select>
             </Field>
-          </div>
-          <button type="button" className="btn-primary" disabled={
+          </div> : null}
+          {canSecondApprove ? <button type="button" className="btn-primary" disabled={
             issueApproval.isPending || !policy.data?.enabled || policy.data.emergencyFrozen ||
             !approvalCredentialId || !approvalWallet || !approvalDestination ||
             !approvalReference.trim() || !approvalAmountSol.trim()
           } onClick={() => issueApproval.mutate()}>
             {issueApproval.isPending ? t('common.loading') : t('security.issueApproval')}
-          </button>
+          </button> : <p className="text-sm text-slate-400">Only the designated second administrator can approve.</p>}
           <p className="text-xs text-slate-500">Approval is bound to one tenant credential, one source wallet, one allowlisted destination and one exact SOL amount. It expires automatically.</p>
         </Panel>
       ) : null}

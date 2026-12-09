@@ -9,6 +9,7 @@ export type DashboardUser = {
 };
 
 export type SessionResponse = {
+  canSecondApprove?: boolean;
   user: DashboardUser;
   expiresAt: string;
   csrfToken: string | null;
@@ -155,6 +156,9 @@ export type TransactionRecord = {
 };
 
 export type WithdrawalRecord = {
+  workflowStage?: string;
+  lastErrorCode?: string | null;
+  workflowHistory?: Array<{ stage: string; status: string; errorCode: string | null; signature: string | null; at: string }>;
   idempotencyKey: string;
   tenantId: string | null;
   status: string;

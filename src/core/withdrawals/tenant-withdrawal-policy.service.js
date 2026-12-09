@@ -57,6 +57,17 @@ function toBigInt(value) {
   return BigInt(String(value ?? '0'));
 }
 
+async function isRegisteredCollection(db, tenantId, source, destination, network) {
+  const result=await db.query(`SELECT source.id FROM wallet_accounts source
+    JOIN hd_wallets root ON root.id=source.hd_wallet_id AND root.tenant_id=source.tenant_id
+    JOIN wallet_accounts mother ON mother.hd_wallet_id=source.hd_wallet_id AND mother.tenant_id=source.tenant_id
+    WHERE source.tenant_id=$1 AND source.public_key=$2 AND source.account_index>0
+      AND source.network=$4 AND root.network=$4 AND mother.network=$4
+      AND source.status='active' AND root.status='active' AND mother.status='active'
+      AND mother.account_index=0 AND mother.public_key=$3 LIMIT 1`,[tenantId,source,destination,network]);
+  return result.rowCount===1;
+}
+
 export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {}) {
   if (!db || typeof db.connect !== 'function') {
     throw new TypeError('A PostgreSQL database pool is required');
@@ -683,7 +694,7 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
           LIMIT 1`,
         [tenantId, input.network, input.destinationPublicKey]
       );
-      if (destination.rowCount !== 1) {
+      if (destination.rowCount !== 1 && !await isRegisteredCollection(db,tenantId,input.walletPublicKey,input.destinationPublicKey,input.network)) {
         const error = new Error('Withdrawal destination must be approved and active before an approval can be issued');
         error.statusCode = 409;
         error.code = 'WITHDRAWAL_DESTINATION_NOT_ACTIVE';
@@ -865,7 +876,7 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
             [tenantId, network, toPublicKey]
           );
 
-          if (destinationResult.rowCount !== 1) {
+          if (destinationResult.rowCount !== 1 && !await isRegisteredCollection(client,tenantId,fromPublicKey,toPublicKey,network)) {
             await recordDecision('denied', 'DESTINATION_NOT_ALLOWLISTED');
           } else {
             const approvalResult = await client.query(
@@ -880,7 +891,16 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
             );
             const approval = approvalResult.rows[0] ?? null;
 
-            if (!approval || approval.status !== 'approved' ||
+            let resumeAllowed = false;
+            if (input.resume === true && approval?.status === 'consumed') {
+              const previous = await client.query(`SELECT 1 FROM tenant_withdrawal_policy_events
+                WHERE tenant_id=$1 AND credential_id=$2 AND idempotency_key=$3 AND request_hash=$4
+                  AND approval_reference=$5 AND decision='allowed'
+                  AND created_at >= date_trunc('day', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' LIMIT 1`,
+                [tenantId, credentialId, idempotencyKey, requestHash, approvalReference]);
+              resumeAllowed = previous.rowCount === 1;
+            }
+            if (!approval || (approval.status !== 'approved' && !resumeAllowed) ||
                 new Date(approval.expires_at).getTime() <= Date.now() ||
                 String(approval.credential_id) !== credentialId ||
                 String(approval.request_hash ?? '').trim() !== requestHash ||
@@ -905,8 +925,9 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
                    COUNT(*)::text AS weekly_count
                  FROM tenant_withdrawal_policy_events
                  WHERE tenant_id = $1 AND decision = 'allowed'
+                   AND ($2::text IS NULL OR idempotency_key <> $2)
                    AND created_at >= date_trunc('week', clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
-                [tenantId]
+                [tenantId, resumeAllowed ? idempotencyKey : null]
               );
               const usage = usageResult.rows[0] ?? {};
               const dailyAmount = toBigInt(usage.daily_lamports);
@@ -923,6 +944,10 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
                 await recordDecision('limited', 'DAILY_WITHDRAWAL_COUNT_LIMIT_EXCEEDED');
               } else if (weeklyCount + 1 > Number(policy.max_weekly_count)) {
                 await recordDecision('limited', 'WEEKLY_WITHDRAWAL_COUNT_LIMIT_EXCEEDED');
+              } else if (resumeAllowed) {
+                // The original quota reservation remains; do not double count a resumed intent.
+                decision = 'allowed';
+                reasonCode = 'AUTHORIZED_RESUMED';
               } else {
                 const consumed = await client.query(
                   `UPDATE tenant_withdrawal_approvals

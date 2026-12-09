@@ -245,3 +245,14 @@ test('reconciliation event write failure rolls back ledger and idempotency compl
   assert.equal(h.clientCalls.some((x) => x.query === 'COMMIT'), false);
   assert.equal(h.calls.some((x) => x.query.includes('UPDATE withdrawal_reconciliation_cursors') && x.query.includes('last_id = $2')), false);
 });
+
+test('expired pending Authority review is failed only with a pre-signer CAS and never asks Rust to sign or recover',async()=>{
+  const h=harness({row:candidate({tenant_id:'1',transaction_signature:null,workflow_stage:'awaiting_authority'})});
+  let calls=0;
+  const service=createWithdrawalReconciliationService({db:h.db,rpc:h.rpc,network:'devnet',remoteWalletCustody:{async execute(){calls++;throw new Error('must not call Rust');}}});
+  const result=await service.scan();
+  assert.equal(result.checked,1);assert.equal(calls,0);
+  const update=h.clientCalls.find(x=>x.query.includes("workflow_stage='authority_review_expired'"));
+  assert.ok(update);assert.match(update.query,/workflow_stage='awaiting_authority'/);assert.match(update.query,/NOT EXISTS/);
+  assert.equal(h.clientCalls.some(x=>x.query==='COMMIT'),true);
+});

@@ -18,12 +18,17 @@ export default function WithdrawalsPage() {
   const { t } = useI18n();
   const [status, setStatus] = useState('all');
 
+  const authorityReview = useQuery({
+    queryKey: ['authority-review-url'],
+    queryFn: () => api.get<{ url: string | null }>('/authority-review')
+  });
   const withdrawals = useQuery({
     queryKey: ['withdrawals', status],
     queryFn: () => api.get<ListResponse<WithdrawalRecord>>('/withdrawals', {
       limit: 200,
       status: status === 'all' ? undefined : status
-    })
+    }),
+    refetchInterval: 10000
   });
 
   const columns: Column<WithdrawalRecord>[] = [
@@ -41,12 +46,21 @@ export default function WithdrawalsPage() {
       ) : <span className="text-slate-500">—</span>;
     } },
     { key: 'status', header: t('common.status'), render: (row) => <StatusBadge status={row.status} /> },
+    { key: 'phase', header: 'Signing stage', render: (row) => <div className="space-y-1">
+      <StatusBadge status={row.workflowStage === 'reserved' && row.status !== 'processing' ? row.status : row.workflowStage ?? row.status} />
+      {row.lastErrorCode ? <p className="text-xs text-rose-300">{row.lastErrorCode}</p> : null}
+      <details className="text-xs text-slate-400"><summary className="cursor-pointer">Stage history</summary>
+        {(row.workflowHistory ?? []).map((event, index) => <p key={index}>{formatDateTime(event.at)}: {event.stage} ({event.status}) {event.errorCode ?? ''}</p>)}
+      </details>
+    </div> },
     { key: 'created', header: t('common.created'), render: (row) => <span className="text-[11px] text-slate-500">{formatDateTime(row.createdAt)}</span> }
   ];
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('withdrawals.title')} subtitle={t('withdrawals.subtitle')} />
+      <PageHeader title={t('withdrawals.title')} subtitle={t('withdrawals.subtitle')}
+        actions={authorityReview.data?.url ? <a className="btn-primary" href={authorityReview.data.url} target="_blank" rel="noopener noreferrer">Independent Authority review</a> : undefined} />
+      <p className="text-sm text-slate-400">Awaiting authority means no signature has been requested from Rust. The designated second administrator reviews requests in the independent panel. After approval, resume with the same withdrawal idempotency key. Reconciliation required means the signer outcome must be recovered before any new send.</p>
       <DataTable
         columns={columns}
         rows={withdrawals.data?.items ?? []}
