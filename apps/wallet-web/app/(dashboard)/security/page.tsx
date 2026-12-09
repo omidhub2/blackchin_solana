@@ -104,9 +104,29 @@ export default function SecurityPage() {
   });
   const childWallets = useQuery({
     queryKey: ['tenant-child-wallets', tenantId],
-    queryFn: () => api.get<{ type: string; items: ChildWallet[] }>('/wallets', { type: 'child', tenantId }),
+    queryFn: async () => {
+      const items: ChildWallet[] = [];
+      const limit = 200;
+      for (let offset = 0; ; offset += limit) {
+        const page = await api.get<ListResponse<ChildWallet>>('/wallets', { type: 'child', tenantId, limit, offset });
+        items.push(...page.items);
+        if (page.items.length < limit) break;
+      }
+      return { items };
+    },
     enabled: Boolean(tenantId)
   });
+  const destinationIdentity = (address: string, walletNetwork: string) => {
+    if (!childWallets.isSuccess) return t(childWallets.isError ? 'security.walletIdentityFailed' : 'common.loading');
+    const child = childWallets.data.items.find((wallet) => wallet.publicKey === address.trim() && wallet.network === walletNetwork);
+    return child
+      ? `HD #${child.hdWalletId}${child.parentLabel ? ` · ${child.parentLabel}` : ''} · Child ${child.accountIndex}`
+      : t('security.independentWallet');
+  };
+  const defaultDestinationLabel = destinationAddress.trim()
+    ? `${destinationIdentity(destinationAddress, network)} · ${destinationAddress.trim().slice(0, 8)}`.slice(0, 100)
+    : '';
+
   const approvals = useQuery({
     queryKey: ['tenant-withdrawal-approvals', tenantId],
     queryFn: () => api.get<ListResponse<WithdrawalApproval>>(`/tenants/${tenantId}/withdrawal-approvals`),
@@ -215,7 +235,7 @@ export default function SecurityPage() {
   });
   const addDestination = useMutation({
     mutationFn: () => api.post<{ destination: WithdrawalDestination }>(`/tenants/${tenantId}/withdrawal-destinations`, {
-      network, destinationPublicKey: destinationAddress, label: destinationLabel || undefined
+      network, destinationPublicKey: destinationAddress.trim(), label: destinationLabel.trim() || defaultDestinationLabel
     }),
     onSuccess: async () => {
       setDestinationAddress('');
@@ -564,10 +584,13 @@ export default function SecurityPage() {
               <input className={inputClass} value={destinationAddress} onChange={(event) => setDestinationAddress(event.target.value)} placeholder="Solana public key" />
             </Field>
             <Field label={t('security.destinationLabel')}>
-              <input className={inputClass} value={destinationLabel} onChange={(event) => setDestinationLabel(event.target.value)} maxLength={100} />
+              <input className={inputClass} value={destinationLabel || defaultDestinationLabel} onChange={(event) => setDestinationLabel(event.target.value)} maxLength={100} />
             </Field>
           </div>
-          <button type="button" className="btn-primary" disabled={addDestination.isPending || !destinationAddress.trim()} onClick={() => addDestination.mutate()}>
+          <Field label={t('security.walletAssociation')} hint={t('security.walletAssociationHint')}>
+            <output className="field-input block w-full" aria-live="polite">{destinationAddress.trim() ? destinationIdentity(destinationAddress, network) : t('security.enterDestination')}</output>
+          </Field>
+          <button type="button" className="btn-primary" disabled={addDestination.isPending || !destinationAddress.trim() || !childWallets.isSuccess} onClick={() => addDestination.mutate()}>
             {addDestination.isPending ? t('common.loading') : t('security.addDestination')}
           </button>
           <p className="text-xs text-slate-500">{t('security.secondApprover')}</p>
@@ -578,6 +601,7 @@ export default function SecurityPage() {
                 <div className="min-w-0">
                   <p className="text-sm text-slate-200">{destination.label || destination.destinationPublicKey.slice(0, 8) + '…'} <span className="text-xs text-slate-500">· {destination.network}</span></p>
                   <p className="mono truncate text-xs text-slate-500">{destination.destinationPublicKey}</p>
+                  <p className="text-xs text-slate-400">{destinationIdentity(destination.destinationPublicKey, destination.network)}</p>
                   {destination.approvedBy ? <p className="text-[11px] text-slate-500">Approved by {destination.approvedBy}</p> : null}
                 </div>
                 <div className="flex items-center gap-2">
