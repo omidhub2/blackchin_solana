@@ -16,7 +16,7 @@ DECLARE
 BEGIN
     IF requested_tenant_id IS NULL
        OR requested_credential_id IS NULL
-       OR require_approval_scope IS NULL THEN
+       OR require_approval_scope IS DISTINCT FROM TRUE THEN
         RETURN FALSE;
     END IF;
 
