@@ -5,8 +5,8 @@
  * This serializes spending-limit checks per tenant and prevents concurrent
  * requests from exceeding configured daily/weekly limits.
  *
- * Approval records are issued only by the trusted platform control plane.
- * Partner API credentials can consume an approval, but cannot create one.
+ * Approval records are bound to the authenticated tenant credential and exact
+ * request. Creation verifies the signed tenant context and required credential scopes.
  */
 import crypto from 'node:crypto';
 
@@ -708,6 +708,22 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
         throw error;
       }
 
+      // Tenant requests use a signed-context guard. Dashboard requests keep
+      // their control-plane credential lookup and need no tenant context.
+      const credentialSource = input.requireApprovalScope === true
+        ? `SELECT $1::bigint, $2::bigint, $3, $4, $5, $6, $7, 'SOL',
+                  $8::numeric, 'approved', $9, $10, $11::timestamptz
+             WHERE private.can_issue_tenant_withdrawal_approval($1, $2, $12)`
+        : `SELECT c.tenant_id, c.id, $3, $4, $5, $6, $7, 'SOL',
+                  $8::numeric, 'approved', $9, $10, $11::timestamptz
+             FROM tenant_api_credentials c
+             INNER JOIN tenants t ON t.id = c.tenant_id
+            WHERE c.tenant_id = $1 AND c.id = $2
+              AND c.status = 'active' AND c.revoked_at IS NULL
+              AND (c.expires_at IS NULL OR c.expires_at > statement_timestamp())
+              AND t.status = 'active'
+              AND c.scopes @> ARRAY['withdrawals:submit']::text[]
+              AND $12::boolean = FALSE`;
       let result;
       try {
         result = await db.query(
@@ -716,16 +732,9 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
            wallet_public_key, destination_public_key, network, asset,
            amount_lamports, status, issuer, issuer_event_id, expires_at
          )
-         SELECT c.tenant_id, c.id, $3, $4, $5, $6, $7, 'SOL',
-                $8::numeric, 'approved', $9, $10, $11
-           FROM tenant_api_credentials c
-           INNER JOIN tenants t ON t.id = c.tenant_id
-          WHERE c.tenant_id = $1 AND c.id = $2
-            AND c.status = 'active' AND t.status = 'active'
-            AND c.scopes @> ARRAY['withdrawals:submit']::text[]
-            AND ($12::boolean = FALSE OR c.scopes @> ARRAY['withdrawals:approve']::text[])
-            AND $11 > clock_timestamp()
-            AND $11 <= clock_timestamp() + INTERVAL '15 minutes'
+         ${credentialSource}
+              AND $11::timestamptz > clock_timestamp()
+              AND $11::timestamptz <= clock_timestamp() + INTERVAL '15 minutes'
          ON CONFLICT (issuer, issuer_event_id) DO NOTHING
          RETURNING tenant_id, credential_id, approval_reference, request_hash,
                    wallet_public_key, destination_public_key, network, asset,

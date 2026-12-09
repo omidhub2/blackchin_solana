@@ -226,7 +226,8 @@ test('destination activation requires a different second approver', async () => 
   assert.deepEqual(paramsSeen, ['42', '9', 'checker@example.com']);
 });
 
-test('approval issuance is bound to an active destination, active tenant wallet and submit credential', async () => {
+for (const partner of [false, true]) {
+test(`approval issuance uses the correct credential boundary: partner=${partner}`, async () => {
   const calls = [];
   const db = {
     async connect() { throw new Error('transaction not needed in this test'); },
@@ -271,14 +272,24 @@ test('approval issuance is bound to an active destination, active tenant wallet 
     walletPublicKey: SENDER, destinationPublicKey: RECIPIENT,
     amountLamports: '100000000', network: 'devnet',
     expiresAt: new Date(Date.now() + 60_000),
-    issuer: 'dashboard:admin@example.com'
+    issuer: partner ? 'tenant_credential:7' : 'dashboard:admin@example.com',
+    requireApprovalScope: partner
   });
 
   assert.equal(approval.tenantId, '42');
   assert.equal(approval.status, 'approved');
   assert.equal(calls.length, 5);
-  assert.match(calls[4].query, /c\.scopes @> ARRAY\['withdrawals:submit'\]::text\[\]/);
+  if (partner) {
+    assert.match(calls[4].query, /private.can_issue_tenant_withdrawal_approval/);
+    assert.doesNotMatch(calls[4].query, /FROM tenant_api_credentials/);
+  } else {
+    assert.match(calls[4].query, /FROM tenant_api_credentials/);
+    assert.match(calls[4].query, /c.revoked_at IS NULL/);
+    assert.match(calls[4].query, /c.expires_at > statement_timestamp\(\)/);
+  }
+  assert.equal(calls[4].params[11], partner);
 });
+}
 
 
 test('partner approval issuance replays the same approval for the same issuer idempotency key', async () => {
