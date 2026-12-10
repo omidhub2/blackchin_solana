@@ -68,7 +68,7 @@ async function isRegisteredCollection(db, tenantId, source, destination, network
   return result.rowCount===1;
 }
 
-export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {}) {
+export function createTenantWithdrawalPolicyService({ db, log = () => {}, walwelCustomer = false } = {}) {
   if (!db || typeof db.connect !== 'function') {
     throw new TypeError('A PostgreSQL database pool is required');
   }
@@ -694,7 +694,7 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
           LIMIT 1`,
         [tenantId, input.network, input.destinationPublicKey]
       );
-      if (destination.rowCount !== 1 && !await isRegisteredCollection(db,tenantId,input.walletPublicKey,input.destinationPublicKey,input.network)) {
+      if (destination.rowCount !== 1 && !walwelCustomer && !await isRegisteredCollection(db,tenantId,input.walletPublicKey,input.destinationPublicKey,input.network)) {
         const error = new Error('Withdrawal destination must be approved and active before an approval can be issued');
         error.statusCode = 409;
         error.code = 'WITHDRAWAL_DESTINATION_NOT_ACTIVE';
@@ -876,7 +876,7 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {} } = {})
             [tenantId, network, toPublicKey]
           );
 
-          if (destinationResult.rowCount !== 1 && !await isRegisteredCollection(client,tenantId,fromPublicKey,toPublicKey,network)) {
+          if (destinationResult.rowCount !== 1 && !walwelCustomer && !await isRegisteredCollection(client,tenantId,fromPublicKey,toPublicKey,network)) {
             await recordDecision('denied', 'DESTINATION_NOT_ALLOWLISTED');
           } else {
             const approvalResult = await client.query(
