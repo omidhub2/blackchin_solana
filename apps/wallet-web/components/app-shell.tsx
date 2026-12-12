@@ -142,6 +142,7 @@ function Topbar({ onOpenMenu, user, onLogout }: {
 }) {
   const { t, locale, setLocale } = useI18n();
   const { status } = useRealtime();
+  const network=useQuery({queryKey:['network'],queryFn:()=>api.get<{network:string}>('/network'),refetchInterval:60000});
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
@@ -153,7 +154,7 @@ function Topbar({ onOpenMenu, user, onLogout }: {
           </button>
           <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 sm:flex">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            {t('network.cluster')}: <span className="text-slate-200">devnet</span>
+            {t('network.cluster')}: <span className="text-slate-200">{network.data?.network ?? '...'}</span>
           </div>
         </div>
 

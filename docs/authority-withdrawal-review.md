@@ -1,94 +1,111 @@
-# Independent withdrawal approval, collection policy and signing evidence
+# Unified dashboard approval and signing evidence
 
-The wallet API cannot insert independent signing approvals. The review service
-runs under `blackchin-authority-review`, with its own password hashes, TOTP
-secrets, sessions and peer PostgreSQL role. Its HTTPS origin must differ from
-the operator dashboard (the example uses port 8443). Do not proxy it through
-the wallet API, share its credential files, or grant its role to API roles.
+The existing dashboard accounts, passwords and Authenticator enrollment are
+reused. Operators sign in once at the usual HTTPS dashboard. **Independent
+approvals** lists signing requests on that dashboard; only the designated
+second administrator sees decision controls. That same administrator manages
+wallet policies, lifecycle actions, tenant status, API credentials and sweeper
+settings. Direct forged HTTP requests receive 403 as well.
+
+Destination registration and requesting reactivation remain available to the
+first administrator: activation must be performed by a different administrator.
+Reactivation returns a destination to pending and never approves it.
+
+## Identity and Authority boundary
+
+A separate loopback service runs as `blackchin-authority-review` on port 3002.
+Nginx routes only `/api/v1/dashboard/auth/` and
+`/api/v1/dashboard/independent-approvals/` directly to it. The core API never
+proxies approval decisions or writes Authority grants.
+
+During controlled offline migration, the existing password hashes and MFA
+seeds move to the local private identity database. Seeds are decrypted only
+inside the root bootstrap and re-encrypted with a fresh key unavailable to the
+core API. Existing password hashes are preserved. The API-readable original
+credential fields become provider markers, and all old sessions are revoked.
+No new human accounts, passwords, QR codes or Authenticator enrollments are
+created. Operators sign in again after activation.
+
+Canonical sessions also live in private storage. A dedicated random transport
+token lets the core API **validate** opaque sessions over `/internal/session`;
+it cannot create them. The main database reader role can read only public
+account metadata from a view. It cannot read password hashes, MFA envelopes or
+legacy sessions. Account disablement and role/email mismatches invalidate
+access immediately. Login and review decisions consume the same private TOTP
+counter atomically, preventing cross-flow replay. The private health check
+verifies actual private enrollment and both active administrators.
+
+This boundary does not protect against VPS root access or compromise of a
+user's authenticated browser. Keep all backend ports bound to loopback and
+retain the existing HTTPS and service isolation.
 
 ## Deployment on the existing VPS
 
-1. Apply application migration **0026** to `blackchin_mainnet_v2` as the
-   migrator; existing migrations must not be edited. This adds workflow
-   columns and a stage history trigger. Old ambiguous rows remain processing.
-2. Create the OS user `blackchin-authority-review` with no shell and no home.
-   Apply `nitro/signer-server/authority-review-schema.sql` **once** to the local
-   `blackchin_authority_mainnet` as its owner. It creates the peer database
-   role and grants only review-specific privileges. This is not a Neon schema.
-3. Run `sudo python3 scripts/configure-authority-reviewers.py` on the VPS.
-   Each of the two administrators enters their own new password and scans
-   their own Authenticator QR. The script verifies enrollment and refuses to
-   overwrite an existing reviewer file. These credentials differ from the
-   existing wallet dashboard accounts; matching usernames are fine.
-   The first account has the `viewer` role. Only the second account has
-   `second_approver`. For an existing reviewer file, designate the existing
-   second manager without changing passwords or MFA:
+Build the reviewed **core-only** branch on Linux with
+`scripts/build-production-release.sh`. Verify the artifact SHA-256 and embedded
+`DEPLOYED_COMMIT`, extract as root under the existing production releases
+folder, and give service users read/traverse access. The logical installation
+remains `/opt/blackchin-production/current`; previous releases are preserved
+for rollback. Do not activate the older separate-login release `672acbc`.
 
-   ```sh
-   sudo node scripts/designate-second-approver.mjs ADMIN2_USERNAME
-   ```
+The existing host prerequisites are the prepared local review and collection
+schemas, signer public-registry column grants, the reviewer OS user and its
+mode-0600 peer database configuration, and Authority's private public-registry
+configuration. The API role must still have no access to encrypted signer
+roots or signer results. Vault and its keys remain unchanged.
 
-   Restart `blackchin-authority-review` after this change to invalidate old
-   sessions and enforce the new role assignment.
-4. Make `/etc/blackchin-authority-review` owned by
-   `blackchin-authority-review:blackchin-authority-review`, mode 0700, and its
-   files mode 0600. Create `database.json` in it:
+From the verified root-owned new release:
 
-   ```json
-   {"host":"/var/run/postgresql","database":"blackchin_authority_mainnet","user":"blackchin-authority-review"}
-   ```
+```bash
+sudo python3 scripts/deploy-unified-core.py
+sudo python3 scripts/deploy-unified-core.py --activate
+```
 
-   Create `review.env` in the same directory:
+The first command checks prerequisites without stopping services. Activation
+asks for the **existing second administrator's email** and a hidden one-time
+**direct migrator URL** targeting `blackchin_mainnet_v2` with
+`sslmode=verify-full`. The runtime API URL uses a restricted control role and
+cannot perform this privileged credential migration. The migrator URL is not
+stored in runtime configuration or printed. Never paste it into chat.
 
-   ```env
-   AUTHORITY_REVIEW_DATABASE_CONFIG_FILE=/etc/blackchin-authority-review/database.json
-   AUTHORITY_REVIEW_USERS_FILE=/etc/blackchin-authority-review/users.json
-   AUTHORITY_REVIEW_ORIGIN=https://91.239.211.189:8443
-   ```
+Activation creates a root-only backup under
+`/var/backups/blackchin/unified-dashboard-identity`, stops wallet services,
+resolves the known old unsigned reservation only after proving no signer
+intent exists, applies migrations 0026/0027, transfers identity storage, and
+installs the private service, Nginx locations and systemd drop-ins. It creates
+the web cache with the actual `blackchin-web` account ownership. Authority's
+ExecStart points to the same new core release. Vault stays running.
 
-5. Install the supplied systemd review service. Copy the Nginx example as a
-   new enabled site, check `nginx -t`, and permit HTTPS port 8443 in the host
-   and provider firewall. Keep API, signer, database and review port 3002 private.
-6. Add `AUTHORITY_REVIEW_ENABLED=true` to the existing **Authority service's**
-   environment. Add
-   `AUTHORITY_REVIEW_PUBLIC_URL=https://91.239.211.189:8443/authority-review/`
-   to `/etc/blackchin-production/api.env`. The queue defaults to a maximum
-   fee of 5000 lamports. It never interprets zero as unlimited.
-7. Deploy the release (ensure directories are traversable by service users
-   and `.next/cache` exists), then restart Authority, API and web in a
-   scheduled maintenance window. Start/enable the review service. Authority
-   must execute this release's `scripts/authority-server.mjs`; inspect its
-   existing ExecStart because older installations use `/opt/blackchin/app`.
-   Do not leave Authority running old code while enabling the queue.
-8. Apply `nitro/signer-server/authority-collection-schema.sql` to the local
-   Authority database **before starting this release's Authority**. It adds
-   grant-mode separation and administrator-chosen expiry evidence. Then apply
-   `nitro/signer-server/authority-public-registry.sql` in the local signer
-   database. The Authority role receives only selected public identity and
-   lifecycle columns; it must still be denied `envelope`, signer responses,
-   intent writes and lifecycle writes. Create a mode-0600 config readable only
-   by the Authority user at `/etc/blackchin-authority/public-registry.json`:
+It starts and verifies private identity, signer, Authority, API and dashboard,
+runs authenticated Mainnet preflight including private identity checks, tests
+HTTPS and rejects public access to the internal bridge. No transaction is
+signed or broadcast by deployment. Use a persistent `tmux` terminal for this
+interactive maintenance step so an SSH interruption does not interrupt it.
 
-   ```json
-   {"host":"/var/run/postgresql","database":"blackchin_signer_mainnet","user":"blackchin-authority"}
-   ```
+If activation fails, the script stops new services, restores original
+credentials with replay counters preserved and old sessions revoked, restores
+Nginx/drop-ins and the prior release, then restarts the original services.
+If restoration itself fails, services stay stopped for inspection. Backups,
+new private keys, additive migration history and financial audit evidence are
+preserved. **Do not rerun bootstrap or delete private keys to bypass an error.**
+The script refuses existing rollout state; inspect and recover first.
 
-   Add `AUTHORITY_WALLET_REGISTRY_CONFIG_FILE` pointing to that file to the
-   Authority service environment. An unavailable or unconfigured registry
-   cannot exempt any transfer. Collection grants are always checked again
-   against the registry, including replay of an existing grant.
-9. Set `DASHBOARD_SECOND_APPROVER_EMAIL` in the API env to the existing second
-   administrator's exact dashboard email (`ah.babaie@gmail.com` on the current
-   deployment). Only that active admin account sees destination activation
-   and dashboard withdrawal-approval controls. The backend enforces the same
-   rule, so direct HTTP requests by other administrators are also forbidden.
-   The independent panel separately requires its designated `second_approver`
-   account, password and MFA. Register destinations using the first admin;
-   the existing different-creator rule still applies to destination activation.
-10. Verify Mainnet preflight and normal API readiness, both reviewer logins,
-   denial of decisions by the viewer, selected expiry bounds, and persisted reviewer audit.
-   Receiving a request or approving it is not evidence of a chain transaction.
+For manual offline credential restoration, stop all wallet services and invoke
+`scripts/restore-dashboard-identities.mjs` as root with the one-time migrator
+URL in `REVIEW_SETUP_MIGRATOR_URL`. Restore the previous Nginx/drop-ins and
+release before restarting. Never restore credentials while either identity
+provider is serving requests.
 
+## Validation
+
+Run `npm run test:authority-review`, the dashboard/withdrawal/deposit/migration
+regression tests, and the dashboard typecheck/build. The browser contract test
+`node apps/wallet-web/test/unified-approvals.browser.mjs` uses a local production
+build on port 3101 and intercepted API fixtures: it sends no real withdrawal.
+It checks first/second administrator visibility, CSRF and expiry submission,
+Mainnet labeling, and mobile overflow. It uses Microsoft Edge on Windows.
+Migration 0027 must first be exercised on an isolated database branch; do not
+rewrite checksums of existing migrations.
 
 ## Transfers exempt from second-administrator approval
 
@@ -130,8 +147,8 @@ identity. The API returns `requiresAuthorityApproval: true`, with
 
 Open **Independent approvals** from the dashboard menu. The list contains
 withdrawals awaiting independent approval. Only the designated second
-administrator can approve or reject in the independent panel, with their own
-password and MFA. Other accounts can view requests but have no decision
+administrator can approve or reject on this dashboard page, using a fresh
+code from the same Authenticator used for dashboard login. Other accounts can view requests but have no decision
 controls, and forged HTTP decisions receive 403.
 
 The second administrator chooses the signing permission's expiration directly

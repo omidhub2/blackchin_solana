@@ -21,6 +21,7 @@ import { createWithdrawalReconciliationService } from './withdrawals/withdrawal-
 import { createTransactionService } from './transactions/transaction-history.service.js';
 import { standaloneWalletService } from './wallet/standalone-wallet.service.js';
 import { createDashboardAuthService } from './dashboard/dashboard-auth.service.js';
+import {createUnifiedDashboardAuth} from '../infrastructure/security/unified-dashboard-auth-client.js';
 import { createDashboardService } from './dashboard/dashboard.service.js';
 import { createHotWalletService } from './hot-wallets/hot-wallet.service.js';
 import { createWebhookEndpointService } from './webhooks/webhook-endpoint.service.js';
@@ -55,7 +56,7 @@ export function createServices(overrides = {}) {
     network: deps.network,
     log: deps.log ?? (() => {})
   });
-  const dashboardAuth = createDashboardAuthService({
+  const dashboardAuth = process.env.DASHBOARD_AUTH_MODE==='unified' ? createUnifiedDashboardAuth() : createDashboardAuthService({
     db: deps.db, cipher,
     log: deps.log ?? (() => {})
   });

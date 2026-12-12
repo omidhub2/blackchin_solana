@@ -324,7 +324,7 @@ export default function SecurityPage() {
           <button
             type="button"
             className="btn-secondary !border-rose-500/20 !px-3 !py-1.5 text-xs !text-rose-300"
-            disabled={deletePolicy.isPending}
+            disabled={!canSecondApprove || deletePolicy.isPending}
             onClick={() => {
               if (window.confirm(`Delete the withdrawal policy for ${row.tenantName}? Pending approvals will be revoked and withdrawals will remain blocked.`)) {
                 deletePolicy.mutate(row.tenantId);
@@ -416,7 +416,7 @@ export default function SecurityPage() {
             <button
               type="submit"
               className="btn-primary w-full"
-              disabled={createTenantMutation.isPending || !newTenantCode.trim() || !newTenantName.trim()}
+              disabled={!canSecondApprove || createTenantMutation.isPending || !newTenantCode.trim() || !newTenantName.trim()}
             >
               {createTenantMutation.isPending ? t('common.loading') : 'Create tenant'}
             </button>
@@ -435,7 +435,7 @@ export default function SecurityPage() {
                   <button
                     type="button"
                     className="btn-secondary !px-3 !py-1.5 text-xs"
-                    disabled={tenantStatusMutation.isPending}
+                    disabled={!canSecondApprove || tenantStatusMutation.isPending}
                     onClick={() => tenantStatusMutation.mutate({ id: tenant.id, status: 'active' })}
                   >
                     Activate
@@ -444,7 +444,7 @@ export default function SecurityPage() {
                   <button
                     type="button"
                     className="btn-secondary !px-3 !py-1.5 text-xs"
-                    disabled={tenantStatusMutation.isPending}
+                    disabled={!canSecondApprove || tenantStatusMutation.isPending}
                     onClick={() => tenantStatusMutation.mutate({ id: tenant.id, status: 'suspended' })}
                   >
                     Suspend
@@ -528,7 +528,7 @@ export default function SecurityPage() {
                   <button
                     type="button"
                     className="btn-primary"
-                    disabled={configure.isPending || updatePolicy.isPending}
+                    disabled={!canSecondApprove || configure.isPending || updatePolicy.isPending}
                     onClick={() => editingPolicyTenantId === tenantId ? updatePolicy.mutate() : configure.mutate()}
                   >
                     {configure.isPending || updatePolicy.isPending
@@ -547,11 +547,11 @@ export default function SecurityPage() {
               <>
                 <div className="flex flex-wrap items-center gap-2">
                   {policy.data.emergencyFrozen ? (
-                    <button type="button" className="btn-secondary" disabled={unfreeze.isPending || !policy.data.enabled} onClick={() => unfreeze.mutate()}>
+                    <button type="button" className="btn-secondary" disabled={!canSecondApprove || unfreeze.isPending || !policy.data.enabled} onClick={() => unfreeze.mutate()}>
                       {unfreeze.isPending ? t('common.loading') : t('security.unfreeze')}
                     </button>
                   ) : (
-                    <button type="button" className="btn-secondary" disabled={freeze.isPending || !freezeReason.trim()} onClick={() => freeze.mutate()}>
+                    <button type="button" className="btn-secondary" disabled={!canSecondApprove || freeze.isPending || !freezeReason.trim()} onClick={() => freeze.mutate()}>
                       {freeze.isPending ? t('common.loading') : t('security.freeze')}
                     </button>
                   )}
@@ -621,7 +621,7 @@ export default function SecurityPage() {
                       {t('security.reactivateDestination')}
                     </button>
                   ) : null}
-                  {destination.status !== 'revoked' ? (
+                  {canSecondApprove && destination.status !== 'revoked' ? (
                     <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" disabled={revokeDestination.isPending} onClick={() => revokeDestination.mutate(destination.id)}>
                       {t('security.revoke')}
                     </button>
@@ -702,7 +702,7 @@ export default function SecurityPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <StatusBadge status={approval.status} />
-                  {approval.status === 'approved' ? (
+                  {canSecondApprove && approval.status === 'approved' ? (
                     <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" disabled={revokeApproval.isPending} onClick={() => revokeApproval.mutate(approval.approvalReference)}>
                       {t('security.revokeApproval')}
                     </button>

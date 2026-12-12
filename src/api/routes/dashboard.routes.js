@@ -230,7 +230,7 @@ export async function dashboardRoutes(app) {
   }));
 
   app.post('/tenants', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantCode', 'displayName']);
@@ -261,7 +261,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.put('/tenants/:tenantId/status', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['status']);
@@ -299,7 +299,7 @@ export async function dashboardRoutes(app) {
   );
 
   app.put('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [
@@ -334,7 +334,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.patch('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [
@@ -369,7 +369,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.delete('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     return services(request).tenantWithdrawalPolicy.deletePolicy({
       tenantId: parseTenantId(request.params.tenantId),
@@ -378,7 +378,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-policy/freeze', {
-    preHandler: [authHook, operatorGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['reason']);
@@ -396,7 +396,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-policy/unfreeze', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);
@@ -482,7 +482,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-destinations/:destinationId/revoke', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);
@@ -506,7 +506,7 @@ export async function dashboardRoutes(app) {
   }));
 
   app.post('/tenants/:tenantId/withdrawal-approvals/:approvalReference/revoke', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);
@@ -585,7 +585,7 @@ export async function dashboardRoutes(app) {
   // Operational mutations
   // -------------------------------------------------------------------------
 
-  app.post('/hot-wallets', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/hot-wallets', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId', 'publicKey', 'label', 'maxSingleLamports']);
     const wallet = await services(request).hotWallets.register({
@@ -608,7 +608,7 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send({ wallet });
   });
 
-  app.post('/tenants/:tenantId/hd-wallets', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/tenants/:tenantId/hd-wallets', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['label', 'ownerId']);
     const result = await services(request).tenantWallets.createHdWallet({
@@ -624,7 +624,7 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send(result);
   });
 
-  app.post('/tenants/:tenantId/hd-wallets/:id/provision', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/tenants/:tenantId/hd-wallets/:id/provision', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['recoverExisting']);
     if (body.recoverExisting !== undefined && typeof body.recoverExisting !== 'boolean') throw badRequest('recoverExisting must be boolean');
@@ -635,7 +635,7 @@ export async function dashboardRoutes(app) {
     return result;
   });
 
-  app.post('/tenants/:tenantId/hd-wallets/:id/accounts', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/tenants/:tenantId/hd-wallets/:id/accounts', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['count']);
     const count = body.count === undefined
@@ -649,7 +649,7 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send(result);
   });
 
-  app.patch('/tenants/:tenantId/hd-wallets/:id', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request) => {
+  app.patch('/tenants/:tenantId/hd-wallets/:id', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['status', 'approvalReference']);
     return services(request).tenantWallets.updateStatus(
@@ -660,7 +660,7 @@ export async function dashboardRoutes(app) {
     );
   });
 
-  app.post('/hot-wallets/:publicKey/freeze', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request) => {
+  app.post('/hot-wallets/:publicKey/freeze', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId', 'reason']);
     const wallet = await services(request).hotWallets.freeze(
@@ -678,7 +678,7 @@ export async function dashboardRoutes(app) {
     return { wallet };
   });
 
-  app.post('/hot-wallets/:publicKey/unfreeze', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request) => {
+  app.post('/hot-wallets/:publicKey/unfreeze', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId']);
     const wallet = await services(request).hotWallets.unfreeze(
@@ -749,7 +749,7 @@ export async function dashboardRoutes(app) {
     return { event };
   });
 
-  app.post('/tenants/:tenantId/credentials', { preHandler: [authHook, adminGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/tenants/:tenantId/credentials', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['scopes', 'expiresAt']);
     if (!Array.isArray(body.scopes) || body.scopes.length === 0) {
@@ -777,7 +777,7 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send(result);
   });
 
-  app.post('/credentials/:credentialId/revoke', { preHandler: [authHook, adminGuard, mutationLimiter] }, async (request) => {
+  app.post('/credentials/:credentialId/revoke', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId']);
     const credential = await revokeApiCredential(
@@ -814,7 +814,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.put('/sweeper/policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [
@@ -863,7 +863,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/sweeper/plan', {
-    preHandler: [authHook, operatorGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId', 'sourcePublicKey']);

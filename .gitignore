@@ -35,3 +35,6 @@ nitro/signer-server/target/
 
 apps/wallet-web/test-artifacts/
 dist/
+
+# Python deployment helpers
+__pycache__/
