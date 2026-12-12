@@ -1,3 +1,4 @@
+process.env.DASHBOARD_SECOND_APPROVER_EMAIL='admin@example.com';
 process.env.API_ACCESS_KEY = process.env.API_ACCESS_KEY || 'k'.repeat(40);
 
 import test from 'node:test';
