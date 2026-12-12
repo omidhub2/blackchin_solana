@@ -100,7 +100,7 @@ provider is serving requests.
 
 Run `npm run test:authority-review`, the dashboard/withdrawal/deposit/migration
 regression tests, and the dashboard typecheck/build. The browser contract test
-`node apps/wallet-web/test/unified-approvals.browser.mjs` uses a local production
+`node apps/wallet-web/scripts/check-unified-approvals.mjs` uses a local production
 build on port 3101 and intercepted API fixtures: it sends no real withdrawal.
 It checks first/second administrator visibility, CSRF and expiry submission,
 Mainnet labeling, and mobile overflow. It uses Microsoft Edge on Windows.

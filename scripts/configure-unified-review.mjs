@@ -39,7 +39,7 @@ async function setup(){
   const gid=Number(execFileSync('id',['-g','blackchin-authority-review'],{encoding:'utf8'}).trim());
   const apiGid=Number(execFileSync('id',['-g','blackchin'],{encoding:'utf8'}).trim());
   await mkdir(root,{recursive:true,mode:0o700});await chown(root,uid,gid);await chmod(root,0o700);
-  const db=new pg.Client({connectionString:owner.toString(),connectionTimeoutMillis:10000});
+  const db=new pg.Client({connectionString:owner.toString(),connectionTimeoutMillis:10000,statement_timeout:15000,lock_timeout:5000});
   try{
     await db.connect();
     const users=(await db.query('SELECT id::text,email,display_name,role,status,password_hash,totp_envelope,totp_last_step FROM dashboard_users ORDER BY id')).rows;

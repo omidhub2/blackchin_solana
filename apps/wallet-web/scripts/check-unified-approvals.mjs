@@ -1,7 +1,7 @@
 // Production-build UI contract test; all API traffic is intercepted with fixtures.
 import {chromium,expect} from '@playwright/test';
 import {mkdir} from 'node:fs/promises';
-const browser=await chromium.launch({headless:true,channel:'msedge'});
+const browser=await chromium.launch({headless:true,channel:process.platform==='win32'?'msedge':undefined});
 const base=process.env.DASHBOARD_TEST_URL??'http://127.0.0.1:3101';
 const contextData={tenantId:'1',publicKey:'E65AeeGhoAuyPnSD1Sz5tjWT89XKTm48EH7LRbo1kSv6',toPublicKey:'6N3sh6C7Pn1fojxzwfCR9n8woecQ1rYUvSNA9LJ2wnot',lamports:100000,network:'mainnet-beta',operation:'sign'};
 await mkdir(new URL('../test-artifacts/',import.meta.url),{recursive:true});

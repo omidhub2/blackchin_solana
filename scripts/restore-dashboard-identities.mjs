@@ -16,7 +16,7 @@ const owner=new URL(process.env.REVIEW_SETUP_MIGRATOR_URL);
 if(owner.pathname!=='/blackchin_mainnet_v2'||owner.hostname!==source.hostname||owner.searchParams.get('sslmode')!=='verify-full'||decodeURIComponent(owner.username)!=='blackchin_mainnet_migrator')throw new Error('Exact Mainnet v2 owner required');
 const table=execFileSync('runuser',['-u','postgres','--','psql','-X','-A','-t','-v','ON_ERROR_STOP=1','-d','blackchin_authority_mainnet','-c',"SELECT to_regclass('public.dashboard_identity_users')"],{encoding:'utf8'}).trim();
 const steps=table?JSON.parse(execFileSync('runuser',['-u','postgres','--','psql','-X','-A','-t','-v','ON_ERROR_STOP=1','-d','blackchin_authority_mainnet','-c',"SELECT coalesce(json_object_agg(id,totp_last_step),'{}'::json) FROM dashboard_identity_users"],{encoding:'utf8'})):{};
-const db=new pg.Client({connectionString:owner.toString(),connectionTimeoutMillis:10000});
+const db=new pg.Client({connectionString:owner.toString(),connectionTimeoutMillis:10000,statement_timeout:15000,lock_timeout:5000});
 try{
  await db.connect();await db.query('BEGIN');await db.query('LOCK TABLE dashboard_users IN ACCESS EXCLUSIVE MODE');
  for(const user of backup.users)await db.query(`UPDATE dashboard_users SET password_hash=$2,totp_envelope=$3::jsonb,totp_last_step=$4 WHERE id=$1 AND password_hash='unified-identity-managed'`,[user.id,user.password_hash,user.totp_envelope,Math.max(Number(user.totp_last_step??-1),Number(steps[user.id]??-1))]);
