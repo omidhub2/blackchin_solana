@@ -233,7 +233,9 @@ export async function dashboardRoutes(app) {
     preHandler: [authHook, adminGuard, mutationLimiter]
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
-    rejectUnknownKeys(body, ['tenantCode', 'displayName']);
+    rejectUnknownKeys(body, ['tenantCode', 'displayName', 'purpose']);
+    const purpose=requireString(body.purpose??'partner','purpose',{min:1,max:20});
+    if(!['partner','walwel'].includes(purpose))throw badRequest('purpose must be partner or walwel');
     const tenantCode = requireString(body.tenantCode, 'tenantCode', {
       min: 2, max: 64, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/
     });
@@ -241,7 +243,8 @@ export async function dashboardRoutes(app) {
 
     let tenant;
     try {
-      tenant = await createTenant(db(), { tenantCode, displayName });
+      tenant = await createTenant(db(), { tenantCode, displayName,
+        metadata:purpose==='walwel'?{application:'walwel'}:{} });
     } catch (error) {
       throw mapUniqueViolation(error, 'A tenant with this code already exists', 'TENANT_CODE_CONFLICT');
     }

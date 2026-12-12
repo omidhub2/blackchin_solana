@@ -85,7 +85,12 @@ not available. No services or live database were changed during implementation.
    encrypted backup process. Core requires migrations **0001–0026** with the
    recorded checksums. Apply pending migrations using the real migrator for
    `blackchin_mainnet_v2`; never reset checksum history or point to the old DB.
-3. Create a **new dedicated Walwel tenant**, with server-controlled metadata
+3. In the operator dashboard, open **Security ? Tenant registry**, choose
+   **Application type ? Walwel customer wallet**, and create the dedicated
+   tenant. Activate it and manage its withdrawal limits/freeze in the same
+   Security page; credentials are managed in **API credentials**. This sets
+   server-controlled `application=walwel` metadata without terminal SQL.
+   Alternatively, create a **new dedicated Walwel tenant**, with server-controlled metadata
    `{"application":"walwel"}`, and a server-only credential with
    `wallets:read`, `wallets:write`, `addresses:write`, `hot-wallets:manage`,
    `withdrawals:read`, `withdrawals:estimate`, `withdrawals:approve`,
