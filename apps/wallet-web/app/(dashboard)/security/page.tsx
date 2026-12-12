@@ -327,7 +327,7 @@ export default function SecurityPage() {
           <button
             type="button"
             className="btn-secondary !border-rose-500/20 !px-3 !py-1.5 text-xs !text-rose-300"
-            disabled={deletePolicy.isPending}
+            disabled={!canSecondApprove || deletePolicy.isPending}
             onClick={() => {
               if (window.confirm(`Delete the withdrawal policy for ${row.tenantName}? Pending approvals will be revoked and withdrawals will remain blocked.`)) {
                 deletePolicy.mutate(row.tenantId);
@@ -538,7 +538,7 @@ export default function SecurityPage() {
                   <button
                     type="button"
                     className="btn-primary"
-                    disabled={configure.isPending || updatePolicy.isPending}
+                    disabled={!canSecondApprove || configure.isPending || updatePolicy.isPending}
                     onClick={() => editingPolicyTenantId === tenantId ? updatePolicy.mutate() : configure.mutate()}
                   >
                     {configure.isPending || updatePolicy.isPending
@@ -557,11 +557,11 @@ export default function SecurityPage() {
               <>
                 <div className="flex flex-wrap items-center gap-2">
                   {policy.data.emergencyFrozen ? (
-                    <button type="button" className="btn-secondary" disabled={unfreeze.isPending || !policy.data.enabled} onClick={() => unfreeze.mutate()}>
+                    <button type="button" className="btn-secondary" disabled={!canSecondApprove || unfreeze.isPending || !policy.data.enabled} onClick={() => unfreeze.mutate()}>
                       {unfreeze.isPending ? t('common.loading') : t('security.unfreeze')}
                     </button>
                   ) : (
-                    <button type="button" className="btn-secondary" disabled={freeze.isPending || !freezeReason.trim()} onClick={() => freeze.mutate()}>
+                    <button type="button" className="btn-secondary" disabled={!canSecondApprove || freeze.isPending || !freezeReason.trim()} onClick={() => freeze.mutate()}>
                       {freeze.isPending ? t('common.loading') : t('security.freeze')}
                     </button>
                   )}

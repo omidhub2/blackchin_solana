@@ -302,7 +302,7 @@ export async function dashboardRoutes(app) {
   );
 
   app.put('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [
@@ -337,7 +337,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.patch('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [
@@ -372,7 +372,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.delete('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     return services(request).tenantWithdrawalPolicy.deletePolicy({
       tenantId: parseTenantId(request.params.tenantId),
@@ -381,7 +381,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-policy/freeze', {
-    preHandler: [authHook, operatorGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['reason']);
@@ -399,7 +399,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-policy/unfreeze', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);

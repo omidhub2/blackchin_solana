@@ -6,7 +6,15 @@ secrets, sessions and peer PostgreSQL role. Its HTTPS origin must differ from
 the operator dashboard (the example uses port 8443). Do not proxy it through
 the wallet API, share its credential files, or grant its role to API roles.
 
-## Deployment on the existing VPS
+## Rollout status
+
+Deployment is paused while the Authority review login is integrated with the
+existing dashboard administrator identities. Do not enroll duplicate reviewer
+accounts or activate the older separate-login package. Withdrawal-policy writes
+now require the designated second dashboard administrator; unified reviewer
+authentication is still pending.
+
+## Previous separate-login deployment procedure (not the current rollout)
 
 1. Apply application migration **0026** to `blackchin_mainnet_v2` as the
    migrator; existing migrations must not be edited. This adds workflow
