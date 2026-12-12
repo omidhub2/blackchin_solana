@@ -526,7 +526,7 @@ try {
     metrics,
     tenantPool,
     tenantContextSigner,
-    createTenantServices: (tenantDb) => createTenantRequestServices(services, tenantDb)
+    createTenantServices: (tenantDb,tenant,request) => createTenantRequestServices(services, tenantDb,tenant,request)
   });
   await server.listen({ host, port });
   if (sweeperWorker) await sweeperWorker.start();

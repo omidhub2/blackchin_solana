@@ -15,6 +15,7 @@ test('dashboard hides capability from the first admin and rejects forged direct 
       verifyCsrf(){return true;}
     },
     tenantWithdrawalPolicy:{
+      async unfreeze(input){calls.push(input);return {tenantId:input.tenantId,emergencyFrozen:false};},
       async activateDestination(input){calls.push(input);return {id:'1',tenantId:'1',network:'devnet',destinationPublicKey:'11111111111111111111111111111111'};},
       async issueApproval(input){calls.push(input);return {tenantId:'1',credentialId:'1',approvalReference:input.approvalReference};}
     }
@@ -26,6 +27,13 @@ test('dashboard hides capability from the first admin and rejects forged direct 
       const headers={cookie:'bc_dashboard_session='+token,'x-csrf-token':'test-csrf'};
       const session=await app.inject({method:'GET',url:'/api/v1/dashboard/auth/session',headers});
       assert.equal(session.json().canSecondApprove,token==='second');
+      if(token==='first')for(const [method,path] of [['PUT',''],['PATCH',''],['DELETE',''],['POST','/freeze'],['POST','/unfreeze']]){
+        const denied=await app.inject({method,url:'/api/v1/dashboard/tenants/1/withdrawal-policy'+path,headers,...(method==='DELETE'?{}:{payload:{}})});
+        assert.equal(denied.statusCode,403,denied.body);
+      }
+      const unfrozen=await app.inject({method:'POST',url:'/api/v1/dashboard/tenants/1/withdrawal-policy/unfreeze',headers,payload:{}});
+      assert.equal(unfrozen.statusCode,token==='second'?200:403,unfrozen.body);
+
       const activated=await app.inject({method:'POST',url:'/api/v1/dashboard/tenants/1/withdrawal-destinations/1/activate',headers,payload:{}});
       assert.equal(activated.statusCode,token==='second'?200:403,activated.body);
       const approval=await app.inject({method:'POST',url:'/api/v1/dashboard/tenants/1/withdrawal-approvals',headers,payload:{
@@ -34,9 +42,9 @@ test('dashboard hides capability from the first admin and rejects forged direct 
       }});
       assert.equal(approval.statusCode,token==='second'?201:403,approval.body);
     }
-    assert.equal(calls.length,2);
-    assert.equal(calls[0].approvedBy,'admin2@example.com');
-    assert.equal(calls[1].issuer,'dashboard:admin2@example.com');
+    assert.equal(calls.length,3);
+    assert.equal(calls[1].approvedBy,'admin2@example.com');
+    assert.equal(calls[2].issuer,'dashboard:admin2@example.com');
   }finally{
     await app.close();
     if(previous===undefined)delete process.env.DASHBOARD_SECOND_APPROVER_EMAIL;else process.env.DASHBOARD_SECOND_APPROVER_EMAIL=previous;

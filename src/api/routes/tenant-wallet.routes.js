@@ -59,6 +59,29 @@ export async function tenantWalletRoutes(app) {
   const services = (request) => appServices(request).tenantWallets;
   const tenantId = (request) => request.tenant.id;
 
+  app.get('/identity',{preHandler:requireTenantScope('wallets:read')},async request=>({
+    tenantId:String(request.tenant.id),code:request.tenant.code,purpose:request.tenant.purpose,
+    network:appServices(request).deps.network,
+    remoteCustody:Boolean(appServices(request).deps.remoteWalletCustody)
+  }));
+
+  // Public metadata only. Walwel uses a stable owner operation ID to recover
+  // a root-create response without issuing a second non-idempotent create.
+  app.get('/hd-wallets', {preHandler:requireTenantScope('wallets:read')},async request=>{
+    const owner=requireString(request.query.ownerId,'ownerId',{min:1,max:64,pattern:/^[A-Za-z0-9._:-]+$/});
+    const result=await appServices(request).deps.db.query(`SELECT id,label,owner_id,network,status,next_account_index
+      FROM hd_wallets WHERE tenant_id=$1 AND owner_id=$2 ORDER BY id LIMIT 20`,[tenantId(request),owner]);
+    return {items:result.rows.map(row=>({id:String(row.id),label:row.label,ownerId:row.owner_id,network:row.network,status:row.status,nextAccountIndex:Number(row.next_account_index)}))};
+  });
+  app.get('/wallets/:publicKey/activity', {preHandler:requireTenantScope('transactions:read')},async request=>{
+    const address=requirePublicKey(request.params.publicKey,'publicKey');
+    const result=await appServices(request).deps.db.query(`SELECT signature,direction,amount_lamports,fee_lamports,
+      counterparty,network,status,commitment,block_time,created_at FROM blockchain_transactions
+      WHERE tenant_id=$1 AND wallet_public_key=$2 ORDER BY created_at DESC LIMIT $3`,
+      [tenantId(request),address,parseListLimit(request.query.limit,30,100)]);
+    return {items:result.rows.map(row=>({...row,amountLamports:String(row.amount_lamports),feeLamports:row.fee_lamports===null?null:String(row.fee_lamports),blockTime:row.block_time,createdAt:row.created_at}))};
+  });
+
   app.post('/hd-wallets', {
     preHandler: [requireTenantScope('wallets:write'), createLimiter]
   }, async (request, reply) => {

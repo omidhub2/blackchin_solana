@@ -1,3 +1,4 @@
+import { createConfiguredRemoteSigning } from '../infrastructure/security/configured-remote-signing.js';
 /**
  * Composition root: wires repositories, security primitives and services.
  *
@@ -112,7 +113,8 @@ export function createServices(overrides = {}) {
 
   const tenantWithdrawalPolicy = createTenantWithdrawalPolicyService({
     db: deps.db,
-    log: deps.log ?? (() => {})
+    log: deps.log ?? (() => {}),
+    walwelCustomer: deps.walwelCustomer===true
   });
 
   return Object.freeze({
@@ -147,7 +149,7 @@ export function createServices(overrides = {}) {
  * Build a request-local service graph whose database dependency is the
  * signed tenant-scoped facade. Never pass the control-plane pool here.
  */
-export function createTenantRequestServices(baseServices, tenantDb) {
+export function createTenantRequestServices(baseServices, tenantDb, tenant = null, request = null) {
   if (!baseServices?.deps || !tenantDb ||
       typeof tenantDb.query !== 'function' || typeof tenantDb.connect !== 'function') {
     throw new TypeError('Base services and a signed tenant database are required');
@@ -155,6 +157,8 @@ export function createTenantRequestServices(baseServices, tenantDb) {
 
   return createServices({
     ...baseServices.deps,
+    ...(process.env.WALLET_SIGNING_MODE==='remote' && tenant?.purpose==='walwel' && request?.headers?.['x-walwel-proof'] && String(tenant?.id)===process.env.WALWEL_TENANT_ID
+      ? {...createConfiguredRemoteSigning(process.env,{walwelProof:request.headers['x-walwel-proof']}),walwelCustomer:true}:{}),
     db: tenantDb,
     pool: tenantDb
   });

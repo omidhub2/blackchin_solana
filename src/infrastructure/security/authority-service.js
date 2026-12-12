@@ -41,14 +41,16 @@ async function checkTransfer(context, rpc, maxFee, genesis) {
 /** Manual approvals are written by the designated independent reviewer.
  * Collection-only approvals additionally require trusted signer-registry proof.
  * The API supplies only a reference and public request context. */
-export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now(), network = 'devnet', env = process.env, reviewEnabled = false, reviewMaxFeeLamports = 5000, collectionPolicy = null }) {
+export function createIndependentAuthority({ db, privateKey, rpc, now = () => Date.now(), network = 'devnet', env = process.env, reviewEnabled = false, reviewMaxFeeLamports = 5000, collectionPolicy = null, walwelProofCodec = null, walwelOnly = false }) {
   const genesis = assertCustodyNetwork(network, env);
   if (collectionPolicy !== null && typeof collectionPolicy !== 'function') throw new TypeError('Invalid collection policy');
   if (privateKey?.asymmetricKeyType !== 'ed25519') throw new TypeError('An Ed25519 authority key is required');
+  if(walwelOnly&&!walwelProofCodec)throw new TypeError('A dedicated Walwel proof verifier is required');
   const verificationKey = createPublicKey(privateKey);
   return async function authorize({ approvalReference, context }) {
     if (typeof approvalReference !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(approvalReference)) deny();
     const requestedIdentity = identity(context, network);
+    if(walwelOnly&&context.tenantId!==walwelProofCodec.tenantId)deny();
     const hash = createHash('sha256').update(requestedIdentity).update('\n').update(context.message ?? '').digest('hex');
     const client = await db.connect();
     try {
@@ -58,6 +60,39 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
         FROM signer_authority_approvals WHERE reference=$1 AND enabled
         AND expires_at > clock_timestamp() FOR UPDATE`, [approvalReference]);
       let row = found.rows[0];
+      let walwelVerified=walwelProofCodec?.verify(context.walwelProof,context,approvalReference)===true;
+      if(context.walwelProof!==undefined&&!walwelVerified)deny();
+      // Reconciliation recovers only a previously authorized exact message.
+      // A lookup capability cannot sign or broadcast a new transfer.
+      if(!walwelVerified&&context.operation==='lookup-intent'&&context.tenantId===walwelProofCodec?.tenantId&&context.network===walwelProofCodec.network){
+        validateTransfer(context);
+        const recoveryReference='withdrawal-recovery:'+createHash('sha256').update(`${context.tenantId}:${context.intentId}`).digest('hex');
+        if(approvalReference!==recoveryReference)deny();
+        const prior=(await client.query(`SELECT context,request_hash,capability FROM signer_authority_approvals
+          WHERE authorization_mode='walwel' AND enabled AND context->>'operation'='sign'
+          AND context->>'tenantId'=$1 AND context->>'intentId'=$2`,[context.tenantId,context.intentId])).rows;
+        const original={...context,operation:'sign'};
+        const originalHash=createHash('sha256').update(identity(original,network)).update('\n').update(context.message).digest('hex');
+        walwelVerified=prior.some(previous=>{
+          try{const capability=previous.capability,payload=Buffer.from(capability.payload,'base64');
+            const grant=JSON.parse(payload.toString('utf8'));
+            return previous.request_hash===originalHash&&identity(previous.context,network)===identity(original,network)&&
+              verify(null,payload,verificationKey,Buffer.from(capability.signature,'base64'))&&
+              identity(grant,network)===identity(original,network)&&grant.message===context.message;
+          }catch{return false;}
+        });
+        if(!walwelVerified)deny();
+      }
+      if(row?.authorization_mode==='walwel'&&!walwelVerified)deny();
+      if(walwelOnly&&!walwelVerified)deny();
+      if(!row&&walwelVerified){
+        const approved=Object.fromEntries(FIELDS.filter(field=>context[field]!==undefined).map(field=>[field,context[field]]));
+        await client.query('SELECT public.prepare_walwel_approval($1,$2::jsonb)',[approvalReference,JSON.stringify(approved)]);
+        found=await client.query(`SELECT context,max_fee_lamports,expires_at,request_hash,capability,authorization_mode
+          FROM signer_authority_approvals WHERE reference=$1 AND enabled AND expires_at>clock_timestamp() FOR UPDATE`,[approvalReference]);
+        row=found.rows[0];
+        if(!row)deny();
+      }
       let collectionVerified = false;
       if (!row && reviewEnabled && context.operation === 'sign' && collectionPolicy) {
         validateTransfer(context);
@@ -86,7 +121,7 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
           await client.query('COMMIT');
           return row.capability;
         }
-        if (!['derive','set-root-status','set-child-status'].includes(context.operation)) deny();
+        if (!['derive','set-root-status','set-child-status'].includes(context.operation)&&!(walwelVerified&&context.operation==='lookup-intent')) deny();
       }
       if (context.operation === 'sign') {
         if (context.active !== undefined) deny();
@@ -111,7 +146,7 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
         ...(['sign', 'lookup-intent'].includes(context.operation) ? { message: context.message } : {}) }));
       const capability = { payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') };
       const updated = await client.query(`UPDATE signer_authority_approvals SET request_hash=$2, capability=$3::jsonb
-        WHERE reference=$1 AND (request_hash IS NULL OR (request_hash=$2 AND context->>'operation' IN ('derive','set-root-status','set-child-status')))`, [approvalReference, hash, JSON.stringify(capability)]);
+        WHERE reference=$1 AND (request_hash IS NULL OR (request_hash=$2 AND (context->>'operation' IN ('derive','set-root-status','set-child-status') OR (authorization_mode='walwel' AND context->>'operation'='lookup-intent'))))`, [approvalReference, hash, JSON.stringify(capability)]);
       if (updated.rowCount !== 1) deny();
       await client.query('COMMIT');
       return capability;

@@ -43,6 +43,7 @@ export default function SecurityPage() {
   const [viewingPolicy, setViewingPolicy] = useState<PolicyRecord | null>(null);
   const [newTenantCode, setNewTenantCode] = useState('');
   const [newTenantName, setNewTenantName] = useState('');
+  const [newTenantPurpose,setNewTenantPurpose]=useState<'partner'|'walwel'>('partner');
   const [enabled, setEnabled] = useState(false);
   const [maxSingleLamports, setMaxSingleLamports] = useState('');
   const [maxDailyLamports, setMaxDailyLamports] = useState('');
@@ -72,11 +73,13 @@ export default function SecurityPage() {
   const createTenantMutation = useMutation({
     mutationFn: () => api.post<{ tenant: TenantRecord }>('/tenants', {
       tenantCode: newTenantCode.trim(),
-      displayName: newTenantName.trim()
+      displayName: newTenantName.trim(),
+      purpose:newTenantPurpose
     }),
     onSuccess: async ({ tenant }) => {
       setNewTenantCode('');
       setNewTenantName('');
+      setNewTenantPurpose('partner');
       setTenantId(tenant.id);
       await queryClient.invalidateQueries({ queryKey: ['tenants'] });
       await queryClient.invalidateQueries({ queryKey: ['security'] });
@@ -324,7 +327,7 @@ export default function SecurityPage() {
           <button
             type="button"
             className="btn-secondary !border-rose-500/20 !px-3 !py-1.5 text-xs !text-rose-300"
-            disabled={deletePolicy.isPending}
+            disabled={!canSecondApprove || deletePolicy.isPending}
             onClick={() => {
               if (window.confirm(`Delete the withdrawal policy for ${row.tenantName}? Pending approvals will be revoked and withdrawals will remain blocked.`)) {
                 deletePolicy.mutate(row.tenantId);
@@ -384,12 +387,19 @@ export default function SecurityPage() {
       <Panel className="space-y-4 p-5">
         <div>
           <h2 className="text-sm font-semibold text-slate-200">Tenant registry</h2>
-          <p className="mt-1 text-xs text-slate-500">Create and manage partner tenants. New tenants start pending and receive no wallets, credentials or withdrawal permissions automatically.</p>
+          <p className="mt-1 text-xs text-slate-500">Create a company tenant or a dedicated Walwel customer-wallet tenant. New tenants start pending. Activate the tenant, then configure its withdrawal policy below. API credentials are managed under API credentials.</p>
         </div>
-        <form className="grid gap-3 md:grid-cols-[1fr_1fr_auto]" onSubmit={(event) => {
+        <form className="grid gap-3 md:grid-cols-[1fr_1fr_1fr_auto]" onSubmit={(event) => {
           event.preventDefault();
           createTenantMutation.mutate();
         }}>
+          <Field label="Application type">
+            <select className={selectClass} value={newTenantPurpose}
+              onChange={event=>setNewTenantPurpose(event.target.value as 'partner'|'walwel')}>
+              <option value="partner">Partner / company</option>
+              <option value="walwel">Walwel customer wallet</option>
+            </select>
+          </Field>
           <Field label="Tenant code">
             <input
               className={inputClass}
@@ -528,7 +538,7 @@ export default function SecurityPage() {
                   <button
                     type="button"
                     className="btn-primary"
-                    disabled={configure.isPending || updatePolicy.isPending}
+                    disabled={!canSecondApprove || configure.isPending || updatePolicy.isPending}
                     onClick={() => editingPolicyTenantId === tenantId ? updatePolicy.mutate() : configure.mutate()}
                   >
                     {configure.isPending || updatePolicy.isPending
@@ -547,11 +557,11 @@ export default function SecurityPage() {
               <>
                 <div className="flex flex-wrap items-center gap-2">
                   {policy.data.emergencyFrozen ? (
-                    <button type="button" className="btn-secondary" disabled={unfreeze.isPending || !policy.data.enabled} onClick={() => unfreeze.mutate()}>
+                    <button type="button" className="btn-secondary" disabled={!canSecondApprove || unfreeze.isPending || !policy.data.enabled} onClick={() => unfreeze.mutate()}>
                       {unfreeze.isPending ? t('common.loading') : t('security.unfreeze')}
                     </button>
                   ) : (
-                    <button type="button" className="btn-secondary" disabled={freeze.isPending || !freezeReason.trim()} onClick={() => freeze.mutate()}>
+                    <button type="button" className="btn-secondary" disabled={!canSecondApprove || freeze.isPending || !freezeReason.trim()} onClick={() => freeze.mutate()}>
                       {freeze.isPending ? t('common.loading') : t('security.freeze')}
                     </button>
                   )}
