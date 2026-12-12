@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {randomBytes,pbkdf2Sync,createHmac,createHash} from 'node:crypto';
 import {parseEnv} from 'node:util';
 import pg from 'pg';
+import {loadMigrationFiles,createMigrationPlan} from './migrate.js';
 import {createCipher,createEnvKeyProvider} from '../src/infrastructure/security/hd-envelope.js';
 const root='/etc/blackchin-authority-review';
 const backupRoot='/var/backups/blackchin/unified-dashboard-identity';
@@ -19,9 +20,9 @@ export function reencryptIdentityUsers(users,oldCipher,newCipher){
     return {...user,id:String(user.id),totp_envelope:newCipher.encrypt(seed,{aad:`dashboard_identity:${user.id}:totp:v1`})};
   });
 }
-async function setup(){
+async function setup({checkOnly=false}={}){
   if(process.getuid?.()!==0||!import.meta.dirname.startsWith('/opt/blackchin-production/releases/'))throw new Error('Verified root-owned release required');
-  for(const unit of ['blackchin-api','blackchin-web','blackchin-authority','blackchin-signer','blackchin-authority-review','blackchin-dashboard-authority-review']){
+  if(!checkOnly)for(const unit of ['blackchin-api','blackchin-web','blackchin-authority','blackchin-signer','blackchin-authority-review','blackchin-dashboard-authority-review']){
     const state=execFileSync('systemctl',['show',unit,'-p','ActiveState','--value'],{encoding:'utf8'}).trim();
     if(!['inactive','failed'].includes(state))throw new Error('Stop all wallet services before identity migration');
   }
@@ -38,7 +39,6 @@ async function setup(){
   const uid=Number(execFileSync('id',['-u','blackchin-authority-review'],{encoding:'utf8'}).trim());
   const gid=Number(execFileSync('id',['-g','blackchin-authority-review'],{encoding:'utf8'}).trim());
   const apiGid=Number(execFileSync('id',['-g','blackchin'],{encoding:'utf8'}).trim());
-  await mkdir(root,{recursive:true,mode:0o700});await chown(root,uid,gid);await chmod(root,0o700);
   const db=new pg.Client({connectionString:owner.toString(),connectionTimeoutMillis:10000,statement_timeout:15000,lock_timeout:5000});
   try{
     await db.connect();
@@ -47,6 +47,16 @@ async function setup(){
     const second=users.find(user=>user.email===email&&user.role==='admin'&&user.status==='active');
     if(!second||users.filter(user=>user.status==='active'&&user.role==='admin').length<2)throw new Error('Two existing active administrators are required');
     const privateUsers=reencryptIdentityUsers(users,oldCipher,newCipher);
+    if(checkOnly){
+      const target=(await db.query('SELECT current_user AS role,current_database() AS database')).rows[0];
+      if(target.role!=='blackchin_mainnet_migrator'||target.database!=='blackchin_mainnet_v2')throw new Error('Migrator identity mismatch');
+      createMigrationPlan(await loadMigrationFiles(),(await db.query('SELECT version,filename,checksum FROM schema_migrations')).rows);
+      const initialized=(await db.query("SELECT rolcanlogin FROM pg_roles WHERE rolname='blackchin_dashboard_review_reader'")).rows[0];
+      if(initialized?.rolcanlogin)throw new Error('Existing private identity role requires inspection');
+      console.log('Migrator target, credentials, existing administrator MFA and migration checksums verified. Services unchanged.');
+      return;
+    }
+    await mkdir(root,{recursive:true,mode:0o700});await chown(root,uid,gid);await chmod(root,0o700);
     execFileSync('/usr/bin/node',['scripts/migrate.js','up'],{stdio:'inherit',env:{...process.env,DATABASE_URL:owner.toString()}});
     const role=(await db.query("SELECT rolcanlogin FROM pg_roles WHERE rolname='blackchin_dashboard_review_reader'")).rows[0];
     if(!role||role.rolcanlogin)throw new Error('Identity service role must be uninitialized');
@@ -96,4 +106,4 @@ async function setup(){
     console.log('Existing dashboard passwords and Authenticator enrollments migrated to private identity storage. Sign in again after activation. No service started.');
   }catch(error){await db.query('ROLLBACK').catch(()=>{});throw error;}finally{await db.end();}
 }
-if(process.argv[1]&&import.meta.filename===process.argv[1])setup().catch(error=>{console.error('Unified review setup stopped:',error.code??error.message);process.exitCode=1;});
+if(process.argv[1]&&import.meta.filename===process.argv[1])setup({checkOnly:process.argv.includes('--check-only')}).catch(error=>{console.error('Unified review setup stopped:',error.code??error.message);process.exitCode=1;});

@@ -103,6 +103,7 @@ def main():
     environment = os.environ.copy()
     environment['REVIEW_SETUP_MIGRATOR_URL'] = migrator
     environment['REVIEW_SETUP_SECOND_EMAIL'] = email
+    command(['/usr/bin/node', str(release / 'scripts/configure-unified-review.mjs'), '--check-only'], cwd=release, env=environment)
     BACKUP.mkdir(mode=0o700)
     private_write(BACKUP / 'nginx.conf', nginx_before)
     private_write(BACKUP / 'previous-release', str(previous) + '\n')
@@ -151,7 +152,7 @@ def main():
             raise RuntimeError('Private identity endpoint is publicly routed')
         command(['systemctl', 'enable', 'blackchin-dashboard-authority-review'])
         print('Unified core deployment verified. Sign in with the SAME dashboard password and Authenticator. No funds sent.')
-    except Exception:
+    except BaseException:
         print('Activation failed. Stopping new services and restoring the previous release.', flush=True)
         stop_wallet_services()
         credential_backup = BACKUP / 'credentials.json'

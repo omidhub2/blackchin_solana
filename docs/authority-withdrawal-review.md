@@ -68,7 +68,11 @@ asks for the **existing second administrator's email** and a hidden one-time
 cannot perform this privileged credential migration. The migrator URL is not
 stored in runtime configuration or printed. Never paste it into chat.
 
-Activation creates a root-only backup under
+Before stopping services, activation validates the migrator connection, existing
+second administrator, MFA decryptability and migration checksums. Invalid input
+therefore leaves the current services running and can be corrected immediately.
+
+Activation then creates a root-only backup under
 `/var/backups/blackchin/unified-dashboard-identity`, stops wallet services,
 resolves the known old unsigned reservation only after proving no signer
 intent exists, applies migrations 0026/0027, transfers identity storage, and
