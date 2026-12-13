@@ -7,7 +7,7 @@ import { recordOperationalEvent } from '../../infrastructure/database/operationa
 import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
 
 export const EXPIRY_RESOLUTION_CODE = 'SIGNED_TRANSACTION_EXPIRED_NOT_FOUND';
-const MINIMUM_AGE_MS = 15 * 60_000;
+const MINIMUM_AGE_MS = 30_000;
 const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
 function verifySavedTransfer(row) {
@@ -40,7 +40,7 @@ function verifySavedTransfer(row) {
 export async function inspectExpiredSignedWithdrawal({ row, endpoints, rpc, now = () => Date.now() }) {
   if (row.network !== 'mainnet-beta' || row.operation !== 'withdrawal' || row.status !== 'processing' ||
       !['signed', 'submitted', 'reconciliation_required'].includes(row.workflow_stage)) throw new Error('WITHDRAWAL_NOT_ELIGIBLE');
-  const created = new Date(row.created_at).getTime();
+  const created = Math.max(new Date(row.created_at).getTime(), new Date(row.updated_at ?? row.created_at).getTime());
   if (!Number.isFinite(created) || now() - created < MINIMUM_AGE_MS) throw new Error('WITHDRAWAL_TOO_RECENT');
   if (!Array.isArray(endpoints) || endpoints.length !== 2) throw new Error('TWO_INDEPENDENT_ARCHIVES_REQUIRED');
   const urls = endpoints.map(value => new URL(value));
@@ -73,21 +73,22 @@ export async function inspectExpiredSignedWithdrawal({ row, endpoints, rpc, now 
       firstAvailableBlock: firstBlock, finalizedSlot: slot, finalizedBlockTime: blockTime });
   }
   return { resolution: 'expired_signed_transaction_not_found', checkedAt: new Date(now()).toISOString(),
-    originalBlockhash: saved.blockhash, messageSha256: saved.messageSha256,
+    originalBlockhash: saved.blockhash, messageSha256: saved.messageSha256, signedStateAt: new Date(created).toISOString(),
     signature: row.transaction_signature, snapshots };
 }
 
 export async function resolveExpiredSignedWithdrawal({
   db, tenantId, idempotencyKey, endpoints, rpc, apply = false, now = () => Date.now(),
-  lockWallet = tryLockWalletOperation
+  lockWallet = tryLockWalletOperation, assertOwnership = async () => {}, allowLiveApproval = false
 }) {
   if (!/^[1-9][0-9]*$/.test(String(tenantId)) || !/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) throw new Error('INVALID_TARGET');
+  await assertOwnership();
   const client = await db.connect();
   try {
     await client.query(apply ? 'BEGIN' : 'BEGIN READ ONLY');
     await client.query("SET LOCAL lock_timeout='5s'");
     const read = () => client.query(`SELECT id,tenant_id,idempotency_key,approval_reference,status,operation,workflow_stage,
-      last_error_code,network,wallet_public_key,to_public_key,amount_lamports,transaction_signature,signing_context,created_at
+      last_error_code,network,wallet_public_key,to_public_key,amount_lamports,transaction_signature,signing_context,created_at,updated_at
       FROM api_idempotency_keys WHERE tenant_id=$1 AND idempotency_key=$2 AND operation='withdrawal'`, [String(tenantId), idempotencyKey]);
     const first = (await read()).rows[0];
     if (!first) throw new Error('WITHDRAWAL_NOT_FOUND');
@@ -104,10 +105,11 @@ export async function resolveExpiredSignedWithdrawal({
     }
     const approvals = await client.query(`SELECT 1 FROM tenant_withdrawal_approvals
       WHERE tenant_id=$1 AND approval_reference=$2 AND expires_at>clock_timestamp()`, [String(tenantId), row.approval_reference]);
-    if (approvals.rowCount !== 0) throw new Error('ORIGINAL_APPROVAL_NOT_EXPIRED');
+    if (!allowLiveApproval && approvals.rowCount !== 0) throw new Error('ORIGINAL_APPROVAL_NOT_EXPIRED');
     const ledger = await client.query('SELECT 1 FROM blockchain_transactions WHERE signature=$1 LIMIT 1', [row.transaction_signature]);
     if (ledger.rowCount !== 0) throw new Error('EXISTING_LEDGER_EVIDENCE');
     const evidence = await inspectExpiredSignedWithdrawal({ row, endpoints, rpc, now });
+    await assertOwnership();
     if (apply) {
       // "unknown" accurately describes the absent chain result; details record
       // the proven expiry and terminal application resolution, not a fictitious
@@ -121,7 +123,8 @@ export async function resolveExpiredSignedWithdrawal({
       [row.id, String(tenantId), EXPIRY_RESOLUTION_CODE, row.transaction_signature]);
       if (updated.rowCount !== 1) throw new Error('WITHDRAWAL_CHANGED');
       const payload = { idempotencyKey, signature: row.transaction_signature,
-        amountLamports: String(row.amount_lamports), code: EXPIRY_RESOLUTION_CODE, resolution: evidence.resolution };
+        amountLamports: String(row.amount_lamports), status: 'failed', terminal: true, reservationReleased: true,
+        code: EXPIRY_RESOLUTION_CODE, resolution: evidence.resolution };
       await recordOperationalEvent(client, { eventType: 'withdrawal.failed', tenantId, network: row.network,
         walletPublicKey: row.wallet_public_key, payload, returnMinimal: true });
       await emitEvent(client, { eventType: 'withdrawal.failed', tenantId, network: row.network,

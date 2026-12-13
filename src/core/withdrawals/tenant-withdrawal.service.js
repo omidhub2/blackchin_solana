@@ -1,3 +1,4 @@
+import { notifyWithdrawal, withdrawalProgress } from './withdrawal-progress.js';
 import { assertRecipientFunding } from './recipient-funding.js';
 import { PreSignerFailure } from '../../infrastructure/security/remote-wallet-signer.js';
 /**
@@ -157,13 +158,41 @@ export function createTenantWithdrawalService({
   }
 
   async function failReservation(tenantId, idempotencyKey, stage = 'failed', errorCode = null) {
-    await db.query(
-      `UPDATE api_idempotency_keys
-          SET status = 'failed', workflow_stage = $3, last_error_code = $4, updated_at = NOW()
-        WHERE tenant_id = $1 AND idempotency_key = $2
-          AND status = 'processing' AND transaction_signature IS NULL`,
-      [tenantId, idempotencyKey, stage, errorCode]
-    );
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const failed = await client.query(`UPDATE api_idempotency_keys
+        SET status = 'failed', workflow_stage = $3, last_error_code = $4, updated_at = NOW()
+        WHERE tenant_id=$1 AND idempotency_key=$2 AND status='processing' AND transaction_signature IS NULL
+        RETURNING network,wallet_public_key,amount_lamports`, [tenantId,idempotencyKey,stage,errorCode]);
+      if (failed.rowCount === 1 && failed.rows[0]) {
+        const row = failed.rows[0];
+        await notifyWithdrawal(client, { tenantId, idempotencyKey, network: row.network,
+          walletPublicKey: row.wallet_public_key, amountLamports: row.amount_lamports,
+          status: 'failed', workflowStage: stage, code: errorCode });
+      }
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
+    finally { client.release(); }
+  }
+
+  async function markReconciliation(tenantId, idempotencyKey, code) {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(`UPDATE api_idempotency_keys
+        SET workflow_stage='reconciliation_required',last_error_code=$3,updated_at=now()
+        WHERE tenant_id=$1 AND idempotency_key=$2 AND status='processing'
+        RETURNING network,wallet_public_key,amount_lamports,transaction_signature`, [tenantId,idempotencyKey,code]);
+      if (result.rowCount === 1 && result.rows[0]) {
+        const row=result.rows[0];
+        await notifyWithdrawal(client,{tenantId,idempotencyKey,network:row.network,walletPublicKey:row.wallet_public_key,
+          amountLamports:row.amount_lamports,signature:row.transaction_signature,status:'processing',
+          workflowStage:'reconciliation_required',code});
+      }
+      await client.query('COMMIT');
+    } catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}
+    finally{client.release();}
   }
 
   return Object.freeze({
@@ -178,7 +207,7 @@ export function createTenantWithdrawalService({
           ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
         [tenantId, limit, offset]
       );
-      return { items: result.rows.map(mapWithdrawalRecord), limit, offset };
+      return { items: result.rows.map(row => withdrawalProgress(mapWithdrawalRecord(row))), limit, offset };
     },
 
     async get({ tenantId, idempotencyKey } = {}) {
@@ -196,7 +225,7 @@ export function createTenantWithdrawalService({
         [tenantId, idempotencyKey]
       );
       if (!result.rows[0]) throw notFound('Tenant withdrawal was not found', 'WITHDRAWAL_NOT_FOUND');
-      return mapWithdrawalRecord(result.rows[0]);
+      return withdrawalProgress(mapWithdrawalRecord(result.rows[0]));
     },
     async estimate({ tenantId, fromPublicKey, toPublicKey, amountSol }) {
       tenantId = assertTenantId(tenantId);
@@ -293,12 +322,14 @@ export function createTenantWithdrawalService({
       }, log);
 
       let signaturePersisted = false;
+      let remoteSigningStarted = false;
       let sent;
       try {
         const send = (signerOptions) => rpc.sendSolWithSigner({
             fromPublicKey, toPublicKey, amountSol,
             ...signerOptions,
             commitment,
+            onSigningStarted: async () => { remoteSigningStarted = true; },
             onSubmitted: async () => {
               await db.query(`UPDATE api_idempotency_keys SET workflow_stage='submitted',updated_at=now()
                 WHERE tenant_id=$1 AND idempotency_key=$2 AND status='processing' AND transaction_signature IS NOT NULL`,
@@ -343,6 +374,10 @@ export function createTenantWithdrawalService({
             { cipher, deploymentNetwork: network });
         }
       } catch (error) {
+        if (!signaturePersisted && remoteWalletSigner && rpc.supportsPreparationBoundary === true &&
+            !remoteSigningStarted && !(error instanceof PreSignerFailure)) {
+          error = new PreSignerFailure(error);
+        }
         if (!signaturePersisted && error instanceof PreSignerFailure) {
           if (error.code === 'AUTHORITY_APPROVAL_PENDING') {
             await db.query(`UPDATE api_idempotency_keys SET workflow_stage='awaiting_authority',last_error_code=$3,updated_at=now()
@@ -360,15 +395,13 @@ export function createTenantWithdrawalService({
         if (!signaturePersisted && !remoteWalletSigner) {
           await failReservation(tenantId, idempotencyKey);
         } else if (!signaturePersisted) {
-          await db.query(`UPDATE api_idempotency_keys SET workflow_stage='reconciliation_required',last_error_code='SIGNER_OUTCOME_UNKNOWN',updated_at=now()
-            WHERE tenant_id=$1 AND idempotency_key=$2 AND status='processing'`, [tenantId, idempotencyKey]);
+          await markReconciliation(tenantId,idempotencyKey,'SIGNER_OUTCOME_UNKNOWN');
           // The signer may have committed an intent before the socket failed.
           // Keep the wallet locked until the independently authorized result is recovered.
           error.code = 'WITHDRAWAL_RECONCILIATION_REQUIRED';
           error.statusCode = 503;
         } else {
-          await db.query(`UPDATE api_idempotency_keys SET workflow_stage='reconciliation_required',last_error_code='SIGNED_OUTCOME_UNKNOWN',updated_at=now()
-            WHERE tenant_id=$1 AND idempotency_key=$2 AND status='processing'`,[tenantId,idempotencyKey]);
+          await markReconciliation(tenantId,idempotencyKey,'SIGNED_OUTCOME_UNKNOWN');
           error.statusCode = 503;
           error.code = 'WITHDRAWAL_RECONCILIATION_REQUIRED';
           error.message = 'Tenant withdrawal signature was persisted; do not retry with a new idempotency key. Reconciliation is required.';
@@ -452,6 +485,9 @@ export function createTenantWithdrawalService({
         }
       });
 
+        await notifyWithdrawal(client, { tenantId, idempotencyKey, network,
+          walletPublicKey: fromPublicKey, amountLamports, status: 'completed',
+          signature: response.signature, confirmationStatus: response.confirmationStatus });
         await client.query('COMMIT');
       } catch (cause) {
         if (client) await client.query('ROLLBACK').catch(() => {});

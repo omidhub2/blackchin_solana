@@ -64,6 +64,7 @@ const navigation = [
     group: 'Platform',
     items: [
       { href: '/webhooks', key: 'nav.webhooks', icon: Boxes },
+      { href: '/webhook-demo', key: 'nav.webhookDemo', icon: Bell },
       { href: '/api-credentials', key: 'nav.credentials', icon: KeyRound },
       { href: '/network', key: 'nav.network', icon: Network },
       { href: '/security', key: 'nav.security', icon: ShieldCheck },

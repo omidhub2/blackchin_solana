@@ -1,13 +1,12 @@
+import { notifyWithdrawal } from './withdrawal-progress.js';
 import { createHash } from 'node:crypto';
-import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
 /**
  * Reconciles ambiguous native SOL withdrawals against finalized Solana evidence.
  *
- * Unknown, absent, or merely confirmed signatures remain processing. A
- * signature is never rebroadcast here. A processing row without a signature
- * can be failed only after the five-minute safety window: the withdrawal flow
- * persists the signed signature before its broadcast call, so no signature
- * means broadcast was not reached.
+ * Unknown or merely confirmed signatures retain their reservation. An absent
+ * signature can be closed only with independent, finalized expiry evidence.
+ * Remote pre-signer stages use conditional updates to fence late preparation;
+ * ambiguous signer invocations recover the cached result without signing again.
  */
 import { resolveWallet } from '../../infrastructure/security/wallet-signer.js';
 import { findAccountByPublicKeyForTenant, findHdWalletByIdForTenant } from '../../infrastructure/database/tenant-wallet.repository.js';
@@ -69,6 +68,7 @@ export function createWithdrawalReconciliationService({
   network,
   batchSize = DEFAULT_BATCH_SIZE,
   remoteWalletCustody = null,
+  resolveExpiredSigned = null,
   log = () => {}
 }) {
   if (!db || !rpc || typeof rpc.getSignatureStatuses !== 'function' ||
@@ -84,7 +84,7 @@ export function createWithdrawalReconciliationService({
   const metrics = {
     runs: 0, checked: 0, finalizedSuccess: 0, finalizedFailure: 0,
     pending: 0, unknown: 0, underReview: 0, safePrebroadcastFailed: 0,
-    rpcErrors: 0, lastRunAt: null, lastError: null
+    expiredSignedFailed: 0, rpcErrors: 0, lastRunAt: null, lastError: null
   };
 
   async function persistOutcome(candidate, outcome, details, apply) {
@@ -104,14 +104,20 @@ export function createWithdrawalReconciliationService({
       // Signed failures require this matching immutable evidence. Both the
       // evidence and state/ledger changes roll back if any subsequent step fails.
       if (apply) await apply(client);
-      if (['finalized_success', 'finalized_failure'].includes(outcome)) {
-        await emitEvent(client, {
-          eventType: outcome === 'finalized_success' ? 'withdrawal.confirmed' : 'withdrawal.failed',
-          tenantId: candidate.tenant_id ?? null, network,
-          walletPublicKey: candidate.wallet_public_key,
-          payload: { idempotencyKey: candidate.idempotency_key, signature: candidate.transaction_signature,
-            amountLamports: String(candidate.amount_lamports), outcome }
-        });
+      if (['finalized_success', 'finalized_failure', 'safe_prebroadcast_failed'].includes(outcome)) {
+        await notifyWithdrawal(client, { tenantId: candidate.tenant_id ?? null, network,
+          walletPublicKey: candidate.wallet_public_key, idempotencyKey: candidate.idempotency_key,
+          signature: candidate.transaction_signature, amountLamports: candidate.amount_lamports,
+          status: outcome === 'finalized_success' ? 'completed' : 'failed',
+          confirmationStatus: details.confirmationStatus ?? null,
+          code: details.code ?? (outcome === 'finalized_failure' ? 'NETWORK_TRANSACTION_FAILED' : null) });
+      } else if ((candidate.transaction_signature || outcome === 'under_review') &&
+          Date.now() - new Date(candidate.updated_at ?? candidate.created_at).getTime() >= 30_000) {
+        await notifyWithdrawal(client, { tenantId: candidate.tenant_id ?? null, network,
+          walletPublicKey: candidate.wallet_public_key, idempotencyKey: candidate.idempotency_key,
+          signature: candidate.transaction_signature, amountLamports: candidate.amount_lamports,
+          status: 'processing', workflowStage: 'reconciliation_required',
+          code: 'NETWORK_OUTCOME_PENDING', confirmationStatus: details.confirmationStatus ?? null });
       }
       await repository.advanceWithdrawalReconciliationCursor(client, network, candidate.id);
       await client.query('COMMIT');
@@ -128,7 +134,7 @@ export function createWithdrawalReconciliationService({
     if (candidate.workflow_stage === 'awaiting_authority' && !signature) {
       // This phase is written only after a proven pre-signer pending response.
       // CAS against it prevents racing a client that has claimed a resume.
-      await persistOutcome(candidate, 'safe_prebroadcast_failed', { reason: 'Authority review expired or tenant approval was revoked' }, async client => {
+      await persistOutcome(candidate, 'safe_prebroadcast_failed', { reason: 'Authority review expired or tenant approval was revoked', code: 'AUTHORITY_REVIEW_EXPIRED' }, async client => {
         const updated = await client.query(`UPDATE api_idempotency_keys SET status='failed',
           workflow_stage='authority_review_expired',last_error_code='AUTHORITY_REVIEW_EXPIRED',updated_at=now()
           WHERE id=$1 AND status='processing' AND workflow_stage='awaiting_authority' AND transaction_signature IS NULL
@@ -140,6 +146,21 @@ export function createWithdrawalReconciliationService({
       });
       metrics.safePrebroadcastFailed += 1;
       return 'safe_prebroadcast_failed';
+    }
+
+    if (!signature && remoteWalletCustody && ['reserved','authorizing'].includes(candidate.workflow_stage)) {
+      // Remote signing persists `signing` before Rust invocation. Failing this
+      // exact pre-signer stage fences any late preparation callback as well.
+      await persistOutcome(candidate,'safe_prebroadcast_failed',{
+        reason:'Preparation did not reach the persisted remote-signer boundary',code:'PRE_SIGNER_PREPARATION_EXPIRED'
+      },async client=>{
+        const result=await client.query(`UPDATE api_idempotency_keys SET status='failed',workflow_stage='preparation_failed',
+          last_error_code='PRE_SIGNER_PREPARATION_EXPIRED',updated_at=now()
+          WHERE id=$1 AND tenant_id IS NOT DISTINCT FROM $2 AND status='processing'
+            AND transaction_signature IS NULL AND workflow_stage=$3`,[candidate.id,candidate.tenant_id??null,candidate.workflow_stage]);
+        if(result.rowCount!==1)throw new Error('Pre-signer stage changed; keep reservation');
+      });
+      metrics.safePrebroadcastFailed++;return 'safe_prebroadcast_failed';
     }
 
     if (!signature && remoteWalletCustody && candidate.signing_context) {
@@ -207,6 +228,15 @@ export function createWithdrawalReconciliationService({
     }
 
     if (!status) {
+      if (resolveExpiredSigned) {
+        const resolution = await resolveExpiredSigned({ ...candidate, transaction_signature: signature }, assertCurrentOwnership);
+        if (resolution.resolved) {
+          await assertCurrentOwnership();
+          await repository.advanceWithdrawalReconciliationCursor(db, network, candidate.id);
+          metrics.expiredSignedFailed += 1;
+          return 'expired_signed_failed';
+        }
+      }
       await persistOutcome(candidate, 'unknown', {
         reason: 'Signature is not currently available from the configured RPC history'
       });
@@ -421,7 +451,7 @@ export function createWithdrawalReconciliationService({
       metrics.lastRunAt = new Date().toISOString();
       const cursor = await repository.ensureWithdrawalReconciliationCursor(db, network);
       const candidates = await repository.listWithdrawalReconciliationCandidates(
-        db, network, cursor.lastId, batchSize
+        db, network, cursor.lastId, batchSize, { remoteMode: Boolean(remoteWalletCustody) }
       );
 
       if (candidates.length === 0) {

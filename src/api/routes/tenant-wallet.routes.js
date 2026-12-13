@@ -1,3 +1,4 @@
+import { withdrawalProgress } from '../../core/withdrawals/withdrawal-progress.js';
 /**
  * Tenant-scoped Solana HD wallet API.
  *
@@ -389,7 +390,9 @@ export async function tenantWalletRoutes(app) {
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['fromPublicKey', 'toPublicKey', 'amountSol', 'approvalReference']);
-    const result = await appServices(request).tenantWithdrawals.submit({
+    const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
+    let result;
+    try { result = await appServices(request).tenantWithdrawals.submit({
       tenantId: tenantId(request),
       credentialId: request.tenant.credentialId,
       idempotencyKey: requireIdempotencyKey(request.headers['idempotency-key']),
@@ -397,8 +400,15 @@ export async function tenantWalletRoutes(app) {
       toPublicKey: requirePublicKey(body.toPublicKey, 'toPublicKey'),
       amountSol: requireSolAmount(body.amountSol),
       approvalReference: requireString(body.approvalReference, 'approvalReference', { min: 8, max: 128, pattern: /^[A-Za-z0-9._:-]+$/ })
-    });
-    return reply.code(result.workflowStage === 'awaiting_authority' ? 202 : result.replayed ? 200 : 201).send(result);
+    }); } catch (error) {
+      if (error.code !== 'WITHDRAWAL_RECONCILIATION_REQUIRED' || !appServices(request).deps.serverManagedWithdrawals) throw error;
+      // An ambiguous network result is accepted server-owned work, never a
+      // suggestion to send another payment. This lookup performs no retry.
+      result = await appServices(request).tenantWithdrawals.get({ tenantId: tenantId(request), idempotencyKey });
+      result.serverManaged = true;
+    }
+    result = withdrawalProgress(result, idempotencyKey);
+    return reply.code(!result.terminal ? 202 : result.replayed ? 200 : 201).send(result);
   });
 
   app.get('/monitoring/deposits', {

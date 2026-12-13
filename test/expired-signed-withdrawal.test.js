@@ -6,6 +6,7 @@ import { Keypair, Transaction, SystemProgram } from '@solana/web3.js';
 import { PGlite } from '@electric-sql/pglite';
 import { inspectExpiredSignedWithdrawal, resolveExpiredSignedWithdrawal, EXPIRY_RESOLUTION_CODE } from '../src/core/withdrawals/expired-signed-withdrawal.js';
 import { CUSTODY_GENESIS } from '../src/infrastructure/security/custody-network.js';
+import { createAutomaticExpiryService } from '../src/core/withdrawals/automatic-expiry.service.js';
 
 const now = Date.now();
 const endpoints = ['https://primary.example/rpc', 'https://independent.example/rpc'];
@@ -83,7 +84,7 @@ async function database(t) {
   await pg.exec(await readFile(new URL('../migrations/0026_withdrawal_signing_workflow.sql', import.meta.url), 'utf8'));
   await pg.query(`INSERT INTO api_idempotency_keys(tenant_id,idempotency_key,approval_reference,status,operation,network,
     wallet_public_key,to_public_key,amount_lamports,transaction_signature,signing_context,created_at,updated_at,workflow_stage)
-    VALUES(1,$1,$2,'processing','withdrawal','mainnet-beta',$3,$4,100000,$5,$6,$7,now(),'reconciliation_required')`,
+    VALUES(1,$1,$2,'processing','withdrawal','mainnet-beta',$3,$4,100000,$5,$6,$7,$7,'reconciliation_required')`,
   [row.idempotency_key, row.approval_reference, row.wallet_public_key, row.to_public_key, row.transaction_signature, row.signing_context, row.created_at]);
   const query = async (sql, params) => { const r = await pg.query(sql, params); return { ...r, rowCount: r.rows.length || r.affectedRows || 0 }; };
   let failAudit = false;
@@ -94,6 +95,7 @@ async function database(t) {
   // Exercise the exact old production trigger: it blocks this signed failure.
   await assert.rejects(query("UPDATE api_idempotency_keys SET status='failed'"), { code: '23514' });
   await pg.exec(await readFile(new URL('../migrations/0028_signed_withdrawal_failure_evidence.sql', import.meta.url), 'utf8'));
+  await pg.exec(await readFile(new URL('../migrations/0029_automatic_signed_expiry.sql', import.meta.url), 'utf8'));
   // New migration still rejects status changes without matching evidence.
   await assert.rejects(query("UPDATE api_idempotency_keys SET status='failed'"), { code: '23514' });
   const rpc = rpcFixture();
@@ -122,6 +124,29 @@ test('check-only leaves reservation intact; audited resolution frees it while pr
   for (const table of ['operational_events', 'webhook_outbox']) assert.equal((await f.query('SELECT * FROM ' + table)).rowCount, 1);
   assert.equal((await resolveExpiredSignedWithdrawal({ ...f.options, apply: true })).alreadyResolved, true);
   assert.equal((await f.query('SELECT * FROM withdrawal_reconciliation_events')).rowCount, 1);
+});
+
+test('automatic expiry resolves a proven expired signed intent even while its original approval is live', async t => {
+  const f = await database(t);
+  await f.query('INSERT INTO tenant_withdrawal_approvals VALUES(1,$1,$2)', [f.row.approval_reference, new Date(now + 600000)]);
+  const resolve = createAutomaticExpiryService({ db: f.options.db, endpoints, rpc: f.rpc.rpc, now: () => now });
+  const result = await resolve(f.row, async () => {});
+  assert.equal(result.resolved, true);
+  assert.equal((await f.query('SELECT status FROM api_idempotency_keys')).rows[0].status, 'failed');
+  assert.equal((await f.query('SELECT count(*)::int AS n FROM webhook_outbox')).rows[0].n, 1);
+});
+
+test('automatic expiry retains the reservation for a freshly saved signature or unavailable RPC', async t => {
+  const f = await database(t);
+  await f.query('UPDATE api_idempotency_keys SET updated_at=$1', [new Date(now - 1000)]);
+  const resolve = createAutomaticExpiryService({ db: f.options.db, endpoints, rpc: f.rpc.rpc, now: () => now });
+  assert.equal((await resolve(f.row, async () => {})).resolved, false);
+  assert.equal(f.rpc.calls.length, 0);
+  await f.query('UPDATE api_idempotency_keys SET updated_at=$1', [f.row.created_at]);
+  const unavailable = createAutomaticExpiryService({ db: f.options.db, endpoints, rpc: async () => { throw new Error('offline'); }, now: () => now });
+  assert.equal((await unavailable(f.row, async () => {})).resolved, false);
+  assert.equal((await f.query('SELECT status FROM api_idempotency_keys')).rows[0].status, 'processing');
+  assert.equal((await f.query('SELECT count(*)::int AS n FROM webhook_outbox')).rows[0].n, 0);
 });
 
 test('audit failure rolls back status, history and reconciliation evidence atomically', async t => {

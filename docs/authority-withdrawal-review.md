@@ -324,10 +324,9 @@ through the existing `lookup-intent` workflow and reconciled against RPC.
 
 ## Boundaries
 
-The panel queues and issues permissions; it never signs or submits transfers.
-Resuming requires the tenant client to post the original request; approval
-alone does not automatically send funds. Mainnet deployment and funded
-transfer verification must still be performed on the VPS. Unit and embedded
+The panel queues and issues permissions; the server continuation worker resumes
+the exact reserved request after approval. The client does not need to post it
+again. Mainnet deployment and funded transfer verification must still be performed on the VPS. Unit and embedded
 PostgreSQL tests do not establish VPS isolation, firewall or restore behavior.
 
 ### Operator resolution of an expired signed transfer
@@ -335,15 +334,16 @@ PostgreSQL tests do not establish VPS isolation, firewall or restore behavior.
 `scripts/resolve-expired-signed-withdrawal.mjs TENANT KEY --check-only` is read-only.
 `--resolve-expired` rechecks the evidence and atomically closes only the exact
 processing reservation as failed with `SIGNED_TRANSACTION_EXPIRED_NOT_FOUND`.
-This is an operator action; ordinary reconciliation still does not infer failure
-from an absent signature alone.
+The operator command remains available; automatic reconciliation uses the same
+evidence checks. An absent signature alone never proves failure.
 
 The resolver verifies the saved signature against the exact native transfer,
 excludes durable-nonce and multi-instruction messages, requires an expired tenant
 approval and no existing ledger record, and checks two distinct HTTPS RPC hosts
 for canonical Mainnet identity, full history, no confirmed/finalized transaction,
 no signature status, and an invalid original blockhash. Both finalized chain
-heads must be at least 15 minutes past the request's creation. Unavailable,
+heads must be at least 30 seconds past the later of creation and the last saved
+signed-state update. This age is eligibility, not a forced unlock deadline. Unavailable,
 stale or incomplete evidence stops resolution.
 
 Apply locks the source wallet and original row, then saves the terminal status,
@@ -370,3 +370,56 @@ to the API. Failure stops rather than bypassing a database trigger.
 The dashboard event stream now ends during Fastify preClose, so an open SSE
 connection cannot indefinitely block shutdown of the updated API. A live HTTP
 stream shutdown test covers this lifecycle.
+
+### Automatic results and verified webhook demo
+
+Migration 0029 permits automatic signed-expiry resolution with the same immutable
+evidence even while the original tenant approval is still live. The signature
+and message remain unchanged and the failed key cannot authorize a replacement
+transfer. Two independent HTTPS RPC origins must both prove the original
+blockhash invalid and the signature absent from their complete histories.
+Use `WITHDRAWAL_SECONDARY_RPC_URL` to select the second archive; the default is
+`https://api.mainnet-beta.solana.com`. An unavailable or incomplete archive keeps
+the reservation pending, with a status notification. There is no rebroadcast.
+
+The combined continuation/reconciliation worker checks at most every five
+seconds. Remote preparation still in `reserved` or `authorizing` after 30 seconds
+is closed using a conditional update that prevents a late signer invocation.
+An ambiguous Rust call uses a read-only `lookup-intent` capability, bound to the
+exact previously approved message and verified stored Authority signature. This
+recovery cannot sign another message and needs no new financial approval.
+
+With server-managed execution, a submitted but uncertain transfer returns HTTP
+202 with `statusUrl`, `terminal:false`, `reservationReleased:false`, and
+`nextCheckAfterSeconds:5`. GET of that URL is read-only. Terminal outcomes return
+`terminal:true` and `reservationReleased:true`. A pending result may last longer
+than 30 seconds if the network cannot establish a safe outcome. Clients must not
+submit a new key to retry an uncertain transfer.
+
+`withdrawal.confirmed`, `withdrawal.failed`, and pending `transaction.under_review`
+notifications are saved in the outbox in the same transaction as their associated
+state change. Reconciliation notification IDs are deterministic for deduplication.
+Delivery is at least once; receivers must deduplicate by event ID.
+
+On the existing unified VPS, run the root helper
+`scripts/apply-automatic-withdrawals.py ARTIFACT COMMIT SHA256`. It verifies the
+artifact, permits only pending migrations 0028/0029 using the root-only migrator
+file, installs the separate receiver identity, and updates the existing services.
+It registers the tenant-1 demonstration endpoint
+`https://91.239.211.189/webhooks/demo/withdrawals`, generates/reuses its signing
+secret without displaying it, and tests actual signed HTTPS delivery through
+the normal outbox worker. It submits no new payment. Previously authorized work
+continues after activation. Close old dashboard tabs for the first update from
+a release predating the SSE shutdown fix.
+
+The receiver binds only to loopback port 3044; Nginx exposes POST delivery only.
+It verifies HMAC/timestamp, saves and fsyncs private receipts, and deduplicates
+across restarts. Reading receipts requires a distinct bearer token and is exposed
+to the browser only through authenticated dashboard routes. The receiver has no
+database or signer credentials. At `/webhook-demo`, click **Enable browser
+notifications**, then **Send test notification**. Browser alerts require permission
+and an open page; saved receipts remain available after closing the page.
+
+The current delivery worker selects one active endpoint per tenant/event. Disable
+the demo endpoint when switching tenant 1 to a company's receiver; this demo does
+not add delivery fan-out or background Web Push.

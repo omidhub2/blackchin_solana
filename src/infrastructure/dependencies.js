@@ -17,6 +17,7 @@ import { getDefaultCipher } from './security/hd-envelope.js';
  * adapter implementation instead of duplicating chain logic.
  */
 export const solanaRpc = Object.freeze({
+  supportsPreparationBoundary: true,
   network: solanaNetwork,
   commitment: defaultCommitment,
   // Wallet existence and tenant ownership are checked by the balance service

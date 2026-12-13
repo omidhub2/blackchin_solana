@@ -1,3 +1,6 @@
+import { readDemoReceipts } from '../../infrastructure/webhooks/demo-reader.js';
+import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
+import { randomUUID } from 'node:crypto';
 import { isSecondApprover, requireSecondApprover } from '../middleware/second-approver.js';
 /**
  * Platform operations dashboard API.
@@ -900,6 +903,16 @@ export async function dashboardRoutes(app) {
   // -------------------------------------------------------------------------
   // Server-Sent Events stream (durable replay + heartbeat)
   // -------------------------------------------------------------------------
+
+  app.get('/webhook-demo/receipts', { preHandler: authHook }, async () => readDemoReceipts());
+  app.post('/webhook-demo/test', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (_request, reply) => {
+    const eventId = randomUUID();
+    await emitEvent(db(), { eventId, eventType: 'transaction.under_review', tenantId: '1',
+      network: app.services.deps.network, returnMinimal: true,
+      payload: { demo: true, eventType: 'transaction.under_review', status: 'test',
+        message: 'Webhook notification test. No payment was requested or sent.' } });
+    return reply.code(202).send({ accepted: true, eventId });
+  });
 
   app.get('/stream', { preHandler: authHook }, async (request, reply) => {
     const dashboard = services(request).dashboard;

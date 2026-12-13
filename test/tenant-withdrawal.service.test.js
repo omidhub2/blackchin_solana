@@ -7,6 +7,25 @@ import { hashTenantWithdrawalRequest } from '../src/core/withdrawals/tenant-with
 const SENDER = '11111111111111111111111111111111';
 const RECIPIENT = 'Stake11111111111111111111111111111111111111';
 
+test('trusted preparation failure releases only before the signer invocation boundary', async () => {
+  for (const started of [false, true]) {
+    const db = walletDb(); let signerCalls = 0;
+    const service = createTenantWithdrawalService({ db, network: 'devnet', cipher: {},
+      tenantWithdrawalPolicy: { async authorize() { return true; } },
+      remoteWalletSigner: { forWallet() { return async () => { signerCalls++; }; } },
+      rpc: { supportsPreparationBoundary: true,
+        getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }),
+        async estimateTransfer() { return {}; },
+        async sendSolWithSigner(options) { if (started) await options.onSigningStarted(); throw new Error('RPC preparation failed'); }
+      } });
+    await assert.rejects(service.submit({ tenantId: '42', credentialId: '1', idempotencyKey: 'tenant-withdrawal-boundary-001',
+      fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1', approvalReference: 'partner-approval-boundary' }));
+    assert.equal(signerCalls, 0);
+    assert.equal(db.calls.some(x => x.query.includes("SET status = 'failed'")), !started);
+    assert.equal(db.calls.some(x => x.query.includes("workflow_stage='reconciliation_required'")), started);
+  }
+});
+
 function walletDb({ account = true, parent = true, activeSweep = false } = {}) {
   const calls = [];
   const db = {

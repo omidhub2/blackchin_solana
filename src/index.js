@@ -506,7 +506,7 @@ try {
       pool,
       network: scannerNetwork,
       scope: 'withdrawal-reconciliation',
-      intervalMs: authorityContinuation ? Math.min(withdrawalReconciliationIntervalMs, 10_000) : withdrawalReconciliationIntervalMs,
+      intervalMs: authorityContinuation ? Math.min(withdrawalReconciliationIntervalMs, 5_000) : withdrawalReconciliationIntervalMs,
       log: workerLogger('withdrawal_reconciliation')
     });
   }

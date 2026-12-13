@@ -276,3 +276,23 @@ test('tenant withdrawal routes enforce operation scopes', async () => {
     assert.equal(h.calls.length, 0);
   } finally { await app.close(); }
 });
+
+test('server-owned ambiguous withdrawal returns 202 and a status link without submitting twice', async () => {
+  const h = harness(); h.services.deps.serverManagedWithdrawals = true;
+  let submits = 0;
+  h.services.tenantWithdrawals.submit = async () => {
+    submits++; throw Object.assign(new Error('Uncertain network result'), { code: 'WITHDRAWAL_RECONCILIATION_REQUIRED', statusCode: 503 });
+  };
+  h.services.tenantWithdrawals.get = async () => ({ status: 'processing', workflowStage: 'reconciliation_required', signature: 'saved-signature' });
+  const app = buildTenantTestServer(h);
+  try {
+    const response = await app.inject({ method: 'POST', url: '/api/v1/tenant/withdrawals',
+      headers: { 'x-api-key': h.apiKey, 'idempotency-key': 'tenant-withdrawal-key-001' },
+      payload: { fromPublicKey: sender, toPublicKey: recipient, amountSol: '0.001', approvalReference: 'partner-approval-001' } });
+    assert.equal(response.statusCode, 202); assert.equal(submits, 1);
+    const result = response.json();
+    assert.equal(result.terminal, false); assert.equal(result.reservationReleased, false);
+    assert.equal(result.serverManaged, true); assert.equal(result.requiresReconciliation, true);
+    assert.equal(result.statusUrl, '/api/v1/tenant/withdrawals/tenant-withdrawal-key-001');
+  } finally { await app.close(); }
+});

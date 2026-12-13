@@ -116,6 +116,10 @@ def run_client(env, session, confirm=input,
         output('You may close this program. The server continues signing, broadcast and reconciliation automatically.')
         output('Use the status endpoint with the same withdrawal key to check progress. Do not create a second payment.')
         return result
+    if result.get('status')=='processing':
+        output('The server is checking the network result. The reservation stays locked until a safe terminal outcome.')
+        output('Read status using this key; do not submit another payment. Final updates are also sent to the configured webhook.')
+        return result
     if result.get('signature') or result.get('sent') is True or result.get('status')=='completed':
         output('Signing/broadcast result received. Preserve the key and verify final confirmation.');return result
     output('No automatic retry for this response. Preserve keys and inspect status.');return result

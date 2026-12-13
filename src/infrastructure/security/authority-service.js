@@ -54,6 +54,31 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
     try {
       await client.query('BEGIN');
       await client.query("SET LOCAL synchronous_commit=on; SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='3s'");
+      if (reviewEnabled && context.operation === 'lookup-intent') {
+        // A cached-signature lookup cannot sign or broadcast. Permit it only
+        // for the exact message this Authority previously approved for signing;
+        // the immutable stored capability is cryptographically checked again.
+        validateTransfer(context);
+        const signedIdentity = identity({ ...context, operation: 'sign' }, network);
+        const signedHash = createHash('sha256').update(signedIdentity).update('\n').update(context.message).digest('hex');
+        const previous = await client.query(`SELECT capability FROM signer_authority_approvals
+          WHERE request_hash=$1 AND context->>'operation'='sign'
+            AND context->>'tenantId'=$2 AND context->>'intentId'=$3 AND capability IS NOT NULL LIMIT 1`,
+        [signedHash, context.tenantId, context.intentId]);
+        const prior = previous.rows[0]?.capability;
+        if (prior) {
+          const bytes = Buffer.from(prior.payload, 'base64');
+          if (!verify(null, bytes, verificationKey, Buffer.from(prior.signature, 'base64'))) deny();
+          const grant = JSON.parse(bytes.toString('utf8'));
+          if (identity(grant, network) !== signedIdentity || grant.message !== context.message) deny();
+          const payload = Buffer.from(JSON.stringify({ version: 1, nonce: randomUUID(), expiresAt: Math.floor(now() / 1000) + 90,
+            ...Object.fromEntries(FIELDS.filter(field => context[field] !== undefined).map(field => [field, context[field]])),
+            message: context.message }));
+          const capability = { payload: payload.toString('base64'), signature: sign(null, payload, privateKey).toString('base64') };
+          await client.query('COMMIT');
+          return capability;
+        }
+      }
       let found = await client.query(`SELECT context, max_fee_lamports, expires_at, request_hash, capability, authorization_mode
         FROM signer_authority_approvals WHERE reference=$1 AND enabled
         AND expires_at > clock_timestamp() FOR UPDATE`, [approvalReference]);

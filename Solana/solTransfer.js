@@ -766,6 +766,7 @@ export async function sendSolWithSigner({
   signMessage,
   onSigned,
   onSubmitted,
+  onSigningStarted,
   commitment: requestedCommitment = defaultCommitment,
   rpcConnection = connection
 }) {
@@ -825,6 +826,7 @@ export async function sendSolWithSigner({
   }
 
   if (typeof signMessage === 'function') {
+    if (onSigningStarted) await onSigningStarted();
     const result = await signMessage(transaction.serializeMessage());
     if (!Buffer.isBuffer(result?.signature) || result.signature.length !== 64) {
       throw new Error('Message signer returned an invalid signature');

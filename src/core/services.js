@@ -1,3 +1,4 @@
+import { createAutomaticExpiryService } from './withdrawals/automatic-expiry.service.js';
 /**
  * Composition root: wires repositories, security primitives and services.
  *
@@ -84,6 +85,10 @@ export function createServices(overrides = {}) {
   const depositService = createDepositService({ ...deps, log: deps.log ?? (() => {}) });
   const withdrawalReconciliation = createWithdrawalReconciliationService({
     remoteWalletCustody: deps.remoteWalletCustody,
+    resolveExpiredSigned: deps.network === 'mainnet-beta' && deps.remoteWalletSigner
+      ? createAutomaticExpiryService({ db: deps.db, endpoints: [process.env.SOLANA_RPC_URL,
+          process.env.WITHDRAWAL_SECONDARY_RPC_URL || 'https://api.mainnet-beta.solana.com'] })
+      : null,
     db: deps.db,
     rpc: deps.rpc,
     network: deps.network,
