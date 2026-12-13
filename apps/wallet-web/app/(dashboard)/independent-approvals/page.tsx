@@ -1,5 +1,5 @@
 'use client';
-import {useState} from 'react';
+import {useEffect,useState} from 'react';
 import {useMutation,useQuery,useQueryClient} from '@tanstack/react-query';
 import {PageHeader} from '@/components/page-header';
 import {Panel,Field} from '@/components/ui';
@@ -21,7 +21,8 @@ export default function IndependentApprovalsPage(){
     if(!selected)throw new Error('Select a request first.');
     return api.post(base+'/requests/'+encodeURIComponent(selected.reference)+'/'+action,
       {totp,...(action==='approve'?{expiresAt:new Date(expiry).toISOString()}:{})});
-  },onSuccess:async()=>{setTotp('');setSelected(null);setNotice('Decision recorded. Approved transfers continue automatically on the server. Check Withdrawals for progress.');await cache.invalidateQueries({queryKey:['unified-review-requests']});}});
+  },onSuccess:async()=>{setTotp('');setSelected(null);setNotice('Decision recorded. Approved transfers continue automatically on the server. Check Withdrawals for progress.');await cache.invalidateQueries({queryKey:['unified-review-requests']});await cache.invalidateQueries({queryKey:['notification-reviews']});}});
+  useEffect(()=>{try{const id=decodeURIComponent(window.location.hash.slice(1));if(id)document.getElementById(id)?.scrollIntoView({block:'center'});}catch{}},[list.data]);
   function choose(row:Review,decision:'approve'|'reject'){
     mutation.reset();setNotice('');setTotp('');setSelected(row);setAction(decision);
     setExpiry(localDate(new Date(Math.min(Date.now()+900000,new Date(row.expires_at).getTime()))));
@@ -53,12 +54,12 @@ export default function IndependentApprovalsPage(){
     </Panel>:null}
     {list.isLoading?<p className="text-slate-400">Loading requests...</p>:null}
     {!error&&!list.isLoading&&!list.data?.items.length?<Panel className="p-5 text-slate-400">No signing requests yet.</Panel>:null}
-    {list.data?.items.map(row=><Panel key={row.reference} className="space-y-3 p-5">
+    {list.data?.items.map(row=><div id={row.reference} key={row.reference} className="scroll-mt-24"><Panel className="space-y-3 p-5">
       <div className="flex flex-wrap justify-between gap-3"><h2 className="break-all font-mono text-sm">{row.reference}</h2><StatusBadge status={row.status}/></div>
       <div className="break-all text-sm text-slate-400">Tenant #{row.context.tenantId} | {row.context.network} | {formatSol(String(row.context.lamports))} SOL</div>
       <div className="break-all text-xs text-slate-400">From: {row.context.publicKey}<br/>To: {row.context.toPublicKey}</div>
       <p className="text-xs text-slate-400">Deadline: {formatDateTime(row.expires_at)}{row.grant_expires_at?' | Permission expires: '+formatDateTime(row.grant_expires_at):''}</p>
       {session.data?.canApprove&&row.status==='pending'&&Date.parse(row.expires_at)>Date.now()?<div className="flex gap-3"><button className="btn-primary" disabled={mutation.isPending} onClick={()=>choose(row,'approve')}>Approve and set expiry</button><button className="btn-secondary" disabled={mutation.isPending} onClick={()=>choose(row,'reject')}>Reject</button></div>:null}
-    </Panel>)}
+    </Panel></div>)}
   </div>;
 }

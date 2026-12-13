@@ -1,6 +1,7 @@
 import { readDemoReceipts } from '../../infrastructure/webhooks/demo-reader.js';
 import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
 import { randomUUID } from 'node:crypto';
+import { dashboardNotifications, NOTIFICATION_CATEGORIES } from '../../infrastructure/database/dashboard-notifications.repository.js';
 import { isSecondApprover, requireSecondApprover } from '../middleware/second-approver.js';
 /**
  * Platform operations dashboard API.
@@ -209,6 +210,19 @@ export async function dashboardRoutes(app) {
     limit: parseListLimit(request.query.limit, 50, 200),
     offset: parseListOffset(request.query.offset)
   }));
+
+  app.get('/notifications', { preHandler: authHook }, async (request, reply) => {
+    const seen = {};
+    for (const category of NOTIFICATION_CATEGORIES) {
+      const value = request.query[category];
+      if (value !== undefined) {
+        if (typeof value !== 'string' || value.length > 40 || !Number.isFinite(Date.parse(value))) throw badRequest('Invalid notification cursor', 'INVALID_NOTIFICATION_CURSOR');
+        seen[category] = value;
+      }
+    }
+    reply.header('Cache-Control', 'no-store');
+    return dashboardNotifications(db(), seen);
+  });
 
   app.get('/webhooks', { preHandler: authHook }, async (request) => services(request).dashboard.webhooks({
     limit: parseListLimit(request.query.limit, 50, 200),

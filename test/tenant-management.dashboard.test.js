@@ -63,6 +63,17 @@ const headers = {
   'x-csrf-token': 'valid-csrf'
 };
 
+test('notification feed requires a dashboard session and rejects invalid read cursors', async () => {
+  const h=harness('admin');const app=buildServer({logger:false,services:h.services});
+  try {
+    const unauthorized=await app.inject({method:'GET',url:'/api/v1/dashboard/notifications'});
+    assert.equal(unauthorized.statusCode,401);
+    const invalid=await app.inject({method:'GET',url:'/api/v1/dashboard/notifications?deposits=invalid',headers});
+    assert.equal(invalid.statusCode,400);
+    assert.equal(invalid.json().error,'INVALID_NOTIFICATION_CURSOR');
+  } finally { await app.close(); }
+});
+
 test('selecting a webhook receiver requires an admin session and CSRF', async () => {
   for (const [role, requestHeaders, expected] of [
     ['admin', headers, 200], ['operator', headers, 403],

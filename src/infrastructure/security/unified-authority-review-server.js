@@ -49,7 +49,18 @@ export function createUnifiedAuthorityReviewServer({db,identity,origin,readToken
   app.post('/api/v1/dashboard/auth/logout',async(request,reply)=>{await identity.logout(request.reviewIdentity);reply.header('Set-Cookie',buildClearSessionCookies().map(value=>value+'; Secure'));return {loggedOut:true};});
   app.get(PREFIX+'/session',async request=>({email:request.reviewIdentity.email,canApprove:request.reviewIdentity.canApprove,authentication:'dashboard'}));
   app.get(PREFIX+'/requests',async()=>({items:(await db.query(`SELECT reference,context,status,max_fee_lamports,
-    created_at,expires_at,grant_expires_at,reviewers FROM authority_review_requests ORDER BY created_at DESC LIMIT 100`)).rows}));
+    created_at,expires_at,grant_expires_at,reviewers FROM authority_review_requests
+    ORDER BY CASE WHEN status='pending' AND expires_at>clock_timestamp() THEN 0 ELSE 1 END,created_at DESC LIMIT 100`)).rows}));
+  app.get(PREFIX+'/notifications',async request=>{
+    const result=await db.query(`WITH pending AS (
+      SELECT reference,context,created_at,expires_at FROM authority_review_requests
+      WHERE status='pending' AND expires_at>clock_timestamp()
+    ) SELECT (SELECT count(*)::int FROM pending) AS count,
+      COALESCE((SELECT jsonb_agg(row_to_json(item)) FROM (
+        SELECT * FROM pending ORDER BY created_at ASC,reference LIMIT 50
+      ) item),'[]'::jsonb) AS items`);
+    return {...result.rows[0],canApprove:request.reviewIdentity.canApprove};
+  });
   app.post(PREFIX+'/requests/:reference/:action',async(request,reply)=>{
     const user=request.reviewIdentity;
     if(!user.canApprove)return reply.code(403).send({error:'SECOND_APPROVER_REQUIRED'});

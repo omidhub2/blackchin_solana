@@ -66,6 +66,15 @@ test('existing dashboard MFA sessions authorize second-admin review without new 
     const context={operation:'sign',tenantId:'1',hdWalletId:'1',network:'mainnet-beta',accountIndex:0,publicKey:'source',toPublicKey:'destination',lamports:100000,intentId:'withdrawal-unified-test-001'};
     const ref='withdrawal-unified-ref-001';
     await authority.db.query("INSERT INTO authority_review_requests(reference,context,max_fee_lamports) VALUES($1,$2::jsonb,5000)",[ref,JSON.stringify(context)]);
+    await t.test('notification count uses the authenticated private queue without granting review permission',async()=>{
+      assert.equal((await app.inject({url:prefix+'/notifications'})).statusCode,401);
+      for(let i=0;i<2;i++){
+        const response=await app.inject({url:prefix+'/notifications',headers:headers(i)});
+        assert.equal(response.statusCode,200,response.body);
+        assert.equal(response.json().count,1);assert.equal(response.json().items[0].reference,ref);
+        assert.equal(response.json().canApprove,i===1);
+      }
+    });
     await t.test('same dashboard session works and viewer cannot elevate through headers or request body',async()=>{
       assert.equal((await app.inject({url:prefix+'/requests'})).statusCode,401);
       assert.equal((await app.inject({url:prefix+'/session',headers:headers(0)})).json().canApprove,false);
@@ -86,6 +95,7 @@ test('existing dashboard MFA sessions authorize second-admin review without new 
     await t.test('decision uses the second administrator existing Authenticator and records chosen expiry',async()=>{
       const response=await app.inject({method:'POST',url:prefix+'/requests/'+ref+'/approve',headers:headers(1),payload:payload()});
       assert.equal(response.statusCode,200,response.body);assert.equal(response.json().status,'approved');
+      assert.equal((await app.inject({url:prefix+'/notifications',headers:headers(1)})).json().count,0);
       const row=(await authority.db.query('SELECT * FROM signer_authority_approvals WHERE reference=$1',[ref])).rows[0];
       assert.deepEqual(row.context,context);
       const audit=(await authority.db.query('SELECT * FROM authority_review_audit')).rows[0];assert.equal(audit.reviewer,'admin2@example.com');assert.ok(audit.details.grantExpiresAt);

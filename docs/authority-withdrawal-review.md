@@ -436,3 +436,26 @@ receiver secrets are preserved; a new receiver's generated signing secret is
 shown once for installation in the receiving server. The test button targets
 the selected tenant. External deliveries appear at that receiver; the VPS
 receipt list continues to show only verified receipts delivered to the VPS.
+
+### Dashboard notification center
+
+Navigation badges and the header bell share one notification provider. Independent
+approval counts come directly from the authenticated private Authority queue,
+refresh every five seconds and exclude expired or decided requests. Reading an
+update never clears a pending approval or grants permission to review it. The
+decision controls still belong exclusively to the designated second administrator.
+
+The core projects unread operational updates from the existing outbox and
+activity tables. A deposit's detection, confirmation and credit stages share one
+notification per tenant/address/signature. Aggregate counts include all matching
+updates in the last seven days; the panel displays the latest 50. Menu links open
+the relevant page and mark that category read; the bell provides an explicit
+Mark updates read button. Read cursors are scoped to the dashboard account and
+saved in this browser, including synchronization across its open tabs. They are
+separate from the SSE replay cursor. No database migration is required.
+
+SSE changes trigger refreshes, with ten-second polling for core updates as a
+fallback. Pending Authority decisions refresh immediately after a decision in
+the current tab. An unavailable source displays a warning instead of claiming
+that the queue is empty. The popover supports keyboard dismissal, focus return,
+screen-reader count summaries and narrow screens.
