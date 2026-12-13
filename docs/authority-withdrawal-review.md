@@ -211,7 +211,18 @@ the audit event. It cannot revive an expired request or extend the original
 tenant approval. The request deadline remains 15 minutes. Login requires
 password and TOTP with persistent replay prevention.
 
-After final approval, submit the **same** withdrawal payload with the **same**
+The supplied `scripts/tenant-withdrawal-client.py` explicitly requests a
+900-second tenant approval. Keep it open after typing `SEND`: it checks status
+and resumes the exact same key/payload every 10 seconds only while the API
+reports the explicit pre-signer `awaiting_authority` stage. A signature,
+completion, failed status, expiry, HTTP error or unreadable/timed-out response
+stops further submissions. Other processing stages are polled with GET only.
+The first read also prevents reuse of a failed key or resubmission of an
+already signed/completed payment. Eight offline client tests cover these
+boundaries (`python -m unittest discover -s test -p tenant_withdrawal_client_test.py`).
+The client performs no network work when imported by tests.
+
+For other clients, after final approval submit the **same** withdrawal payload with the **same**
 idempotency key and the **same** tenant API credential. Only an explicit
 `awaiting_authority` row may resume, and it is claimed atomically. Other
 processing rows cannot resume. The tenant approval must still be unexpired;
