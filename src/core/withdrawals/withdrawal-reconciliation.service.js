@@ -93,7 +93,6 @@ export function createWithdrawalReconciliationService({
     try {
       await client.query('BEGIN');
       await assertCurrentOwnership();
-      if (apply) await apply(client);
       await repository.recordWithdrawalReconciliationEvent(client, {
         tenantId: candidate.tenant_id ?? null,
         idempotencyKey: candidate.idempotency_key,
@@ -102,6 +101,9 @@ export function createWithdrawalReconciliationService({
         outcome,
         details
       });
+      // Signed failures require this matching immutable evidence. Both the
+      // evidence and state/ledger changes roll back if any subsequent step fails.
+      if (apply) await apply(client);
       if (['finalized_success', 'finalized_failure'].includes(outcome)) {
         await emitEvent(client, {
           eventType: outcome === 'finalized_success' ? 'withdrawal.confirmed' : 'withdrawal.failed',

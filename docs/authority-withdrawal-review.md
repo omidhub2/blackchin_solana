@@ -351,3 +351,22 @@ workflow history, reconciliation evidence, operator activity and failure outbox
 event in one transaction. The signature, signing context and original quota
 history are preserved. A repeat invocation is idempotent. No signer, Authority,
 new withdrawal, migration or broadcast is invoked.
+
+Migration 0028 replaces the old unconditional signed-failure ban with an
+immutable-evidence requirement. Both finalized failure and expiry resolution
+insert their matching evidence before the guarded status UPDATE, in the same
+transaction. Ordinary tenant lifecycle updates do not gain access to global
+reconciliation tables. Identity, signature and completed-response immutability
+remain enforced. Existing migrations and checksums are unchanged.
+
+For the verified tenant-1 request-003 incident,
+`sudo python3 scripts/apply-expired-withdrawal-fix.py ARTIFACT COMMIT SHA256`
+verifies/stages the release, performs read-only expiry checks, loads the existing
+root-only migrator configuration into a short-lived migration child, permits only
+pending version 0028, switches the verified code release and runs the audited
+resolver. It never sends a replacement withdrawal or grants migrator privileges
+to the API. Failure stops rather than bypassing a database trigger.
+
+The dashboard event stream now ends during Fastify preClose, so an open SSE
+connection cannot indefinitely block shutdown of the updated API. A live HTTP
+stream shutdown test covers this lifecycle.

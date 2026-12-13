@@ -109,17 +109,17 @@ export async function resolveExpiredSignedWithdrawal({
     if (ledger.rowCount !== 0) throw new Error('EXISTING_LEDGER_EVIDENCE');
     const evidence = await inspectExpiredSignedWithdrawal({ row, endpoints, rpc, now });
     if (apply) {
+      // "unknown" accurately describes the absent chain result; details record
+      // the proven expiry and terminal application resolution, not a fictitious
+      // finalized on-chain failure. Existing event constraints need no migration.
+      await recordWithdrawalReconciliationEvent(client, { tenantId, idempotencyKey, network: row.network,
+        signature: row.transaction_signature, outcome: 'unknown', details: { ...evidence, resolvedStatus: 'failed', code: EXPIRY_RESOLUTION_CODE } });
       const updated = await client.query(`UPDATE api_idempotency_keys SET status='failed',workflow_stage='failed',
         last_error_code=$3,updated_at=clock_timestamp()
         WHERE id=$1 AND tenant_id=$2 AND status='processing' AND transaction_signature=$4
           AND workflow_stage IN ('signed','submitted','reconciliation_required') RETURNING id`,
       [row.id, String(tenantId), EXPIRY_RESOLUTION_CODE, row.transaction_signature]);
       if (updated.rowCount !== 1) throw new Error('WITHDRAWAL_CHANGED');
-      // "unknown" accurately describes the absent chain result; details record
-      // the proven expiry and terminal application resolution, not a fictitious
-      // finalized on-chain failure. Existing event constraints need no migration.
-      await recordWithdrawalReconciliationEvent(client, { tenantId, idempotencyKey, network: row.network,
-        signature: row.transaction_signature, outcome: 'unknown', details: { ...evidence, resolvedStatus: 'failed', code: EXPIRY_RESOLUTION_CODE } });
       const payload = { idempotencyKey, signature: row.transaction_signature,
         amountLamports: String(row.amount_lamports), code: EXPIRY_RESOLUTION_CODE, resolution: evidence.resolution };
       await recordOperationalEvent(client, { eventType: 'withdrawal.failed', tenantId, network: row.network,

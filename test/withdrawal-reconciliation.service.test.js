@@ -239,8 +239,8 @@ test('reconciliation event write failure rolls back ledger and idempotency compl
 
   await assert.rejects(() => service.scan(), /simulated reconciliation event write failure/);
 
-  assert.equal(h.clientCalls.some((x) => x.query.includes('INSERT INTO blockchain_transactions')), true);
-  assert.equal(h.clientCalls.some((x) => x.query.includes("SET status = 'completed'")), true);
+  assert.equal(h.clientCalls.some((x) => x.query.includes('INSERT INTO blockchain_transactions')), false);
+  assert.equal(h.clientCalls.some((x) => x.query.includes("SET status = 'completed'")), false);
   assert.equal(h.clientCalls.some((x) => x.query === 'ROLLBACK'), true);
   assert.equal(h.clientCalls.some((x) => x.query === 'COMMIT'), false);
   assert.equal(h.calls.some((x) => x.query.includes('UPDATE withdrawal_reconciliation_cursors') && x.query.includes('last_id = $2')), false);

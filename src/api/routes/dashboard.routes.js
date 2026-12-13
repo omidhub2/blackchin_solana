@@ -59,6 +59,12 @@ function secureCookies() {
 }
 
 export async function dashboardRoutes(app) {
+  const activeStreams = new Set();
+  let streamsClosing = false;
+  app.addHook('preClose', async () => {
+    streamsClosing = true;
+    for (const close of [...activeStreams]) close();
+  });
   const services = (request) => getServices(app, request);
   const authService = () => app.services?.dashboardAuth ?? null;
   const db = () => app.services?.deps?.db ?? null;
@@ -909,6 +915,8 @@ export async function dashboardRoutes(app) {
       });
     }
 
+    if (streamsClosing) return reply.code(503).send({ error: 'SERVER_SHUTTING_DOWN' });
+
     const headerCursor = Number(request.headers['last-event-id']);
     const queryCursor = Number(request.query.lastEventId);
     let cursor = Number.isSafeInteger(queryCursor) && queryCursor > 0
@@ -919,6 +927,8 @@ export async function dashboardRoutes(app) {
 
     reply.hijack();
     const response = reply.raw;
+    let closed = false;
+    let polling = false;
 
     response.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -928,6 +938,7 @@ export async function dashboardRoutes(app) {
     });
 
     const write = (chunk) => {
+      if (closed || response.destroyed || response.writableEnded) return;
       try {
         response.write(chunk);
       } catch {
@@ -941,9 +952,6 @@ export async function dashboardRoutes(app) {
 
     write('retry: 3000\n\n');
     sendEvent(cursor, 'snapshot', snapshot);
-
-    let closed = false;
-    let polling = false;
 
     const poll = async () => {
       if (closed || polling) return;
@@ -971,10 +979,16 @@ export async function dashboardRoutes(app) {
       closed = true;
       clearInterval(pollTimer);
       clearInterval(heartbeatTimer);
+      activeStreams.delete(closeStream);
     };
-
-    request.raw.on('close', cleanup);
-    request.raw.on('error', cleanup);
+    const closeStream = () => {
+      cleanup();
+      if (!response.writableEnded) response.end();
+    };
+    activeStreams.add(closeStream);
+    response.on('close', cleanup);
+    response.on('error', cleanup);
+    request.raw.on('aborted', closeStream);
   });
 
 }
