@@ -25,5 +25,8 @@ try {
     apply: mode === '--resolve-expired' }), null, 2));
 } catch (error) {
   const code = /^[A-Z][A-Z0-9_]{2,80}$/.test(error.message ?? '') ? error.message : 'RESOLUTION_STOPPED';
-  console.error(JSON.stringify({ resolved: false, code })); process.exitCode = 1;
+  console.error(JSON.stringify({ resolved: false, code,
+    sqlState: /^[0-9A-Z]{5}$/.test(error.code ?? '') ? error.code : undefined,
+    constraint: /^[A-Za-z0-9_]{1,100}$/.test(error.constraint ?? '') ? error.constraint : undefined,
+    table: /^[A-Za-z0-9_]{1,100}$/.test(error.table ?? '') ? error.table : undefined })); process.exitCode = 1;
 } finally { await pool.end(); }
