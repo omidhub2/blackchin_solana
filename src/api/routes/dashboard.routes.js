@@ -721,6 +721,15 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send(result);
   });
 
+  app.post('/webhooks/receiver', { preHandler: [authHook, adminGuard, mutationLimiter] }, async (request, reply) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['tenantId', 'endpointUrl']);
+    const result = await services(request).webhookEndpoints.selectReceiver({ tenantId: parseTenantId(body.tenantId),
+      endpointUrl: requireString(body.endpointUrl, 'endpointUrl', { min: 8, max: 2048 }) });
+    reply.header('Cache-Control', 'no-store');
+    return result;
+  });
+
   app.post('/webhooks/:id/rotate', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId']);
@@ -905,9 +914,12 @@ export async function dashboardRoutes(app) {
   // -------------------------------------------------------------------------
 
   app.get('/webhook-demo/receipts', { preHandler: authHook }, async () => readDemoReceipts());
-  app.post('/webhook-demo/test', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (_request, reply) => {
+  app.post('/webhook-demo/test', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['tenantId']);
+    const tenantId = String(parseTenantId(body.tenantId ?? 1));
     const eventId = randomUUID();
-    await emitEvent(db(), { eventId, eventType: 'transaction.under_review', tenantId: '1',
+    await emitEvent(db(), { eventId, eventType: 'transaction.under_review', tenantId,
       network: app.services.deps.network, returnMinimal: true,
       payload: { demo: true, eventType: 'transaction.under_review', status: 'test',
         message: 'Webhook notification test. No payment was requested or sent.' } });

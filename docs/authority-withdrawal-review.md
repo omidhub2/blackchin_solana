@@ -423,3 +423,16 @@ and an open page; saved receipts remain available after closing the page.
 The current delivery worker selects one active endpoint per tenant/event. Disable
 the demo endpoint when switching tenant 1 to a company's receiver; this demo does
 not add delivery fan-out or background Web Push.
+
+The notification page provides a per-browser enable/disable toggle with a
+two-second confirmation toast. Blocking notification permission in the browser
+is reported explicitly; the site cannot revoke or bypass browser permission.
+Disabling browser alerts does not disable webhook delivery.
+
+Administrators can select a tenant and save a public HTTPS receiver URL on the
+same page. Selection atomically disables that tenant's other receivers, activates
+the chosen receiver for all event types and saves an audit record. Existing
+receiver secrets are preserved; a new receiver's generated signing secret is
+shown once for installation in the receiving server. The test button targets
+the selected tenant. External deliveries appear at that receiver; the VPS
+receipt list continues to show only verified receipts delivered to the VPS.

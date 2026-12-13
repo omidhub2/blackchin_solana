@@ -63,6 +63,23 @@ const headers = {
   'x-csrf-token': 'valid-csrf'
 };
 
+test('selecting a webhook receiver requires an admin session and CSRF', async () => {
+  for (const [role, requestHeaders, expected] of [
+    ['admin', headers, 200], ['operator', headers, 403],
+    ['admin', { cookie: headers.cookie }, 403], ['admin', {}, 401]
+  ]) {
+    const h = harness(role); let calls = 0;
+    h.services.webhookEndpoints = { async selectReceiver(input) { calls++; return { endpoint: input }; } };
+    const app = buildServer({ logger: false, services: h.services });
+    try {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/dashboard/webhooks/receiver',
+        headers: requestHeaders, payload: { tenantId: 1, endpointUrl: 'https://company.example/webhook' } });
+      assert.equal(response.statusCode, expected); assert.equal(calls, expected === 200 ? 1 : 0);
+      if (expected === 200) assert.equal(response.headers['cache-control'], 'no-store');
+    } finally { await app.close(); }
+  }
+});
+
 test('tenant creation is admin-only, CSRF protected and starts pending', async () => {
   const h = harness('admin');
   const app = buildServer({ logger: false, services: h.services });
