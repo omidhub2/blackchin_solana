@@ -329,3 +329,25 @@ Resuming requires the tenant client to post the original request; approval
 alone does not automatically send funds. Mainnet deployment and funded
 transfer verification must still be performed on the VPS. Unit and embedded
 PostgreSQL tests do not establish VPS isolation, firewall or restore behavior.
+
+### Operator resolution of an expired signed transfer
+
+`scripts/resolve-expired-signed-withdrawal.mjs TENANT KEY --check-only` is read-only.
+`--resolve-expired` rechecks the evidence and atomically closes only the exact
+processing reservation as failed with `SIGNED_TRANSACTION_EXPIRED_NOT_FOUND`.
+This is an operator action; ordinary reconciliation still does not infer failure
+from an absent signature alone.
+
+The resolver verifies the saved signature against the exact native transfer,
+excludes durable-nonce and multi-instruction messages, requires an expired tenant
+approval and no existing ledger record, and checks two distinct HTTPS RPC hosts
+for canonical Mainnet identity, full history, no confirmed/finalized transaction,
+no signature status, and an invalid original blockhash. Both finalized chain
+heads must be at least 15 minutes past the request's creation. Unavailable,
+stale or incomplete evidence stops resolution.
+
+Apply locks the source wallet and original row, then saves the terminal status,
+workflow history, reconciliation evidence, operator activity and failure outbox
+event in one transaction. The signature, signing context and original quota
+history are preserved. A repeat invocation is idempotent. No signer, Authority,
+new withdrawal, migration or broadcast is invoked.
