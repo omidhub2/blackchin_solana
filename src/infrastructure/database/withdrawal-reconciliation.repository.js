@@ -15,7 +15,7 @@ export async function ensureWithdrawalReconciliationCursor(db, network) {
   };
 }
 
-export async function listWithdrawalReconciliationCandidates(db, network, afterId, limit) {
+export async function listWithdrawalReconciliationCandidates(db, network, afterId, limit, { remoteMode = false } = {}) {
   const result = await db.query(
     `SELECT id, tenant_id, idempotency_key, wallet_public_key, transaction_signature,
             to_public_key, amount_lamports, status, operation, response_json, signing_context, created_at, updated_at, workflow_stage
@@ -34,11 +34,15 @@ export async function listWithdrawalReconciliationCandidates(db, network, afterI
         AND id > $2
         AND (
           transaction_signature IS NOT NULL
+          OR (transaction_signature IS NULL AND workflow_stage='awaiting_authority')
+          OR ($4::boolean AND transaction_signature IS NULL
+            AND workflow_stage IN ('reserved','authorizing','signing','reconciliation_required')
+            AND updated_at <= NOW() - INTERVAL '30 seconds')
           OR (transaction_signature IS NULL AND created_at <= NOW() - INTERVAL '5 minutes')
         )
       ORDER BY id ASC
       LIMIT $3`,
-    [network, afterId, limit]
+    [network, afterId, limit, remoteMode]
   );
   return result.rows;
 }

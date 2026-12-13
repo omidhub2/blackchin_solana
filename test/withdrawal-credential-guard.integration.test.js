@@ -62,7 +62,7 @@ test('credential guard binds signed identity and rejects revoked, expired and un
     await client.query(`INSERT INTO tenant_withdrawal_destinations
       (tenant_id,network,destination_public_key,status,created_by,approved_by,approved_at)
       VALUES($1,'mainnet-beta',$2,'active','admin1','admin2',NOW())`, [tenant,destination]);
-    const service = createTenantWithdrawalPolicyService({ db: {
+    const service = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db: {
       query: (...args) => client.query(...args), connect: async () => client
     } });
     async function issue(partner) {

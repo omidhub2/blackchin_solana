@@ -12,7 +12,7 @@ import { Field, Modal, Panel } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
-import type { HdWallet, ListResponse } from '@/lib/types';
+import type { SessionResponse, HdWallet, ListResponse } from '@/lib/types';
 
 type CreateResponse = {
   wallet: { id: string; network: string; label: string | null; status: string };
@@ -22,6 +22,8 @@ type CreateResponse = {
 
 export default function HdWalletsPage() {
   const { t } = useI18n();
+  const session=useQuery({queryKey:['session'],queryFn:()=>api.get<SessionResponse>('/auth/session')});
+  const canSecondApprove=session.data?.canSecondApprove===true;
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({ tenantId: '', label: '' });
@@ -72,7 +74,7 @@ export default function HdWalletsPage() {
     { key: 'children', header: t('hd.childCount'), render: (row) => <span className="text-slate-200">{row.childCount}</span> },
     { key: 'next', header: t('hd.nextIndex'), render: (row) => <span className="mono text-slate-400">{row.nextAccountIndex}</span> },
     { key: 'status', header: t('common.status'), render: (row) => <StatusBadge status={row.status} /> },
-    { key: 'provision', header: '', render: (row) => row.custodyProvider === 'rust-remote' && row.status === 'provisioning' && row.tenantId ? (
+    { key: 'provision', header: '', render: (row) => canSecondApprove && row.custodyProvider === 'rust-remote' && row.status === 'provisioning' && row.tenantId ? (
       <button type="button" className="btn-secondary" onClick={() => {
         provision.reset(); setRecoverExisting(false);
         setProvisioning({ tenantId: row.tenantId!, hdWalletId: row.id, network: row.network,
@@ -87,10 +89,10 @@ export default function HdWalletsPage() {
       <PageHeader
         title={t('hd.title')}
         subtitle={t('hd.subtitle')}
-        actions={
+        actions={canSecondApprove ?
           <button type="button" className="btn-primary" onClick={() => { setFormError(null); setCreateOpen(true); }}>
             <Plus size={15} /> {t('hd.create')}
-          </button>
+          </button> : null
         }
       />
 

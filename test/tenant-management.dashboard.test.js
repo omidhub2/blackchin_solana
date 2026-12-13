@@ -1,3 +1,4 @@
+process.env.DASHBOARD_SECOND_APPROVER_EMAIL='admin@example.com';
 process.env.API_ACCESS_KEY = process.env.API_ACCESS_KEY || 'k'.repeat(40);
 
 import test from 'node:test';
@@ -61,6 +62,34 @@ const headers = {
   cookie: 'bc_dashboard_session=valid-session',
   'x-csrf-token': 'valid-csrf'
 };
+
+test('notification feed requires a dashboard session and rejects invalid read cursors', async () => {
+  const h=harness('admin');const app=buildServer({logger:false,services:h.services});
+  try {
+    const unauthorized=await app.inject({method:'GET',url:'/api/v1/dashboard/notifications'});
+    assert.equal(unauthorized.statusCode,401);
+    const invalid=await app.inject({method:'GET',url:'/api/v1/dashboard/notifications?deposits=invalid',headers});
+    assert.equal(invalid.statusCode,400);
+    assert.equal(invalid.json().error,'INVALID_NOTIFICATION_CURSOR');
+  } finally { await app.close(); }
+});
+
+test('selecting a webhook receiver requires an admin session and CSRF', async () => {
+  for (const [role, requestHeaders, expected] of [
+    ['admin', headers, 200], ['operator', headers, 403],
+    ['admin', { cookie: headers.cookie }, 403], ['admin', {}, 401]
+  ]) {
+    const h = harness(role); let calls = 0;
+    h.services.webhookEndpoints = { async selectReceiver(input) { calls++; return { endpoint: input }; } };
+    const app = buildServer({ logger: false, services: h.services });
+    try {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/dashboard/webhooks/receiver',
+        headers: requestHeaders, payload: { tenantId: 1, endpointUrl: 'https://company.example/webhook' } });
+      assert.equal(response.statusCode, expected); assert.equal(calls, expected === 200 ? 1 : 0);
+      if (expected === 200) assert.equal(response.headers['cache-control'], 'no-store');
+    } finally { await app.close(); }
+  }
+});
 
 test('tenant creation is admin-only, CSRF protected and starts pending', async () => {
   const h = harness('admin');

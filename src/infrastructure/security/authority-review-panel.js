@@ -21,11 +21,11 @@ async function refresh(){
       label.textContent='Signing permission expires (your local time)';
       expiry.type='datetime-local';expiry.required=true;expiry.step='1';
       expiry.min=localInput(Date.now()+31000);expiry.max=localInput(Math.min(Date.now()+900000,Date.parse(row.expires_at)));
-      expiry.value=localInput(Math.min(Date.now()+300000,Date.parse(row.expires_at)));
+      expiry.value=localInput(Math.min(Date.now()+900000,Date.parse(row.expires_at)));
       label.append(expiry);article.append(label);
       const hint=document.createElement('p');hint.textContent='Choose 30 seconds to 15 minutes, within the request deadline. The tenant approval must also remain valid.';article.append(hint);
       for(const action of ['approve','reject']){const button=document.createElement('button');button.textContent=action==='approve'?(c.operation==='lookup-intent'?'Approve recovery':'Approve signing'):'Reject';
-        button.onclick=async()=>{if(action==='approve'&&!expiry.reportValidity())return;button.disabled=true;try{const result=await api('requests/'+encodeURIComponent(row.reference)+'/'+action,action==='approve'?{expiresAt:new Date(expiry.value).toISOString()}:{});message('Review saved: '+result.status+'. Resume the same withdrawal key only after approval.');await refresh();}catch(error){message(error.message);}finally{button.disabled=false;}};article.append(button);}
+        button.onclick=async()=>{if(action==='approve'&&!expiry.reportValidity())return;button.disabled=true;try{const result=await api('requests/'+encodeURIComponent(row.reference)+'/'+action,action==='approve'?{expiresAt:new Date(expiry.value).toISOString()}:{});message('Review saved: '+result.status+'. The server continues approved withdrawals automatically; check withdrawal status.');await refresh();}catch(error){message(error.message);}finally{button.disabled=false;}};article.append(button);}
     }$('requests').append(article);
   }if(!result.items.length)message('No Authority requests.');
 }

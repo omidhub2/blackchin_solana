@@ -89,7 +89,7 @@ function input() {
 
 test('tenant withdrawal policy atomically authorizes and consumes a bound approval', async () => {
   const h = makeHarness();
-  const policy = createTenantWithdrawalPolicyService({ db: h.db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db: h.db });
   const result = await policy.authorize(input());
 
   assert.equal(result.allowed, true);
@@ -105,7 +105,7 @@ test('tenant withdrawal policy atomically authorizes and consumes a bound approv
 
 test('tenant withdrawal policy fails closed when a tenant has no policy row', async () => {
   const h = makeHarness({ policy: null });
-  const policy = createTenantWithdrawalPolicyService({ db: h.db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db: h.db });
   const result = await policy.authorize(input());
 
   assert.equal(result.allowed, false);
@@ -123,7 +123,7 @@ test('emergency freeze prevents destination, approval and signing authorization'
     max_weekly_lamports: '1000000000',
     max_daily_count: 5, max_weekly_count: 10, policy_version: '4'
   } });
-  const policy = createTenantWithdrawalPolicyService({ db: h.db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db: h.db });
   const result = await policy.authorize(input());
 
   assert.equal(result.allowed, false);
@@ -140,7 +140,7 @@ test('zero withdrawal limits fail closed instead of meaning unlimited spending',
     max_weekly_lamports: '1000000000',
     max_daily_count: 5, max_weekly_count: 10, policy_version: '5'
   } });
-  const policy = createTenantWithdrawalPolicyService({ db: h.db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db: h.db });
   const result = await policy.authorize(input());
 
   assert.equal(result.allowed, false);
@@ -153,7 +153,7 @@ test('tenant withdrawal policy enforces the daily amount limit under the tenant 
     daily_lamports: '450000000', daily_count: '1',
     weekly_lamports: '450000000', weekly_count: '1'
   } });
-  const policy = createTenantWithdrawalPolicyService({ db: h.db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db: h.db });
   const result = await policy.authorize(input());
 
   assert.equal(result.allowed, false);
@@ -182,7 +182,7 @@ test('policy configuration always leaves withdrawals frozen until explicit unfre
       };
     }
   };
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db });
   const result = await policy.configurePolicy({
     tenantId: '42', enabled: true,
     maxSingleLamports: '100000000',
@@ -217,7 +217,7 @@ test('destination activation requires a different second approver', async () => 
       };
     }
   };
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db });
   const result = await policy.activateDestination({
     tenantId: '42', destinationId: '9', approvedBy: 'checker@example.com'
   });
@@ -264,7 +264,7 @@ test(`approval issuance uses the correct credential boundary: partner=${partner}
       throw new Error('Unexpected SQL: ' + query);
     }
   };
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db });
   const approval = await policy.issueApproval({
     tenantId: '42', credentialId: '7',
     approvalReference: REQUEST.approvalReference,
@@ -311,7 +311,7 @@ test('partner approval issuance replays the same approval for the same issuer id
       return { rows: [prior], rowCount: 1 };
     }
   };
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db });
   const result = await policy.issueApproval({
     tenantId: '42', credentialId: '7',
     approvalReference: REQUEST.approvalReference,
@@ -344,7 +344,7 @@ test('partner approval idempotency key cannot be reused for a different binding'
     async connect() { throw new Error('transaction not needed in this test'); },
     async query() { return { rows: [prior], rowCount: 1 }; }
   };
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db });
   await assert.rejects(() => policy.issueApproval({
     tenantId: '42', credentialId: '7',
     approvalReference: REQUEST.approvalReference,
@@ -367,7 +367,7 @@ test('policy creation rejects a second policy for the same tenant', async () => 
       throw error;
     }
   };
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db });
   await assert.rejects(() => policy.configurePolicy({
     tenantId: '42', enabled: true,
     maxSingleLamports: '100000000',
@@ -397,7 +397,7 @@ test('policy editing updates the existing row, freezes it and revokes outstandin
       return { rowCount: 1, rows: [] };
     }
   };
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db });
   const result = await policy.updatePolicy({
     tenantId: '42', enabled: true,
     maxSingleLamports: '100000000',
@@ -429,7 +429,7 @@ test('policy deletion locks the row, revokes approvals and writes an audit event
     async connect() { return client; },
     async query() { throw new Error('pool query should not be used'); }
   };
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db });
   const result = await policy.deletePolicy({ tenantId: '42', deletedBy: 'admin@example.com' });
   assert.deepEqual(result, { tenantId: '42', deleted: true });
   assert.equal(calls[0].query, 'BEGIN');
@@ -466,7 +466,7 @@ for (const failure of [null, 'not-revoked', 'approval-update']) {
       },
       release() { calls.push({ sql: 'RELEASE' }); }
     };
-    const service = createTenantWithdrawalPolicyService({ db: { connect: async () => client } });
+    const service = createTenantWithdrawalPolicyService({ rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }) }, db: { connect: async () => client } });
     const operation = service.requestDestinationReactivation({ tenantId: '42', destinationId: '9', requestedBy: 'requester@example.com' });
     if (failure) {
       await assert.rejects(operation);

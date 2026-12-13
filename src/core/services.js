@@ -1,3 +1,4 @@
+import { createAutomaticExpiryService } from './withdrawals/automatic-expiry.service.js';
 /**
  * Composition root: wires repositories, security primitives and services.
  *
@@ -21,6 +22,7 @@ import { createWithdrawalReconciliationService } from './withdrawals/withdrawal-
 import { createTransactionService } from './transactions/transaction-history.service.js';
 import { standaloneWalletService } from './wallet/standalone-wallet.service.js';
 import { createDashboardAuthService } from './dashboard/dashboard-auth.service.js';
+import {createUnifiedDashboardAuth} from '../infrastructure/security/unified-dashboard-auth-client.js';
 import { createDashboardService } from './dashboard/dashboard.service.js';
 import { createHotWalletService } from './hot-wallets/hot-wallet.service.js';
 import { createWebhookEndpointService } from './webhooks/webhook-endpoint.service.js';
@@ -55,7 +57,7 @@ export function createServices(overrides = {}) {
     network: deps.network,
     log: deps.log ?? (() => {})
   });
-  const dashboardAuth = createDashboardAuthService({
+  const dashboardAuth = process.env.DASHBOARD_AUTH_MODE==='unified' ? createUnifiedDashboardAuth() : createDashboardAuthService({
     db: deps.db, cipher,
     log: deps.log ?? (() => {})
   });
@@ -83,6 +85,10 @@ export function createServices(overrides = {}) {
   const depositService = createDepositService({ ...deps, log: deps.log ?? (() => {}) });
   const withdrawalReconciliation = createWithdrawalReconciliationService({
     remoteWalletCustody: deps.remoteWalletCustody,
+    resolveExpiredSigned: deps.network === 'mainnet-beta' && deps.remoteWalletSigner
+      ? createAutomaticExpiryService({ db: deps.db, endpoints: [process.env.SOLANA_RPC_URL,
+          process.env.WITHDRAWAL_SECONDARY_RPC_URL || 'https://api.mainnet-beta.solana.com'] })
+      : null,
     db: deps.db,
     rpc: deps.rpc,
     network: deps.network,
@@ -112,6 +118,7 @@ export function createServices(overrides = {}) {
 
   const tenantWithdrawalPolicy = createTenantWithdrawalPolicyService({
     db: deps.db,
+    rpc: deps.rpc,
     log: deps.log ?? (() => {})
   });
 
