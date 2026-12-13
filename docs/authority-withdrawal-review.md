@@ -118,6 +118,37 @@ URL in `REVIEW_SETUP_MIGRATOR_URL`. Restore the previous Nginx/drop-ins and
 release before restarting. Never restore credentials while either identity
 provider is serving requests.
 
+## Resuming the prepared identity import after a failed role bootstrap
+
+Neon requires the password value rather than a client-generated SCRAM verifier.
+The bootstrap now binds the generated service password into a transaction-local
+setting and executes fixed server-side role DDL. The client SQL text contains
+no password literal. The bootstrap requires top-level statement statistics and
+statement logging disabled, suppresses error-parameter logging for the
+transaction, and sanitizes nested error context. Actual password storage is
+performed by Postgres/Neon. No service-role memberships or broad grants are
+added. See https://neon.com/docs/manage/roles#manage-roles-with-sql.
+
+For the known failure after importing private users but before promoting the
+pending configuration, use the reviewed new release with:
+
+```bash
+sudo python3 scripts/deploy-unified-core.py --resume
+sudo python3 scripts/deploy-unified-core.py --resume --activate
+```
+
+Resume first verifies the original backup, restored release/Nginx, pending
+files and selected administrator. It decrypts the original and already-imported
+MFA records to prove they represent the same identities, checks password hashes
+and pinned metadata, and rejects changed/partial/promoted state or a private
+store that has already served sessions. It reuses the original pending reader
+password, private MFA key and bridge token. It does not recreate private tables,
+import accounts again or replace the existing backup. TOTP replay counters are
+merged using the greatest value, including codes used with the restored legacy
+login. The main-database handoff remains transactional and failure rolls back
+to the original dashboard. Console errors identify the stage and error code
+without printing credentials.
+
 ## Validation
 
 Run `npm run test:authority-review`, the dashboard/withdrawal/deposit/migration

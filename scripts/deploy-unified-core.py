@@ -70,6 +70,7 @@ def wait_for(url, expected, attempts=30):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--activate', action='store_true')
+    parser.add_argument('--resume', action='store_true')
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise SystemExit('Run with sudo from the verified production release.')
@@ -81,9 +82,15 @@ def main():
     previous = (BASE / 'current').resolve(strict=True)
     nginx_before = NGINX.read_text()
     nginx_after = integrate_nginx(nginx_before)
-    for path in [BACKUP, REVIEW_UNIT, API_DROPIN, AUTH_DROPIN, SNIPPET, Path('/etc/blackchin-production/unified-review.env')]:
+    for path in [*([] if args.resume else [BACKUP]), REVIEW_UNIT, API_DROPIN, AUTH_DROPIN, SNIPPET, Path('/etc/blackchin-production/unified-review.env')]:
         if path.exists():
             raise SystemExit('Existing rollout state: inspect before continuing: ' + str(path))
+    if args.resume:
+        if (BACKUP / 'previous-release').read_text().strip() != str(previous) or (BACKUP / 'nginx.conf').read_text() != nginx_before:
+            raise SystemExit('Resume requires the restored original release and HTTPS configuration.')
+        meta=(BACKUP / 'credentials.json').stat()
+        if meta.st_uid != 0 or meta.st_mode & 0o077:
+            raise SystemExit('Restricted original credential backup required.')
     for path in ['/etc/blackchin-authority-review/database.json', '/etc/blackchin-authority/public-registry.json']:
         if not Path(path).is_file():
             raise SystemExit('Required local security configuration missing: ' + path)
@@ -103,10 +110,12 @@ def main():
     environment = os.environ.copy()
     environment['REVIEW_SETUP_MIGRATOR_URL'] = migrator
     environment['REVIEW_SETUP_SECOND_EMAIL'] = email
-    command(['/usr/bin/node', str(release / 'scripts/configure-unified-review.mjs'), '--check-only'], cwd=release, env=environment)
-    BACKUP.mkdir(mode=0o700)
-    private_write(BACKUP / 'nginx.conf', nginx_before)
-    private_write(BACKUP / 'previous-release', str(previous) + '\n')
+    resume_flags=['--resume'] if args.resume else []
+    command(['/usr/bin/node', str(release / 'scripts/configure-unified-review.mjs'), '--check-only', *resume_flags], cwd=release, env=environment)
+    if not args.resume:
+        BACKUP.mkdir(mode=0o700)
+        private_write(BACKUP / 'nginx.conf', nginx_before)
+        private_write(BACKUP / 'previous-release', str(previous) + '\n')
     print('Stopping wallet services for identity handoff. Vault remains running.', flush=True)
     installed = []
     switched = False
@@ -117,7 +126,7 @@ def main():
         command(['/usr/bin/node', '--env-file=/etc/blackchin-production/api.env',
                  str(release / 'scripts/resolve-unsigned-withdrawal.mjs'),
                  '1', 'withdrawal-20261209-001', 'RESOLVE-UNSIGNED'], cwd=release)
-        command(['/usr/bin/node', str(release / 'scripts/configure-unified-review.mjs')], cwd=release, env=environment)
+        command(['/usr/bin/node', str(release / 'scripts/configure-unified-review.mjs'), *resume_flags], cwd=release, env=environment)
         shutil.copyfile(release / 'infra/nginx/dashboard-authority-review-location.conf', SNIPPET)
         os.chmod(SNIPPET, 0o644)
         installed.append(SNIPPET)
