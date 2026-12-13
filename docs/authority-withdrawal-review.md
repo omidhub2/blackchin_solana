@@ -65,8 +65,26 @@ The first command checks prerequisites without stopping services. Activation
 asks for the **existing second administrator's email** and a hidden one-time
 **direct migrator URL** targeting `blackchin_mainnet_v2` with
 `sslmode=verify-full`. The runtime API URL uses a restricted control role and
-cannot perform this privileged credential migration. The migrator URL is not
-stored in runtime configuration or printed. Never paste it into chat.
+cannot perform this privileged credential migration. The migrator URL is never stored in API runtime configuration or printed. Never paste it into chat.
+
+To retain the migrator connection for future maintenance, run this once from
+the verified release:
+
+```bash
+sudo python3 scripts/store-migrator-credentials.py
+```
+
+Paste the full URL at the hidden prompt. It is stored as
+`MIGRATOR_DATABASE_URL` in `/etc/blackchin-production/migrator.env`, owned by
+`root:root` with mode `0600`. The API cannot read that file, and no systemd
+runtime unit includes it as an EnvironmentFile. Activation reads it
+explicitly as root. The API's restricted DATABASE_URL remains unchanged.
+The loader rejects symlinks, non-root ownership, broad permissions, duplicate
+entries, pooled connections, wrong roles/databases and unverified TLS modes.
+If the file does not exist, the original hidden interactive prompt remains
+available. A malformed or accessible file stops activation rather than falling
+back silently. Use sudoedit for a later credential rotation; do not source
+this privileged file into a runtime shell.
 
 Before stopping services, activation validates the migrator connection, existing
 second administrator, MFA decryptability and migration checksums. Invalid input

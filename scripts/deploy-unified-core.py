@@ -1,6 +1,6 @@
 """Existing-host activation. Reuses dashboard credentials; never sends funds."""
 import argparse
-import getpass
+from migration_credentials import load_migrator_url
 import json
 import os
 from pathlib import Path
@@ -99,7 +99,7 @@ def main():
         print('Check completed. Services unchanged. Use --activate for controlled maintenance.')
         return
     email = input('Existing second dashboard administrator email: ').strip().lower()
-    migrator = getpass.getpass('Mainnet v2 migrator URL (verify-full; hidden): ')
+    migrator = load_migrator_url()
     environment = os.environ.copy()
     environment['REVIEW_SETUP_MIGRATOR_URL'] = migrator
     environment['REVIEW_SETUP_SECOND_EMAIL'] = email
