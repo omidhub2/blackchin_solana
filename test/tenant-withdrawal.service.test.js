@@ -36,6 +36,7 @@ function walletDb({ account = true, parent = true, activeSweep = false } = {}) {
           recovery_token_expires_at: null, created_at: new Date(), updated_at: new Date()
         }], rowCount: 1 } : { rows: [], rowCount: 0 };
       }
+      if (query.includes('SELECT status, workflow_stage, transaction_signature')) return { rows: [], rowCount: 0 };
       if (query.includes('INSERT INTO api_idempotency_keys')) {
         return { rows: [{ id: '900' }], rowCount: 1 };
       }
@@ -64,7 +65,7 @@ test('tenant withdrawal history and detail queries always constrain tenant owner
   };
   const service = createTenantWithdrawalService({
     db, network: 'devnet', cipher: {},
-    rpc: { async estimateTransfer() { return {}; }, async sendSolWithSigner() { throw new Error('unused'); } }
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), async estimateTransfer() { return {}; }, async sendSolWithSigner() { throw new Error('unused'); } }
   });
   const history = await service.list({ tenantId: '42', limit: 10, offset: 5 });
   const detail = await service.get({ tenantId: '42', idempotencyKey: 'tenant-withdrawal-key-001' });
@@ -80,7 +81,7 @@ test('tenant withdrawal policy denial fails its idempotency reservation and neve
   const service = createTenantWithdrawalService({
     db, network: 'devnet', commitment: 'confirmed', cipher: {},
     tenantWithdrawalPolicy: { async authorize(input) { policyCalls += 1; assert.equal(input.tenantId, '42'); return false; } },
-    rpc: { async estimateTransfer() { return {}; }, async sendSolWithSigner() { throw new Error('must not sign'); } }
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), async estimateTransfer() { return {}; }, async sendSolWithSigner() { throw new Error('must not sign'); } }
   });
   await assert.rejects(() => service.submit({
     tenantId: '42', credentialId: '1', idempotencyKey: 'tenant-withdrawal-key-001',
@@ -96,7 +97,7 @@ test('tenant withdrawal fails closed when no trusted policy provider is configur
   const db = walletDb();
   const service = createTenantWithdrawalService({
     db, network: 'devnet', commitment: 'confirmed', cipher: {},
-    rpc: { async estimateTransfer() { return {}; }, async sendSolWithSigner() { throw new Error('must not sign'); } }
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), async estimateTransfer() { return {}; }, async sendSolWithSigner() { throw new Error('must not sign'); } }
   });
   await assert.rejects(() => service.submit({
     tenantId: '42', credentialId: '1', idempotencyKey: 'tenant-withdrawal-key-001',
@@ -110,7 +111,7 @@ test('tenant withdrawal estimate resolves both child and parent within the authe
   let rpcCalls = 0;
   const service = createTenantWithdrawalService({
     db, network: 'devnet', commitment: 'confirmed', cipher: {},
-    rpc: { async estimateTransfer() { rpcCalls += 1; return { sufficientBalance: true }; }, async sendSolWithSigner() { throw new Error('must not send'); } }
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), async estimateTransfer() { rpcCalls += 1; return { sufficientBalance: true }; }, async sendSolWithSigner() { throw new Error('must not send'); } }
   });
   const result = await service.estimate({
     tenantId: '42', fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1'
@@ -126,7 +127,7 @@ test('tenant withdrawal estimate does not fall back to a wallet owned by another
   let rpcCalls = 0;
   const service = createTenantWithdrawalService({
     db, network: 'devnet', commitment: 'confirmed', cipher: {},
-    rpc: { async estimateTransfer() { rpcCalls += 1; return {}; }, async sendSolWithSigner() { throw new Error('must not send'); } }
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), async estimateTransfer() { rpcCalls += 1; return {}; }, async sendSolWithSigner() { throw new Error('must not send'); } }
   });
   await assert.rejects(
     () => service.estimate({ tenantId: '42', fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1' }),
@@ -148,7 +149,7 @@ test('tenant withdrawal refuses inactive parent wallets before any RPC request',
   let rpcCalls = 0;
   const service = createTenantWithdrawalService({
     db, network: 'devnet', commitment: 'confirmed', cipher: {},
-    rpc: { async estimateTransfer() { rpcCalls += 1; return {}; }, async sendSolWithSigner() { throw new Error('must not send'); } }
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), async estimateTransfer() { rpcCalls += 1; return {}; }, async sendSolWithSigner() { throw new Error('must not send'); } }
   });
   await assert.rejects(
     () => service.estimate({ tenantId: '42', fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1' }),
@@ -173,7 +174,7 @@ test('tenant withdrawal maps wallet-level in-flight uniqueness to a conflict wit
   const service = createTenantWithdrawalService({
     db, network: 'devnet', commitment: 'confirmed', cipher: {},
     tenantWithdrawalPolicy: { async authorize() { return true; } },
-    rpc: {
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }),
       async estimateTransfer() { return {}; },
       async sendSolWithSigner() { signCalls += 1; throw new Error('must not sign'); }
     }
@@ -193,7 +194,7 @@ test('tenant withdrawal is rejected while a wallet sweep is active', async () =>
   const service = createTenantWithdrawalService({
     db, network: 'devnet', commitment: 'confirmed', cipher: {},
     tenantWithdrawalPolicy: { async authorize() { return true; } },
-    rpc: { async estimateTransfer() { return {}; }, async sendSolWithSigner() { signCalls += 1; } }
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), async estimateTransfer() { return {}; }, async sendSolWithSigner() { signCalls += 1; } }
   });
   await assert.rejects(() => service.submit({
     tenantId: '42', credentialId: '1', idempotencyKey: 'tenant-withdrawal-key-003',
@@ -220,7 +221,7 @@ test('remote tenant withdrawal uses public context and propagates signer failure
         return async () => { signed = true; throw failure; };
       }
     },
-    rpc: {
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }),
       async estimateTransfer() { return {}; },
       async sendSolWithSigner(options) {
         assert.equal(options.getKeypair, undefined);
@@ -242,7 +243,7 @@ for (const code of ['AUTHORITY_REJECTED', 'AUTHORITY_UNAVAILABLE', 'AUTHORITY_AP
     const remote=createRemoteWalletSigner({signer:{async signMessage(){signerCalls++;}},authorize:async()=>{const error=new Error('authority result');error.code=code;throw error;}});
     const service=createTenantWithdrawalService({db,network:'devnet',commitment:'confirmed',cipher:{},
       tenantWithdrawalPolicy:{async authorize(){return true;}},remoteWalletSigner:remote,
-      rpc:{async estimateTransfer(){return {};},async sendSolWithSigner({signMessage}){return signMessage(Buffer.alloc(150));}}});
+      rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }),async estimateTransfer(){return {};},async sendSolWithSigner({signMessage}){return signMessage(Buffer.alloc(150));}}});
     const send=()=>service.submit({tenantId:'42',credentialId:'1',idempotencyKey:'tenant-withdrawal-key-review',fromPublicKey:SENDER,toPublicKey:RECIPIENT,amountSol:'0.1',approvalReference:'partner-approval-review'});
     if(code==='AUTHORITY_APPROVAL_PENDING'){
       const result=await send();assert.equal(result.requiresAuthorityApproval,true);assert.equal(result.signature,null);
@@ -269,7 +270,7 @@ test('only the same credential can atomically resume an explicitly pending autho
     const remote=createRemoteWalletSigner({signer:{async signMessage(){throw new Error('must not sign');}},authorize:async()=>{const error=new Error('still pending');error.code='AUTHORITY_APPROVAL_PENDING';throw error;}});
     const service=createTenantWithdrawalService({db,network:'devnet',commitment:'confirmed',cipher:{},remoteWalletSigner:remote,
       tenantWithdrawalPolicy:{async authorize(input){called=true;assert.equal(input.resume,true);return true;}},
-      rpc:{async estimateTransfer(){return {};},async sendSolWithSigner({signMessage}){return signMessage(Buffer.alloc(150));}}});
+      rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }),async estimateTransfer(){return {};},async sendSolWithSigner({signMessage}){return signMessage(Buffer.alloc(150));}}});
     const send=()=>service.submit({tenantId:'42',credentialId,idempotencyKey:'tenant-withdrawal-key-review',fromPublicKey:SENDER,toPublicKey:RECIPIENT,amountSol:'0.1',approvalReference:'partner-approval-review'});
     if(credentialId==='1'){assert.equal((await send()).requiresAuthorityApproval,true);assert.equal(called,true);}
     else{await assert.rejects(send,error=>error.code==='IDEMPOTENCY_IN_PROGRESS');assert.equal(called,false);}
@@ -294,7 +295,7 @@ test('server continuation cannot create a new reservation, or resume a signed, t
     };
     const service = createTenantWithdrawalService({ db, network: 'devnet', cipher: {},
       tenantWithdrawalPolicy: { authorize() { assert.fail('Must not authorize this state'); } },
-      rpc: { estimateTransfer() {}, sendSolWithSigner() { assert.fail('Must not sign'); } }
+      rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), estimateTransfer() {}, sendSolWithSigner() { assert.fail('Must not sign'); } }
     });
     await assert.rejects(service.submit(input, { resumeOnly: true }));
     assert.equal(db.calls.some(c => c.query.includes('INSERT INTO api_idempotency_keys')), false);
@@ -330,7 +331,7 @@ test('racing client and server continuation elect one sender; policy is rechecke
   } });
   const service = createTenantWithdrawalService({ db, network: 'devnet', cipher: {}, commitment: 'confirmed', remoteWalletSigner: remote,
     tenantWithdrawalPolicy: { async authorize(i) { policyChecks++; assert.equal(i.resume, true); return true; } },
-    rpc: { estimateTransfer() {}, async sendSolWithSigner(options) {
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), estimateTransfer() {}, async sendSolWithSigner(options) {
       await options.signMessage(Buffer.alloc(150));
       await options.onSigned({ signature: 'fixture-signature' });
       assert.equal(persisted, true); broadcasts++;
@@ -350,7 +351,7 @@ test('server continuation stops before Rust when worker loses ownership after Au
   const service = createTenantWithdrawalService({ db, network: 'devnet', cipher: {},
     tenantWithdrawalPolicy: { async authorize() { return true; } },
     remoteWalletSigner: createRemoteWalletSigner({ authorize: async () => ({}), signer: { async signMessage() { signed = true; } } }),
-    rpc: { estimateTransfer() {}, async sendSolWithSigner({ signMessage }) { return signMessage(Buffer.alloc(150)); } }
+    rpc: { getBalance: async () => ({ lamports: '1000000000', network: 'devnet' }), estimateTransfer() {}, async sendSolWithSigner({ signMessage }) { return signMessage(Buffer.alloc(150)); } }
   });
   await assert.rejects(service.submit({ tenantId: '42', credentialId: '1', idempotencyKey: 'server-continuation-003',
     fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1', approvalReference: 'server-review-003' },

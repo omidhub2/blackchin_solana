@@ -211,6 +211,26 @@ the audit event. It cannot revive an expired request or extend the original
 tenant approval. The request deadline remains 15 minutes. Login requires
 password and TOTP with persistent replay prevention.
 
+Native SOL recipient funding is validated before new tenant/dashboard approval
+issuance, withdrawal estimation, and a new withdrawal reservation. The product
+floor is **0.001 SOL** (1,000,000 lamports) for the resulting recipient balance;
+this is not a hard-coded network rent value. A zero-balance recipient therefore
+needs at least 0.001 SOL. With 0.0009 SOL already present, a transfer of 0.0001 SOL
+passes. Once the balance is at least 0.001 SOL, smaller deposits are allowed.
+A depleted account must meet the floor again regardless of its prior history.
+
+A rejected request returns HTTP 400, `RECIPIENT_INITIAL_FUNDING_REQUIRED`, an
+English message and public `details`: destination address, current balance,
+minimum resulting recipient balance and minimum transfer, each in lamports/SOL.
+The client should display `minimumTransferSol` rather than guess a fixed amount.
+No new reservation, consumed approval, Authority review or signer call occurs.
+Recipient-balance RPC failures fail closed with HTTP 503 and
+`RECIPIENT_BALANCE_UNAVAILABLE`; RPC URLs and provider details are never returned.
+Completed idempotency replays retain their original result without querying the
+recipient again. The server rechecks recipient funding when continuing an
+unsigned pending request after administrator approval. This change does not
+resolve or resubmit earlier signed requests awaiting reconciliation.
+
 Tenant and dashboard approval issuance now default to **900 seconds** (15
 minutes); explicit shorter expiry remains supported. Replaying an old approval
 never extends its original deadline. The review card defaults to the remaining

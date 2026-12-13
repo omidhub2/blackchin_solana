@@ -19,7 +19,7 @@ export async function exerciseFinancialFlow({ db, liveRpc, source, destination, 
     derivationPath: "m/44'/501'/0'/0'", network: 'devnet', scheme: 'solana-bip44' }]);
   const credential = (await db.query(`INSERT INTO tenant_api_credentials(tenant_id,key_prefix,secret_hash,scopes)
     VALUES(42,'financial_test',$1,ARRAY['withdrawals:submit']) RETURNING id`, [Buffer.alloc(32, 0x55)])).rows[0];
-  const policy = createTenantWithdrawalPolicyService({ db });
+  const policy = createTenantWithdrawalPolicyService({ db, rpc: { getBalance: async address => (liveRpc ? liveRpc.getBalance(new PublicKey(address),'confirmed') : 2000000) } });
   await policy.configurePolicy({ tenantId: '42', enabled: true, maxSingleLamports: '2000000',
     maxDailyLamports: '10000000', maxWeeklyLamports: '70000000', maxDailyCount: 10, maxWeeklyCount: 70, updatedBy: 'test-maker' });
   const allowed = await policy.addDestination({ tenantId: '42', network: 'devnet', destinationPublicKey: destination, createdBy: 'test-maker' });

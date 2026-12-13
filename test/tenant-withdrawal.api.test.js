@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { Keypair } from '@solana/web3.js';
 import { buildServer } from '../src/api/server.js';
 import { createTenantContextSigner } from '../src/infrastructure/security/tenant-context.js';
+import { assertRecipientFunding } from '../src/core/withdrawals/recipient-funding.js';
 
 
 function buildTenantTestServer(fake) {
@@ -66,6 +67,29 @@ function harness(scopes = ['withdrawals:estimate', 'withdrawals:submit']) {
 
 const sender = Keypair.generate().publicKey.toBase58();
 const recipient = Keypair.generate().publicKey.toBase58();
+
+test('funding warnings include actionable public minimums across approval, estimate and submit endpoints', async () => {
+  for (const path of ['withdrawal-approvals', 'withdrawals/estimate', 'withdrawals']) {
+    const h = harness(['withdrawals:submit', 'withdrawals:approve', 'withdrawals:estimate']);
+    const validate = async () => assertRecipientFunding({ rpc: { getBalance: async () => ({ lamports: '0', network: 'devnet' }) },
+      network: 'devnet', toPublicKey: recipient, amountLamports: '100000' });
+    h.services.tenantWithdrawalPolicy.issueApproval = validate;
+    h.services.tenantWithdrawals.estimate = validate;
+    h.services.tenantWithdrawals.submit = validate;
+    const app = buildTenantTestServer(h);
+    try {
+      const payload = { fromPublicKey: sender, toPublicKey: recipient, amountSol: '0.0001',
+        ...(path === 'withdrawals/estimate' ? {} : { approvalReference: 'funding-warning-reference' }) };
+      const response = await app.inject({ method: 'POST', url: '/api/v1/tenant/' + path,
+        headers: { 'x-api-key': h.apiKey, 'idempotency-key': 'funding-warning-request-001' }, payload });
+      assert.equal(response.statusCode, 400);
+      assert.equal(response.json().error, 'RECIPIENT_INITIAL_FUNDING_REQUIRED');
+      assert.equal(response.json().details.recipientBalanceSol, '0');
+      assert.equal(response.json().details.minimumTransferSol, '0.001');
+      assert.equal(response.json().details.minimumTransferLamports, '1000000');
+    } finally { await app.close(); }
+  }
+});
 
 test('approval defaults to 15 minutes and a queued withdrawal returns 202 for server-owned execution', async () => {
   const h = harness(['withdrawals:submit', 'withdrawals:approve']);

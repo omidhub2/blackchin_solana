@@ -49,7 +49,7 @@ test('remote batches resume allocated indexes after outage without holding root 
   const signature='5'.repeat(88);
   const service=createTenantWithdrawalService({db:failingDb,network:'devnet',commitment:'confirmed',
     remoteWalletSigner:{forWallet:()=>async()=>Buffer.alloc(64)},tenantWithdrawalPolicy:{authorize:async()=>true},
-    rpc:{estimateTransfer:async()=>({}),async sendSolWithSigner({onSigned}){
+    rpc:{getBalance:async()=>({lamports:'1000000000',network:'devnet'}),estimateTransfer:async()=>({}),async sendSolWithSigner({onSigned}){
       await onSigned({signature});broadcasts++;
       return {signature,network:'devnet',from:keys[0],to:keys[1],amountLamports:'1000',amountSol:'0.000001',feeLamports:'5000',feeSol:'0.000005',slot:1,confirmationStatus:'confirmed'};
     }}});

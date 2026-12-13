@@ -1,3 +1,4 @@
+import { assertRecipientFunding } from './recipient-funding.js';
 import { PreSignerFailure } from '../../infrastructure/security/remote-wallet-signer.js';
 /**
  * Tenant-isolated native SOL withdrawals for HD child wallets.
@@ -200,11 +201,12 @@ export function createTenantWithdrawalService({
     async estimate({ tenantId, fromPublicKey, toPublicKey, amountSol }) {
       tenantId = assertTenantId(tenantId);
       await requireWallet(tenantId, fromPublicKey);
-      parseAmountLamports(amountSol);
+      const amountLamports = parseAmountLamports(amountSol);
+      const recipientFunding = await assertRecipientFunding({ rpc, network, toPublicKey, amountLamports });
       const estimate = await rpc.estimateTransfer({
         fromPublicKey, toPublicKey, amountSol, senderWalletValidated: true
       });
-      return { ...estimate, network, walletType: 'hd_child' };
+      return { ...estimate, network, walletType: 'hd_child', recipientFunding };
     },
 
     async submit(input, { resumeOnly = false, assertOwnership = async () => {} } = {}) {
@@ -228,6 +230,17 @@ export function createTenantWithdrawalService({
       // single-transfer ceiling before any policy check, reservation or signing.
       if (hotWallets && typeof hotWallets.assertCanSpend === 'function') {
         await hotWallets.assertCanSpend({ tenantId, publicKey: fromPublicKey, amountLamports });
+      }
+
+      // Preserve terminal/uncertain idempotency behavior without a fresh RPC
+      // check. New requests and explicit pre-signer continuations must pass
+      // funding validation before any reservation or Authority queue mutation.
+      const prior = await db.query(`SELECT status, workflow_stage, transaction_signature
+        FROM api_idempotency_keys WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 1`, [tenantId, idempotencyKey]);
+      const previous = prior.rows[0];
+      if (!previous || (previous.status === 'processing' && previous.workflow_stage === 'awaiting_authority'
+          && !previous.transaction_signature)) {
+        await assertRecipientFunding({ rpc, network, toPublicKey, amountLamports });
       }
 
       const requestHash = hashTenantWithdrawalRequest({ fromPublicKey, toPublicKey, amountLamports, network, approvalReference });

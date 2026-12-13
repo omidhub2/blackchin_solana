@@ -113,6 +113,7 @@ export function createServices(overrides = {}) {
 
   const tenantWithdrawalPolicy = createTenantWithdrawalPolicyService({
     db: deps.db,
+    rpc: deps.rpc,
     log: deps.log ?? (() => {})
   });
 
