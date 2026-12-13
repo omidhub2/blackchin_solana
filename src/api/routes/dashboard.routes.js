@@ -543,7 +543,7 @@ export async function dashboardRoutes(app) {
     });
     const walletPublicKey = requirePublicKey(body.walletPublicKey, 'walletPublicKey');
     const destinationPublicKey = requirePublicKey(body.destinationPublicKey, 'destinationPublicKey');
-    const expiresInSeconds = requireSafeInteger(Number(body.expiresInSeconds ?? 300), 'expiresInSeconds', {
+    const expiresInSeconds = requireSafeInteger(Number(body.expiresInSeconds ?? 900), 'expiresInSeconds', {
       min: 60, max: 900
     });
     const approval = await services(request).tenantWithdrawalPolicy.issueApproval({

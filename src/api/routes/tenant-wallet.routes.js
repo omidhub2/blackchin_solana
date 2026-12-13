@@ -306,7 +306,7 @@ export async function tenantWalletRoutes(app) {
     const approvalReference = requireString(body.approvalReference, 'approvalReference', {
       min: 8, max: 128, pattern: /^[A-Za-z0-9._:-]+$/
     });
-    const expiresInSeconds = requireSafeInteger(Number(body.expiresInSeconds ?? 300), 'expiresInSeconds', {
+    const expiresInSeconds = requireSafeInteger(Number(body.expiresInSeconds ?? 900), 'expiresInSeconds', {
       min: 60, max: 900
     });
     const network = appServices(request).deps.network;
@@ -398,7 +398,7 @@ export async function tenantWalletRoutes(app) {
       amountSol: requireSolAmount(body.amountSol),
       approvalReference: requireString(body.approvalReference, 'approvalReference', { min: 8, max: 128, pattern: /^[A-Za-z0-9._:-]+$/ })
     });
-    return reply.code(result.replayed ? 200 : 201).send(result);
+    return reply.code(result.workflowStage === 'awaiting_authority' ? 202 : result.replayed ? 200 : 201).send(result);
   });
 
   app.get('/monitoring/deposits', {

@@ -58,7 +58,7 @@ export default function SecurityPage() {
   const [approvalDestination, setApprovalDestination] = useState('');
   const [approvalReference, setApprovalReference] = useState('');
   const [approvalAmountSol, setApprovalAmountSol] = useState('');
-  const [approvalExpiry, setApprovalExpiry] = useState('300');
+  const [approvalExpiry, setApprovalExpiry] = useState('900');
 
   const security = useQuery({
     queryKey: ['security'],

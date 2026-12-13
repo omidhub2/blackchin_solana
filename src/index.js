@@ -290,7 +290,8 @@ try {
 
   // Creating services validates ENCRYPTION_KEY and fails closed before the
   // port is opened.
-  const services = createServices({ pool, webhookWorkerRef, sweeperDb: sweeperPool ?? pool });
+  const services = createServices({ pool, webhookWorkerRef, sweeperDb: sweeperPool ?? pool,
+    serverManagedWithdrawals: withdrawalReconciliationEnabled && Boolean(tenantPool && tenantContextSigner) });
   const depositWorkerServices = depositWorkerPool
     ? createServices({ db: depositWorkerPool, pool: depositWorkerPool })
     : null;
@@ -480,16 +481,32 @@ try {
     });
   }
 
+  const authorityContinuation = tenantPool && tenantContextSigner && services.deps.remoteWalletSigner
+    ? (await import('./core/withdrawals/authority-withdrawal-continuation.service.js')).createAuthorityWithdrawalContinuation({
+        db: pool, tenantPool, contextSigner: tenantContextSigner, network: scannerNetwork,
+        createTenantServices: scoped => createTenantRequestServices(services, scoped),
+        log: workerLogger('authority_continuation')
+      })
+    : null;
   if (withdrawalReconciliationEnabled) {
     withdrawalReconciliationWorker = createDepositScannerWorker({
-      scanner: services.withdrawalReconciliation,
+      // Queue continuation and finality reconciliation share one cluster
+      // lock and lifecycle, including shutdown and health.
+      scanner: {
+        metrics: services.withdrawalReconciliation.metrics,
+        async scan(plan) {
+          const continuation = authorityContinuation ? await authorityContinuation.scan(plan) : null;
+          const summary = await services.withdrawalReconciliation.scan(plan);
+          return { ...summary, authorityContinuation: continuation };
+        }
+      },
       cursors: {
         acquireScannerLock: (client, { network }) => acquireWithdrawalReconciliationLock(client, network)
       },
       pool,
       network: scannerNetwork,
       scope: 'withdrawal-reconciliation',
-      intervalMs: withdrawalReconciliationIntervalMs,
+      intervalMs: authorityContinuation ? Math.min(withdrawalReconciliationIntervalMs, 10_000) : withdrawalReconciliationIntervalMs,
       log: workerLogger('withdrawal_reconciliation')
     });
   }

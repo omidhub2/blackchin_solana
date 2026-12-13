@@ -43,23 +43,22 @@ class Session:
 
 def state(stage='awaiting_authority',status='processing',signature=None):
  return {'idempotencyKey':KEY,'network':'mainnet-beta','fromPublicKey':FROM,'toPublicKey':TO,'amountLamports':'100000','approvalReference':KEY,'status':status,'workflowStage':stage,'signature':signature}
-PENDING={'idempotencyKey':KEY,'status':'processing','workflowStage':'awaiting_authority','signature':None,'requiresAuthorityApproval':True}
+PENDING={'idempotencyKey':KEY,'status':'processing','workflowStage':'awaiting_authority','signature':None,'requiresAuthorityApproval':True,'serverManaged':True}
 SENT={'sent':True,'signature':'synthetic-signature','network':'mainnet-beta'}
 
 def run(session,clock,**kwargs):
- return m.run_client(ENV,session,confirm=kwargs.get('confirm',lambda _: 'SEND'),sleep=kwargs.get('sleep',clock.sleep),monotonic=clock.monotonic,now=clock.now,output=lambda _:None)
+ return m.run_client(ENV,session,confirm=kwargs.get('confirm',lambda _: 'SEND'),now=clock.now,output=lambda _:None)
 def posts(session): return [call for call in session.calls if call[0]=='POST' and call[1].endswith('/withdrawals')]
 
 class WithdrawalClientTest(unittest.TestCase):
- def test_fifteen_minutes_and_same_key_resume_after_pending(self):
-  clock=Clock();session=Session(clock,[None,state()],[PENDING,SENT])
-  self.assertEqual(run(session,clock)['signature'],'synthetic-signature')
+ def test_fifteen_minutes_and_single_submission_then_exit(self):
+  clock=Clock();session=Session(clock,[None],[PENDING])
+  self.assertEqual(run(session,clock)['workflowStage'],'awaiting_authority')
   approval=next(call for call in session.calls if call[1].endswith('/withdrawal-approvals'))
   self.assertEqual(approval[2]['json']['expiresInSeconds'],900)
-  attempts=posts(session);self.assertEqual(len(attempts),2)
-  self.assertEqual(attempts[0][2]['json'],attempts[1][2]['json'])
-  self.assertEqual(attempts[0][2]['headers'],attempts[1][2]['headers'])
-  self.assertEqual(clock.elapsed,10)
+  self.assertEqual(len(posts(session)),1)
+  self.assertEqual(clock.elapsed,0)
+  self.assertEqual(len(session.calls),4)
   self.assertTrue(all(call[2]['allow_redirects'] is False for call in session.calls))
  def test_timeout_does_not_automatically_resubmit(self):
   clock=Clock();session=Session(clock,[None],[requests.Timeout('synthetic')])
@@ -69,10 +68,12 @@ class WithdrawalClientTest(unittest.TestCase):
   clock=Clock();session=Session(clock,[None],[Response(503,{'error':'WITHDRAWAL_RECONCILIATION_REQUIRED'})])
   with self.assertRaises(m.ClientError): run(session,clock)
   self.assertEqual(len(posts(session)),1)
- def test_other_processing_stage_is_read_only_until_signature_appears(self):
-  clock=Clock();session=Session(clock,[None,state('signer_invoked'),state('completed','completed','synthetic-signature')],[PENDING])
-  self.assertEqual(run(session,clock)['signature'],'synthetic-signature')
-  self.assertEqual(len(posts(session)),1)
+ def test_existing_pending_or_ambiguous_request_is_read_only(self):
+  for stage in ['awaiting_authority','signer_invoked','reconciliation_required']:
+   clock=Clock();session=Session(clock,[state(stage)],[])
+   with self.assertRaises(m.ClientError): run(session,clock)
+   self.assertEqual(len(session.calls),1)
+   self.assertEqual(len(posts(session)),0)
  def test_failed_or_already_signed_existing_request_never_submits(self):
   for value in [state('authority_review_expired','failed'),state('completed','completed','synthetic-signature')]:
    clock=Clock();session=Session(clock,[value],[])
@@ -84,10 +85,15 @@ class WithdrawalClientTest(unittest.TestCase):
   clock=Clock();session=Session(clock,[None],[],expiry=-1)
   with self.assertRaises(m.ClientError): run(session,clock)
   self.assertEqual(len(posts(session)),0)
- def test_no_submission_after_deadline(self):
-  clock=Clock();session=Session(clock,[None],[PENDING],expiry=5)
+ def test_immediate_signature_returns_without_second_submission(self):
+  clock=Clock();session=Session(clock,[None],[SENT])
+  self.assertEqual(run(session,clock)['signature'],'synthetic-signature')
+  self.assertEqual(len(posts(session)),1)
+ def test_legacy_server_does_not_claim_automatic_execution(self):
+  clock=Clock();response=dict(PENDING);response.pop('serverManaged')
+  session=Session(clock,[None],[response])
   with self.assertRaises(m.ClientError): run(session,clock)
-  self.assertEqual(len(posts(session)),1);self.assertEqual(clock.elapsed,5)
+  self.assertEqual(len(posts(session)),1)
  def test_cancellation_prevents_approval_and_withdrawal(self):
   clock=Clock();session=Session(clock,[None],[])
   self.assertIsNone(run(session,clock,confirm=lambda _: 'NO'))

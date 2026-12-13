@@ -1,9 +1,8 @@
-"""Interactive Mainnet client: explicit SEND, 15-minute approval, safe same-key resume."""
+"""Interactive Mainnet client: explicit SEND and one server-owned withdrawal submission."""
 import json
 import os
 from pathlib import Path
 import re
-import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from urllib.parse import urlparse, quote
@@ -11,7 +10,6 @@ import requests
 from dotenv import load_dotenv
 
 APPROVAL_TTL_SECONDS = 900
-POLL_SECONDS = 10
 
 class ClientError(Exception):
     pass
@@ -25,7 +23,7 @@ def required(env, name):
 def pending(data):
     return data.get('status') == 'processing' and data.get('workflowStage') == 'awaiting_authority' and data.get('signature') is None
 
-def run_client(env, session, confirm=input, sleep=time.sleep, monotonic=time.monotonic,
+def run_client(env, session, confirm=input,
                now=lambda: datetime.now(timezone.utc), output=print):
     base = required(env, 'BLACKCHIN_TENANT_API').rstrip('/')
     url = urlparse(base)
@@ -77,16 +75,16 @@ def run_client(env, session, confirm=input, sleep=time.sleep, monotonic=time.mon
     if existing and existing.get('status')=='failed':
         output(json.dumps(existing,indent=2))
         raise ClientError('This key belongs to a failed request. Keep its history; configure fresh keys for a deliberate new payment.')
-    if existing and not pending(existing):
+    if existing:
         output(json.dumps(existing,indent=2))
-        raise ClientError('Existing payment is processing or needs reconciliation. Status only; no submission made.')
+        raise ClientError('Existing payment is processing on the server. Status only; no submission made.')
     estimate=call('POST','/withdrawals/estimate',json={field:value for field,value in body.items() if field!='approvalReference'})
     output('Withdrawal estimate:');output(json.dumps(estimate,indent=2))
     if estimate.get('network')!='mainnet-beta' or estimate.get('from')!=body['fromPublicKey'] or estimate.get('to')!=body['toPublicKey'] or estimate.get('sufficientBalance') is not True:
         raise ClientError('Estimate mismatch or insufficient balance.')
     output('From: '+body['fromPublicKey']+'\nTo: '+body['toPublicKey']+'\nAmount: '+body['amountSol']+' SOL\nApproval reference: '+body['approvalReference']+'\nWithdrawal key: '+key)
-    output('Approval validity: 15 minutes. Keep this program open while the second administrator approves.')
-    if confirm('Type SEND to request/resume this real Mainnet withdrawal: ').strip()!='SEND':
+    output('Approval validity: 15 minutes. The server continues automatically after administrator approval.')
+    if confirm('Type SEND to request this real Mainnet withdrawal: ').strip()!='SEND':
         output('Cancelled. No approval or withdrawal submitted.');return None
     approval=call('POST','/withdrawal-approvals',headers={'Idempotency-Key':approval_key},json={**body,'expiresInSeconds':APPROVAL_TTL_SECONDS}).get('approval',{})
     if (approval.get('walletPublicKey')!=body['fromPublicKey'] or approval.get('destinationPublicKey')!=body['toPublicKey']
@@ -103,7 +101,6 @@ def run_client(env, session, confirm=input, sleep=time.sleep, monotonic=time.mon
     remaining=(expiry-now()).total_seconds()
     if remaining<=0:
         raise ClientError('Original approval has expired. Replaying its key does not extend it. No withdrawal submitted.')
-    deadline=monotonic()+min(remaining,APPROVAL_TTL_SECONDS)
     output('Actual approval expires at: '+expiry.astimezone(timezone.utc).isoformat()+' (UTC)')
 
     def submit():
@@ -112,28 +109,13 @@ def run_client(env, session, confirm=input, sleep=time.sleep, monotonic=time.mon
         return result
 
     result=submit()
-    while pending(result) and result.get('requiresAuthorityApproval') is True:
-        output('WAITING FOR SECOND ADMIN: approve this reference in Independent approvals. Same-key resume checks every 10 seconds.')
-        while True:
-            remaining=deadline-monotonic()
-            if remaining<=0:
-                raise ClientError('Approval deadline reached. No further submission. Check the same key before any new payment.')
-            sleep(min(POLL_SECONDS,remaining))
-            if monotonic()>=deadline:
-                raise ClientError('Approval deadline reached. Preserve the original keys and check status.')
-            state=status()
-            if state is None:
-                raise ClientError('Existing withdrawal disappeared. No automatic resubmission; preserve keys.')
-            if state.get('signature') or state.get('status')=='completed':
-                output(json.dumps(state,indent=2));return state
-            if state.get('status')=='failed':
-                output(json.dumps(state,indent=2));raise ClientError('Withdrawal reached failed status. No further submission.')
-            if pending(state):
-                # Only this explicit pre-signer stage is resumable. Same body,
-                # credential and idempotency key; server CAS prevents duplicates.
-                result=submit()
-                break
-            output('Processing/reconciliation in progress; checking status only.')
+    if pending(result) and result.get('requiresAuthorityApproval') is True:
+        if result.get('serverManaged') is not True:
+            raise ClientError('Server does not advertise automatic continuation. Check server deployment and this request status; do not create another payment.')
+        output('Request queued on the server. The second administrator must approve the displayed reference.')
+        output('You may close this program. The server continues signing, broadcast and reconciliation automatically.')
+        output('Use the status endpoint with the same withdrawal key to check progress. Do not create a second payment.')
+        return result
     if result.get('signature') or result.get('sent') is True or result.get('status')=='completed':
         output('Signing/broadcast result received. Preserve the key and verify final confirmation.');return result
     output('No automatic retry for this response. Preserve keys and inspect status.');return result

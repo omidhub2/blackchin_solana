@@ -2,6 +2,7 @@ import { createRemoteWalletSigner } from '../src/infrastructure/security/remote-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTenantWithdrawalService } from '../src/core/withdrawals/tenant-withdrawal.service.js';
+import { hashTenantWithdrawalRequest } from '../src/core/withdrawals/tenant-withdrawal-policy.service.js';
 
 const SENDER = '11111111111111111111111111111111';
 const RECIPIENT = 'Stake11111111111111111111111111111111111111';
@@ -273,4 +274,86 @@ test('only the same credential can atomically resume an explicitly pending autho
     if(credentialId==='1'){assert.equal((await send()).requiresAuthorityApproval,true);assert.equal(called,true);}
     else{await assert.rejects(send,error=>error.code==='IDEMPOTENCY_IN_PROGRESS');assert.equal(called,false);}
   }
+});
+
+test('server continuation cannot create a new reservation, or resume a signed, terminal or ambiguous request', async () => {
+  const input = { tenantId: '42', credentialId: '1', idempotencyKey: 'server-continuation-001',
+    fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1', approvalReference: 'server-review-001' };
+  for (const state of [null, ['completed', 'completed', 'signature'], ['failed', 'authority_review_expired', null],
+    ['processing', 'signing', null], ['processing', 'reconciliation_required', null],
+    ['processing', 'awaiting_authority', 'signature']]) {
+    const db = walletDb(), original = db.query.bind(db);
+    db.query = async (sql, params) => {
+      if (String(sql).includes('SELECT id, request_hash, status')) return { rowCount: state ? 1 : 0, rows: state ? [{
+        id: '900', tenant_credential_id: '1', status: state[0], workflow_stage: state[1], transaction_signature: state[2],
+        request_hash: hashTenantWithdrawalRequest({ ...input, amountLamports: '100000000', network: 'devnet' }),
+        approval_reference: input.approvalReference, operation: 'withdrawal', wallet_public_key: SENDER,
+        to_public_key: RECIPIENT, amount_lamports: '100000000', network: 'devnet'
+      }] : [] };
+      return original(sql, params);
+    };
+    const service = createTenantWithdrawalService({ db, network: 'devnet', cipher: {},
+      tenantWithdrawalPolicy: { authorize() { assert.fail('Must not authorize this state'); } },
+      rpc: { estimateTransfer() {}, sendSolWithSigner() { assert.fail('Must not sign'); } }
+    });
+    await assert.rejects(service.submit(input, { resumeOnly: true }));
+    assert.equal(db.calls.some(c => c.query.includes('INSERT INTO api_idempotency_keys')), false);
+  }
+});
+
+test('racing client and server continuation elect one sender; policy is rechecked and signature saved before broadcast', async () => {
+  const db = walletDb(), original = db.query.bind(db);
+  const input = { tenantId: '42', credentialId: '1', idempotencyKey: 'server-continuation-002',
+    fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1', approvalReference: 'server-review-002' };
+  let claimed = false, signatures = 0, policyChecks = 0, broadcasts = 0, persisted = false;
+  db.query = async (sql, params) => {
+    const text = String(sql);
+    if (text.includes('INSERT INTO api_idempotency_keys')) return { rows: [], rowCount: 0 };
+    if (text.includes('SELECT id, request_hash, status')) return { rowCount: 1, rows: [{ id: '900',
+      tenant_credential_id: '1', status: 'processing', workflow_stage: 'awaiting_authority', transaction_signature: null,
+      request_hash: hashTenantWithdrawalRequest({ ...input, amountLamports: '100000000', network: 'devnet' }),
+      approval_reference: input.approvalReference, operation: 'withdrawal', wallet_public_key: SENDER,
+      to_public_key: RECIPIENT, amount_lamports: '100000000', network: 'devnet' }] };
+    if (text.includes("workflow_stage='reserved'")) {
+      assert.match(text, /transaction_signature IS NULL/);
+      if (claimed) return { rows: [], rowCount: 0 };
+      claimed = true; return { rows: [{ id: '900' }], rowCount: 1 };
+    }
+    if (text.includes("workflow_stage = 'signed'")) persisted = true;
+    if (text.includes('FROM blockchain_transactions')) return { rows: [], rowCount: 0 };
+    if (text.includes('INSERT INTO blockchain_transactions')) return { rows: [{ id: '1', amount_lamports: '100000000', metadata: {} }], rowCount: 1 };
+    if (text.includes('INSERT INTO webhook_outbox') || text.includes('INSERT INTO operational_events')) return { rows: [], rowCount: 1 };
+    return original(sql, params);
+  };
+  const remote = createRemoteWalletSigner({ authorize: async () => ({}), signer: {
+    async signMessage() { signatures++; return Buffer.alloc(64); }
+  } });
+  const service = createTenantWithdrawalService({ db, network: 'devnet', cipher: {}, commitment: 'confirmed', remoteWalletSigner: remote,
+    tenantWithdrawalPolicy: { async authorize(i) { policyChecks++; assert.equal(i.resume, true); return true; } },
+    rpc: { estimateTransfer() {}, async sendSolWithSigner(options) {
+      await options.signMessage(Buffer.alloc(150));
+      await options.onSigned({ signature: 'fixture-signature' });
+      assert.equal(persisted, true); broadcasts++;
+      await options.onSubmitted();
+      return { signature: 'fixture-signature', network: 'devnet', from: SENDER, to: RECIPIENT,
+        amountLamports: '100000000', amountSol: '0.1', feeLamports: '5000', feeSol: '0.000005', confirmationStatus: 'confirmed' };
+    } }
+  });
+  const results = await Promise.allSettled([service.submit(input, { resumeOnly: true }), service.submit(input)]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(results.filter(r => r.status === 'rejected' && r.reason.code === 'IDEMPOTENCY_IN_PROGRESS').length, 1);
+  assert.equal(signatures, 1); assert.equal(broadcasts, 1); assert.equal(policyChecks, 1);
+});
+
+test('server continuation stops before Rust when worker loses ownership after Authority approval', async () => {
+  const db = walletDb(); let signed = false;
+  const service = createTenantWithdrawalService({ db, network: 'devnet', cipher: {},
+    tenantWithdrawalPolicy: { async authorize() { return true; } },
+    remoteWalletSigner: createRemoteWalletSigner({ authorize: async () => ({}), signer: { async signMessage() { signed = true; } } }),
+    rpc: { estimateTransfer() {}, async sendSolWithSigner({ signMessage }) { return signMessage(Buffer.alloc(150)); } }
+  });
+  await assert.rejects(service.submit({ tenantId: '42', credentialId: '1', idempotencyKey: 'server-continuation-003',
+    fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1', approvalReference: 'server-review-003' },
+  { assertOwnership() { throw Object.assign(new Error('Worker lock lost'), { code: 'WORKER_LOCK_LOST' }); } }));
+  assert.equal(signed, false);
 });

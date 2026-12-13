@@ -67,6 +67,27 @@ function harness(scopes = ['withdrawals:estimate', 'withdrawals:submit']) {
 const sender = Keypair.generate().publicKey.toBase58();
 const recipient = Keypair.generate().publicKey.toBase58();
 
+test('approval defaults to 15 minutes and a queued withdrawal returns 202 for server-owned execution', async () => {
+  const h = harness(['withdrawals:submit', 'withdrawals:approve']);
+  h.services.tenantWithdrawals.submit = async input => ({ idempotencyKey: input.idempotencyKey,
+    status: 'processing', workflowStage: 'awaiting_authority', signature: null, requiresAuthorityApproval: true });
+  const app = buildTenantTestServer(h);
+  try {
+    const payload = { fromPublicKey: sender, toPublicKey: recipient, amountSol: '0.0001', approvalReference: 'queued-approval-reference' };
+    const start = Date.now();
+    const approval = await app.inject({ method: 'POST', url: '/api/v1/tenant/withdrawal-approvals',
+      headers: { 'x-api-key': h.apiKey, 'idempotency-key': 'queued-approval-issuer-event' }, payload });
+    assert.equal(approval.statusCode, 201);
+    const issued = h.calls.find(([kind]) => kind === 'approval')[1];
+    const remaining = issued.expiresAt.getTime() - start;
+    assert.ok(remaining >= 899000 && remaining <= 901000);
+    const response = await app.inject({ method: 'POST', url: '/api/v1/tenant/withdrawals',
+      headers: { 'x-api-key': h.apiKey, 'idempotency-key': 'queued-withdrawal-key-001' }, payload });
+    assert.equal(response.statusCode, 202);
+    assert.equal(response.json().workflowStage, 'awaiting_authority');
+  } finally { await app.close(); }
+});
+
 test('partner approval issuance requires its separate scope and is bound to authenticated tenant credential', async () => {
   const h = harness(['withdrawals:submit', 'withdrawals:approve']);
   const app = buildTenantTestServer(h);

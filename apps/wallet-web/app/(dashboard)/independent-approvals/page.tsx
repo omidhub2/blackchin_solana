@@ -21,17 +21,17 @@ export default function IndependentApprovalsPage(){
     if(!selected)throw new Error('Select a request first.');
     return api.post(base+'/requests/'+encodeURIComponent(selected.reference)+'/'+action,
       {totp,...(action==='approve'?{expiresAt:new Date(expiry).toISOString()}:{})});
-  },onSuccess:async()=>{setTotp('');setSelected(null);setNotice('Decision recorded. Continue using the original withdrawal request and idempotency key.');await cache.invalidateQueries({queryKey:['unified-review-requests']});}});
+  },onSuccess:async()=>{setTotp('');setSelected(null);setNotice('Decision recorded. Approved transfers continue automatically on the server. Check Withdrawals for progress.');await cache.invalidateQueries({queryKey:['unified-review-requests']});}});
   function choose(row:Review,decision:'approve'|'reject'){
     mutation.reset();setNotice('');setTotp('');setSelected(row);setAction(decision);
-    setExpiry(localDate(new Date(Math.min(Date.now()+300000,new Date(row.expires_at).getTime()))));
+    setExpiry(localDate(new Date(Math.min(Date.now()+900000,new Date(row.expires_at).getTime()))));
   }
   const error=session.error??list.error;
   return <div className="space-y-6">
     <PageHeader title="Independent approvals" subtitle="Review signing requests with your existing dashboard account."/>
     <Panel className="space-y-2 p-5">
       <p className="text-sm text-slate-300">{session.data?.canApprove?'You are the designated second administrator. Use a fresh code from your existing dashboard Authenticator to decide.':'Read-only access. Only the designated second administrator may approve or reject.'}</p>
-      <p className="text-xs text-slate-400">The decision authorizes signing, not a new transfer. Continue with the original request and idempotency key. Same-root collections to Child 0 remain automatically verified by Authority.</p>
+      <p className="text-xs text-slate-400">After approval, the server automatically continues the existing withdrawal. The client can be closed. Check Withdrawals for signing, broadcast and confirmation status. Same-root collections to Child 0 remain automatically verified by Authority.</p>
     </Panel>
     {error?<p role="alert" className="text-rose-300">Authority review is unavailable. {error.message}</p>:null}
     {notice?<p role="status" className="text-emerald-300">{notice}</p>:null}

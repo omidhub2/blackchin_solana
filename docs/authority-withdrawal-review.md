@@ -211,26 +211,57 @@ the audit event. It cannot revive an expired request or extend the original
 tenant approval. The request deadline remains 15 minutes. Login requires
 password and TOTP with persistent replay prevention.
 
-The supplied `scripts/tenant-withdrawal-client.py` explicitly requests a
-900-second tenant approval. Keep it open after typing `SEND`: it checks status
-and resumes the exact same key/payload every 10 seconds only while the API
-reports the explicit pre-signer `awaiting_authority` stage. A signature,
-completion, failed status, expiry, HTTP error or unreadable/timed-out response
-stops further submissions. Other processing stages are polled with GET only.
-The first read also prevents reuse of a failed key or resubmission of an
-already signed/completed payment. Eight offline client tests cover these
-boundaries (`python -m unittest discover -s test -p tenant_withdrawal_client_test.py`).
-The client performs no network work when imported by tests.
+Tenant and dashboard approval issuance now default to **900 seconds** (15
+minutes); explicit shorter expiry remains supported. Replaying an old approval
+never extends its original deadline. The review card defaults to the remaining
+queue deadline, capped at 15 minutes.
 
-For other clients, after final approval submit the **same** withdrawal payload with the **same**
-idempotency key and the **same** tenant API credential. Only an explicit
-`awaiting_authority` row may resume, and it is claimed atomically. Other
-processing rows cannot resume. The tenant approval must still be unexpired;
-use `expiresInSeconds: 900` when creating it if administrators need time.
-Current policy freeze, destination, limits and wallet lifecycle are checked
-again. The original quota reservation is not counted twice. The API prepares
-a fresh blockhash; Authority binds the exact message only at consumption
-and independently checks genesis, blockhash validity and current fee.
+A tenant makes one withdrawal POST. A pending independent approval returns
+**HTTP 202**, `status: processing`, `workflowStage: awaiting_authority` and a null
+signature, and `serverManaged: true` when the worker is configured. The client can close immediately. The server owns continuation,
+signing, broadcast and finality reconciliation; a second POST is not required.
+GET `/api/v1/tenant/withdrawals/{idempotencyKey}` reports its progress. Approval
+is permission to sign, not evidence of broadcast or final confirmation.
+
+The existing withdrawal reconciliation worker also processes a durable pending
+Authority queue, at intervals capped at 10 seconds while remote signing and
+signed tenant execution are configured. API restarts rediscover the saved rows;
+no in-memory callback or browser session is needed. This uses the existing
+worker's cluster advisory lock, health checks and shutdown lifecycle. Mainnet
+requires `WITHDRAWAL_RECONCILIATION_ENABLED=true`. Batches rotate by row ID so
+pending approvals do not starve later requests.
+
+Discovery requires the original tenant and credential to be active, the submit
+scope present, an unexpired approved/consumed tenant approval, and an explicit
+unsigned `awaiting_authority` row. Execution uses a freshly signed tenant context
+and the restricted tenant pool. It cannot insert a replacement reservation.
+A database compare-and-set elects one sender even if a legacy client races the
+worker. Current policy freeze, destination, limits, hot-wallet and HD lifecycle
+checks apply again; the original quota reservation is not counted twice. The
+credential and worker ownership are checked again before Rust invocation.
+The API prepares a fresh blockhash; Authority independently checks the exact
+message, network genesis and current fee. Rejection and expiry stop execution.
+Signed or ambiguous outcomes leave this queue and remain owned by reconciliation;
+they are never automatically sent again by continuation.
+
+The Python client explicitly requests 900 seconds, submits once and exits after
+HTTP 202. It never resubmits a pending, signed, failed or uncertain payment.
+Offline tests cover these boundaries:
+
+```bash
+python -m unittest discover -s test -p tenant_withdrawal_client_test.py
+node --test test/authority-withdrawal-continuation.test.js test/tenant-withdrawal.service.test.js test/tenant-withdrawal.api.test.js
+```
+
+This update uses existing tables and grants: no new application migration,
+identity bootstrap, MFA enrollment or key rotation is required. Deploy the
+release and restart the API, dashboard and review services using the normal
+release switch; do not rerun initial identity migration helpers.
+`scripts/update-unified-release.sh ARTIFACT COMMIT SHA256` performs the
+root-owned release/cache preparation, read-only preflight, service switch and
+readiness checks, with code rollback on failure. It does not load migrator
+credentials or change identities. Review-only
+standalone service users must restart that service to load the new card text.
 
 Rust stores the nonce and result durably before returning a signature. The
 API stores the signature before broadcast. Workflow history is visible in

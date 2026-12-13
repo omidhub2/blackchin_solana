@@ -55,6 +55,7 @@ export function createTenantWithdrawalService({
   db, rpc, network, commitment, cipher,
   tenantWithdrawalPolicy = null,
   remoteWalletSigner = null,
+  serverManagedWithdrawals = false,
   hotWallets = null,
   log = () => {}
 }) {
@@ -89,12 +90,12 @@ export function createTenantWithdrawalService({
     };
   }
 
-  async function reserve({ tenantId, credentialId, approvalReference, idempotencyKey, requestHash, walletPublicKey, toPublicKey, amountLamports }) {
+  async function reserve({ tenantId, credentialId, approvalReference, idempotencyKey, requestHash, walletPublicKey, toPublicKey, amountLamports, resumeOnly = false }) {
     const client = await db.connect();
     try {
       await client.query('BEGIN');
       await tryLockWalletOperation(client, network, walletPublicKey);
-      const inserted = await client.query(
+      const inserted = resumeOnly ? { rowCount: 0, rows: [] } : await client.query(
         `INSERT INTO api_idempotency_keys
            (tenant_id, tenant_credential_id, approval_reference, idempotency_key,
             request_hash, status, wallet_public_key, operation, network, to_public_key, amount_lamports)
@@ -110,7 +111,7 @@ export function createTenantWithdrawalService({
       }
       const existingResult = await client.query(
         `SELECT id, request_hash, status, response_json, wallet_public_key,
-                approval_reference, operation, network, to_public_key, amount_lamports, workflow_stage, tenant_credential_id
+                approval_reference, operation, network, to_public_key, amount_lamports, workflow_stage, tenant_credential_id, transaction_signature
            FROM api_idempotency_keys
           WHERE tenant_id = $1 AND idempotency_key = $2 LIMIT 1`,
         [tenantId, idempotencyKey]
@@ -123,14 +124,16 @@ export function createTenantWithdrawalService({
         throw conflict('Idempotency-Key was already used for a different tenant withdrawal', 'IDEMPOTENCY_KEY_REUSED');
       }
       if (existing.status === 'processing' && existing.workflow_stage === 'awaiting_authority'
-          && String(existing.tenant_credential_id) === credentialId) {
+          && !existing.transaction_signature && String(existing.tenant_credential_id) === credentialId) {
         const claimed = await client.query(`UPDATE api_idempotency_keys SET workflow_stage='reserved',updated_at=now()
-          WHERE id=$1 AND workflow_stage='awaiting_authority' AND status='processing' RETURNING id`, [existing.id]);
+          WHERE id=$1 AND workflow_stage='awaiting_authority' AND status='processing'
+            AND transaction_signature IS NULL RETURNING id`, [existing.id]);
         if (claimed.rowCount !== 1) throw conflict('Withdrawal is already being resumed', 'IDEMPOTENCY_IN_PROGRESS');
+        await assertNoActiveSweep(client, network, walletPublicKey);
         await client.query('COMMIT');
         return { reserved: true, resumed: true, id: existing.id };
       }
-      if (existing.status === 'completed') {
+      if (!resumeOnly && existing.status === 'completed') {
         await client.query('COMMIT');
         return { reserved: false, replay: existing.response_json };
       }
@@ -204,7 +207,7 @@ export function createTenantWithdrawalService({
       return { ...estimate, network, walletType: 'hd_child' };
     },
 
-    async submit(input) {
+    async submit(input, { resumeOnly = false, assertOwnership = async () => {} } = {}) {
       const tenantId = assertTenantId(input?.tenantId);
       const credentialId = assertTenantId(input?.credentialId);
       const { idempotencyKey, fromPublicKey, toPublicKey, amountSol, approvalReference } = input ?? {};
@@ -230,7 +233,7 @@ export function createTenantWithdrawalService({
       const requestHash = hashTenantWithdrawalRequest({ fromPublicKey, toPublicKey, amountLamports, network, approvalReference });
       const reservation = await reserve({
         tenantId, credentialId, approvalReference, idempotencyKey, requestHash,
-        walletPublicKey: fromPublicKey, toPublicKey, amountLamports
+        walletPublicKey: fromPublicKey, toPublicKey, amountLamports, resumeOnly
       });
       if (!reservation.reserved) return { ...reservation.replay, replayed: true };
 
@@ -309,6 +312,7 @@ export function createTenantWithdrawalService({
             publicKey: fromPublicKey, network, toPublicKey, amountLamports,
             intentId: idempotencyKey, approvalReference,
             onAuthorized: async () => {
+              await assertOwnership();
               const result = await db.query(`UPDATE api_idempotency_keys SET workflow_stage='signing',last_error_code=NULL,updated_at=now()
                 WHERE tenant_id=$1 AND idempotency_key=$2 AND status='processing' AND transaction_signature IS NULL`,[tenantId,idempotencyKey]);
               if (result.rowCount !== 1) throw new Error('Unable to persist signer invocation boundary');
@@ -332,7 +336,7 @@ export function createTenantWithdrawalService({
               WHERE tenant_id=$1 AND idempotency_key=$2 AND status='processing' AND transaction_signature IS NULL`,
               [tenantId, idempotencyKey, error.code]);
             return { idempotencyKey, status: 'processing', workflowStage: 'awaiting_authority',
-              approvalReference, network, signature: null, requiresAuthorityApproval: true };
+              approvalReference, network, signature: null, requiresAuthorityApproval: true, serverManaged: serverManagedWithdrawals };
           }
           const stage = error.code === 'AUTHORITY_REJECTED' ? 'authorization_rejected'
             : error.code === 'AUTHORITY_UNAVAILABLE' ? 'authority_unavailable' : 'preparation_failed';
