@@ -19,7 +19,11 @@ try {
         if (path.endsWith('/auth/session'))
             result = signedIn ? session : { user: null, signupEnabled: true };
         else if (path.endsWith('/wallets'))
-            result = { roots: [{ id: 'root-1', label: 'Everyday wallet', state: 'active' }], accounts: [{ id: 'account-1', rootId: 'root-1', label: 'Everyday wallet', chain: 'solana', network: 'devnet', address, index: 0, kind: 'hd_child', balanceLamports: '16572750', error: null }], executionEnabled: true };
+            result = { roots: [{ id: 'root-1', label: 'Everyday wallet', state: 'active' },{id:'root-2',label:'Savings',state:'active'}], accounts: [
+                { id: 'account-2', rootId: 'root-1', label: 'Everyday wallet', chain: 'solana', network: 'devnet', address:'6N3sh6C7Pn1fojxzwfCR9n8woecQ1rYUvSNA9LJ2wnot', index: 1, kind: 'hd_child', balanceLamports: '2000000', error: null },
+                { id: 'account-1', rootId: 'root-1', label: 'Everyday wallet', chain: 'solana', network: 'devnet', address, index: 0, kind: 'hd_child', balanceLamports: '16572750', error: null },
+                { id: 'account-3', rootId: 'root-2', label: 'Savings', chain: 'solana', network: 'devnet', address:'E4j4DE1jD1yUrv4fMspBoB2vzVKJs91VZiXya9idaNsr', index: 0, kind: 'hd_child', balanceLamports: '3000000', error: null }
+            ], executionEnabled: true };
         else if (path.endsWith('/actions') || path.endsWith('/activity'))
             result = { items: [] };
         else if (path.endsWith('/transfers/prepare'))
@@ -36,10 +40,25 @@ try {
     signedIn = true;
     await page.reload();
     await page.getByRole('heading', { name: 'Good to see you, Alex.' }).waitFor();
-    await page.locator('.balance-amount').filter({ hasText: '0.01657275' }).waitFor();
+    await page.locator('.balance-amount').filter({ hasText: '0.02157275' }).waitFor();
+    await page.getByLabel('Display balance').selectOption('root:root-1');
+    await page.locator('.balance-amount').filter({hasText:'0.01857275'}).waitFor();
+    await page.getByLabel('Display balance').selectOption('account:account-2');
+    await page.locator('.balance-amount').filter({hasText:'0.002'}).waitFor();
+    await page.getByRole('button',{name:'Refresh wallet balances',exact:true}).click();
+    await page.locator('.balance-amount').filter({hasText:'0.002'}).waitFor();
+    await page.getByLabel('Display balance').selectOption('account:account-3');
+    await page.locator('.balance-amount').filter({hasText:'0.003'}).waitFor();
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'My wallets',exact:true}).click();
+    const children=await page.locator('.wallet-group').first().locator('.wallet-account>div>strong').allTextContents();
+    assert.deepEqual(children,['Child 0 ','Child 1 ']);
+    await page.getByRole('button',{name:'Show balance for Everyday wallet Child 1',exact:true}).click();
+    await page.locator('.balance-amount').filter({hasText:'0.002'}).waitFor();
+    await page.getByLabel('Display balance').selectOption('account:account-1');
     await page.screenshot({ path: new URL('../test-artifacts/wallet-desktop.png', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'), fullPage: true });
     await page.getByRole('button', { name: 'Receive', exact: true }).click();
     await page.getByRole('dialog').waitFor();
+    assert.match(await page.getByRole('dialog').innerText(),/Child 0/);
     assert.equal(await page.locator('dialog svg').count() > 0, true);
     await page.keyboard.press('Escape');
     assert.equal(await page.getByRole('dialog').count(), 0);
@@ -55,6 +74,7 @@ try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await page.getByRole('heading', { name: 'Good to see you, Alex.' }).waitFor();
+    await page.getByLabel('Display balance').selectOption('account:account-1');
     await page.locator('.balance-amount').filter({ hasText: '0.01657275' }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, 'Mobile horizontal overflow');
     await page.screenshot({ path: new URL('../test-artifacts/wallet-mobile.png', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'), fullPage: true });
@@ -63,7 +83,7 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
     assert.deepEqual(errors, []);
     await context.close();
-    console.log('PASS: desktop/mobile layouts, CSP hydration, receive dialog, transfer review/status, mobile navigation. Fixtures only; no funds sent.');
+    console.log('PASS: ordered Child 0 labels, all/root/child balance selection, two HD wallets, desktop/mobile layouts, CSP hydration, receive dialog, transfer review/status. Fixtures only; no funds sent.');
 }
 finally {
     await browser.close();

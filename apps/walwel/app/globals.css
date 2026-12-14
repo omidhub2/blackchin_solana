@@ -435,3 +435,10 @@ select{width:auto;max-width:100%;padding-right:30px}
 .account-name,.wallet-group-head>div,.wallet-account>div,.activity-name,.setting-row>div{min-width:0}
 .account-name strong,.wallet-group-head h2{overflow-wrap:anywhere}
 .account-value{flex-shrink:0;max-width:45%;overflow-wrap:anywhere}
+.balance-selector{display:block;position:relative;margin-top:16px;max-width:100%}
+.balance-selector>span{display:block;margin-bottom:6px;color:#c5ddce;font-size:12px}
+.balance-selector select{width:100%;min-height:44px;background:#fff;color:var(--forest);border-color:#d4e5d8;font-size:13px;border-radius:10px}
+.balance-selector select:focus-visible{outline-color:#d3edb5;outline-offset:3px}
+.balance-card .balance-amount{margin-top:16px}
+.wallet-account>.icon-button{flex-shrink:0;min-width:40px;min-height:44px}
+@media(max-width:680px){.wallet-account{flex-wrap:wrap}.wallet-account-balance{max-width:45%;overflow-wrap:anywhere;white-space:normal}.balance-selector select{font-size:12px}}

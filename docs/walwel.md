@@ -169,6 +169,20 @@ transaction that the user already confirmed and the signer accepted.
 
 ## Operational limits
 
+HD accounts display their real zero-based derivation index: Child 0, Child 1,
+and so on, consistently in wallet lists, sending, receiving and activity.
+The Overview balance selector can show all wallets, one HD root's total, or a
+single child. Unknown balances remain unavailable rather than becoming zero.
+
+For UI-only updates, build with `scripts/build-walwel-web-release.sh` and apply
+with `sudo python3 scripts/update-walwel-web.py ARTIFACT COMMIT SHA256`. The
+artifact omits dependencies; the updater requires unchanged backend sources,
+schema and dependency lockfiles, reuses installed read-only files via hard links,
+creates a separate writable Next cache and restarts only `walwel-web`. It replaces
+overlaid files rather than writing through shared links, and restores the previous
+UI release if readiness fails. Core services, policy, keys and API are unchanged.
+The build requires at least 768 MiB available space and deployment 256 MiB.
+
 Maximum five roots and 50 accounts per HD root in this version. Setup is
 serialized per user; a pending setup needs recovery/review before another
 creation. Transfers reserve one in-flight request per source. A setup result
