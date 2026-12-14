@@ -13,7 +13,7 @@ try {
     const session = { user: { id: 'fixture-user', email: 'fixture@example.com', name: 'Alex Morgan', status: 'active', mfaEnabled: true }, csrf: 'fixture-csrf' };
     let signedIn = false;
     const address = 'E65AeeGhoAuyPnSD1Sz5tjWT89XKTm48EH7LRbo1kSv6';
-    await page.route('**/api/walwel/**', async (route) => {
+    await context.route('**/api/walwel/**', async (route) => {
         const path = new URL(route.request().url()).pathname;
         let result = {};
         if (path.endsWith('/auth/session'))
@@ -32,15 +32,74 @@ try {
             result = { id: 'fixture-transfer', state: 'under_review' };
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(result) });
     });
+    await page.emulateMedia({ colorScheme: 'light' });
     const response = await page.goto(origin);
     await page.getByRole('heading', { name: 'Welcome back.' }).waitFor();
     assert.match(response.headers()['content-security-policy'], /nonce-/);
     assert.doesNotMatch(response.headers()['content-security-policy'], /script-src[^;]*unsafe-inline/);
+    const theme = page.getByLabel('Color theme', { exact: true });
+    const appearance = async (value) => {
+        await page.waitForFunction(value => document.documentElement.dataset.theme === value, value);
+    };
+    const contrast = async () => {
+        const ratios = await page.evaluate(() => {
+            const luminance = color => {
+                const rgb = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => {
+                    v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+                });
+                return rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
+            };
+            return [...document.querySelectorAll('.muted,.small-note,.field>span,.account-name small,.theme-picker select')]
+                .filter(el => el.getClientRects().length)
+                .map(el => {
+                    let parent = el;
+                    while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement;
+                    if (!parent || getComputedStyle(parent).backgroundImage !== 'none') return 99;
+                    const a = luminance(getComputedStyle(el).color), b = luminance(getComputedStyle(parent).backgroundColor);
+                    return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+                });
+        });
+        assert.ok(ratios.every(value => value >= 4.5), `Text contrast: ${ratios.join(', ')}`);
+    };
+    await appearance('light');
+    await theme.selectOption('dark');
+    await appearance('dark');
+    await contrast();
+    assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(48, 50, 56)');
+    await page.screenshot({ path: new URL('../test-artifacts/login-dark-desktop.png', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'), fullPage: true });
+    await page.reload();
+    await page.getByRole('heading', { name: 'Welcome back.' }).waitFor();
+    await appearance('dark');
+    assert.equal(await theme.inputValue(), 'dark');
+    await theme.selectOption('light');
+    await appearance('light');
+    await contrast();
     await page.screenshot({ path: new URL('../test-artifacts/login-desktop.png', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'), fullPage: true });
     signedIn = true;
     await page.reload();
     await page.getByRole('heading', { name: 'Good to see you, Alex.' }).waitFor();
     await page.locator('.balance-amount').filter({ hasText: '0.02157275' }).waitFor();
+    await theme.selectOption('dark');
+    await appearance('dark');
+    await contrast();
+    const other = await context.newPage();
+    other.on('pageerror', e => errors.push(e.message));
+    await other.goto(origin);
+    await other.getByRole('heading', { name: 'Good to see you, Alex.' }).waitFor().catch(async error => {
+        console.error('Second tab:', await other.locator('body').innerText(), errors);
+        throw error;
+    });
+    await other.getByLabel('Color theme').selectOption('light');
+    await appearance('light');
+    await other.close();
+    await theme.selectOption('system');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await appearance('dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await appearance('light');
+    await theme.selectOption('dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await appearance('dark');
     await page.getByLabel('Display balance').selectOption('root:root-1');
     await page.locator('.balance-amount').filter({hasText:'0.01857275'}).waitFor();
     await page.getByLabel('Display balance').selectOption('account:account-2');
@@ -58,6 +117,8 @@ try {
     await page.screenshot({ path: new URL('../test-artifacts/wallet-desktop.png', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'), fullPage: true });
     await page.getByRole('button', { name: 'Receive', exact: true }).click();
     await page.getByRole('dialog').waitFor();
+    await contrast();
+    assert.equal(await page.locator('.qr-box').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
     assert.match(await page.getByRole('dialog').innerText(),/Child 0/);
     assert.equal(await page.locator('dialog svg').count() > 0, true);
     await page.keyboard.press('Escape');
@@ -81,9 +142,18 @@ try {
     await page.getByRole('navigation', { name: 'Mobile navigation' }).getByRole('button', { name: 'Wallets' }).click();
     await page.getByRole('heading', { name: 'A home for every wallet.' }).waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+    await contrast();
+    assert.equal(await page.locator('.wallet-group').first().evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(39, 41, 46)');
+    await page.getByRole('navigation', { name: 'Mobile navigation' }).getByRole('button', { name: 'Security' }).click();
+    await contrast();
+    await theme.selectOption('light');
+    await appearance('light');
+    await contrast();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+    await page.screenshot({ path: new URL('../test-artifacts/security-light-mobile.png', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'), fullPage: true });
     assert.deepEqual(errors, []);
     await context.close();
-    console.log('PASS: ordered Child 0 labels, all/root/child balance selection, two HD wallets, desktop/mobile layouts, CSP hydration, receive dialog, transfer review/status. Fixtures only; no funds sent.');
+    console.log('PASS: light/dark/system appearance, saved preference, cross-tab sync, text contrast, mobile layouts, Child labels/balances, CSP hydration, receive dialog, transfer review/status. Fixtures only; no funds sent.');
 }
 finally {
     await browser.close();
