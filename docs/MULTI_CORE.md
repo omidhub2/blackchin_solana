@@ -104,3 +104,23 @@ The migration test verifies an existing Solana sentinel row is unchanged.
 Run the existing Solana/tenant/custody/reconciliation regressions separately.
 Both web apps require typecheck/build; Walwel `npm run verify:ui` uses isolated browser
 fixtures to check unavailable-network selection and return to existing Solana balances.
+
+## Deploying on the existing VPS
+
+`scripts/build-multi-core-release.py` builds both Linux frontends sequentially, with
+private temporary copies of the exactly matching installed dependencies. The artifact
+contains source and compiled frontends, not another gigabyte of dependencies. It runs
+isolated new-feature and Solana regressions and never changes production paths.
+
+`scripts/deploy-multi-core.py ARTIFACT COMMIT SHA256` performs read-only artifact,
+dependency, protected-source and original-migration checks. With `sudo` and `--activate`,
+it stages separate releases using unchanged dependency hardlinks, applies only additive
+migration 0030 through the existing root-only migrator.env, verifies Mainnet readiness,
+and enables draft storage through a dedicated core API drop-in. It restarts only the
+two APIs and two web services. Signer, Authority, Vault and private identity services
+remain running. Existing keys, tenants, policies, passwords and MFA are preserved.
+
+Activation failure restores both previous release pointers and the draft flag. The
+additive migration is retained; no migration history or draft data is deleted. Run the
+new release's read-only preflight when verifying a rollback with migration 0030 retained.
+Root activation can be launched as a systemd transient unit to survive an SSH disconnect.
