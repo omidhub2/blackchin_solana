@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fail } from './auth.mjs';
 import { solana } from './core.mjs';
+import { assertLegacyNetworkSelection, networkCatalog } from '../../../src/core/networks/catalog.js';
 export function createWalwelWallets({ db, core, auth, proofCodec, tenantId, network, executionEnabled = false }) {
     const ready = () => { if (!executionEnabled)
         throw fail('Wallet execution is not activated on this server yet.', 'EXECUTION_DISABLED', 503); };
@@ -62,6 +63,8 @@ export function createWalwelWallets({ db, core, auth, proofCodec, tenantId, netw
         return result.rows[0];
     }
     return {
+        networkCatalog() { return networkCatalog(network); },
+        assertNetworkSelection(id) { return assertLegacyNetworkSelection(id, network); },
         async overview(user) {
             const roots = (await db.query('SELECT id,label,chain,network,state,created_at FROM walwel_roots WHERE user_id=$1 ORDER BY created_at', [user.id])).rows;
             const rows = (await db.query('SELECT a.*,r.label AS root_label FROM walwel_accounts a JOIN walwel_roots r ON r.id=a.root_id WHERE a.user_id=$1 ORDER BY a.created_at', [user.id])).rows;

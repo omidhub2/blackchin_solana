@@ -2,6 +2,7 @@
 import { chromium } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
+import { networkCatalog } from '../../../src/core/networks/catalog.js';
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 const errors = [];
 const origin = 'http://127.0.0.1:3103';
@@ -12,12 +13,16 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     const session = { user: { id: 'fixture-user', email: 'fixture@example.com', name: 'Alex Morgan', status: 'active', mfaEnabled: true }, csrf: 'fixture-csrf' };
     let signedIn = false;
+    let writes = 0;
     const address = 'E65AeeGhoAuyPnSD1Sz5tjWT89XKTm48EH7LRbo1kSv6';
     await context.route('**/api/walwel/**', async (route) => {
         const path = new URL(route.request().url()).pathname;
+        if (route.request().method() === 'POST') writes++;
         let result = {};
         if (path.endsWith('/auth/session'))
             result = signedIn ? session : { user: null, signupEnabled: true };
+        else if (path.endsWith('/networks'))
+            result = networkCatalog('devnet');
         else if (path.endsWith('/wallets'))
             result = { roots: [{ id: 'root-1', label: 'Everyday wallet', state: 'active' },{id:'root-2',label:'Savings',state:'active'}], accounts: [
                 { id: 'account-2', rootId: 'root-1', label: 'Everyday wallet', chain: 'solana', network: 'devnet', address:'6N3sh6C7Pn1fojxzwfCR9n8woecQ1rYUvSNA9LJ2wnot', index: 1, kind: 'hd_child', balanceLamports: '2000000', error: null },
@@ -79,6 +84,15 @@ try {
     await page.reload();
     await page.getByRole('heading', { name: 'Good to see you, Alex.' }).waitFor();
     await page.locator('.balance-amount').filter({ hasText: '0.02157275' }).waitFor();
+    const writesBeforeSelection = writes;
+    await page.getByLabel('Wallet network', { exact: true }).selectOption('bsc-mainnet');
+    await page.getByRole('heading', { name: 'BNB Smart Chain', exact: true }).waitFor();
+    assert.equal(await page.locator('.balance-amount').count(), 0, 'No Solana balance under BSC');
+    assert.equal(await page.getByRole('button', { name: 'Send', exact: true }).count(), 0);
+    await page.screenshot({ path: new URL('../test-artifacts/network-unavailable.png', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'), fullPage: true });
+    await page.getByRole('button', { name: 'Back to your active network' }).click();
+    await page.locator('.balance-amount').filter({ hasText: '0.02157275' }).waitFor();
+    assert.equal(writes, writesBeforeSelection, 'Network selection must not submit a setup or payment');
     await theme.selectOption('dark');
     await appearance('dark');
     await contrast();

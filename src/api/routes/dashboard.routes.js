@@ -1,4 +1,5 @@
 import { readDemoReceipts } from '../../infrastructure/webhooks/demo-reader.js';
+import { registerDashboardNetworkRoutes } from './network-foundation.routes.js';
 import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
 import { randomUUID } from 'node:crypto';
 import { dashboardNotifications, NOTIFICATION_CATEGORIES } from '../../infrastructure/database/dashboard-notifications.repository.js';
@@ -100,6 +101,9 @@ export async function dashboardRoutes(app) {
     }
     return { url: url.toString() };
   });
+
+  registerDashboardNetworkRoutes(app, { auth: authHook, admin: adminGuard,
+    secondApprover: requireSecondApprover, limiter: mutationLimiter, services });
 
   // -------------------------------------------------------------------------
   // Authentication

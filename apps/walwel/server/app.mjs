@@ -40,7 +40,18 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
         const known = Number.isInteger(error.statusCode) && error.statusCode >= 400 && error.statusCode < 500;
         reply.code(known ? error.statusCode : 503).send({ error: known ? error.code : 'SERVICE_UNAVAILABLE', message: known ? error.message : 'This service is temporarily unavailable. Check pending requests before retrying.' });
     });
-    const route = (method, url, handler) => app.route({ method, url: '/api/walwel' + url, handler });
+    const route = (method, url, handler) => app.route({ method, url: '/api/walwel' + url, handler: async (req, reply) => {
+        if (!url.startsWith('/auth/') && url !== '/health') {
+            // Legacy requests without a network keep their original configured runtime.
+            // Explicit selections are never silently routed to Solana.
+            const queryId = req.query?.networkId;
+            const bodyId = req.body?.networkId;
+            if (queryId !== undefined || bodyId !== undefined) await session(req);
+            if (queryId !== undefined) wallets.assertNetworkSelection(queryId);
+            if (bodyId !== undefined) wallets.assertNetworkSelection(bodyId);
+        }
+        return handler(req, reply);
+    } });
     route('GET', '/health', async () => { await db.query('SELECT 1'); return { ok: true, service: 'walwel' }; });
     route('GET', '/auth/session', async (req) => {
         const user = await auth.authenticate(token(req));
@@ -60,6 +71,7 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
     route('POST', '/auth/mfa/verify', async (req, reply) => { const user = await session(req, false); await rate('enroll:' + user.id, 8); return loginResult(reply, await auth.verifyEnrollment(user, req.body?.totp)); });
     route('POST', '/auth/logout', async (req, reply) => { await session(req, false); await auth.logout(token(req)); reply.header('Set-Cookie', `${cookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${development ? '' : '; Secure'}`); return { ok: true }; });
     route('GET', '/wallets', async (req) => wallets.overview(await session(req)));
+    route('GET', '/networks', async (req) => { await session(req); return wallets.networkCatalog(); });
     route('POST', '/wallets', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.createRoot(user, req.body ?? {}); });
     route('POST', '/wallets/:id/accounts', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.createAccount(user, req.params.id, req.body ?? {}); });
     route('GET', '/accounts/:id/activity', async (req) => wallets.activity(await session(req), req.params.id));

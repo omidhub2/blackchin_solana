@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Activity, Cpu, Radio, Server } from 'lucide-react';
 
-import { PageHeader } from '@/components/page-header';
+import { NetworkWorkspace } from '@/components/network-workspace';
 import { StatusBadge } from '@/components/status-badge';
 import { InlineError, Panel } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -12,6 +12,10 @@ import { useI18n } from '@/lib/i18n';
 import type { NetworkResponse } from '@/lib/types';
 
 export default function NetworkPage() {
+  return <NetworkWorkspace><LegacySolanaNetwork/></NetworkWorkspace>;
+}
+
+function LegacySolanaNetwork() {
   const { t } = useI18n();
 
   const network = useQuery({
@@ -24,7 +28,6 @@ export default function NetworkPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t('network.title')} subtitle={t('network.subtitle')} />
 
       {network.error ? <InlineError message={network.error.message} onRetry={() => network.refetch()} /> : null}
 

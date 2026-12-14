@@ -8,6 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "test:multi-core": "node --test --test-concurrency=1 test/multi-core.test.js test/multi-core-api.test.js test/multi-core-profiles.integration.test.js",
     "wallet:create": "node create-wallet.js",
     "test": "node --test",
     "test:wallet": "node --test test/wallet-storage.test.js",

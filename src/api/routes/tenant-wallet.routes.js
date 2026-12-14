@@ -1,4 +1,6 @@
 import { withdrawalProgress } from '../../core/withdrawals/withdrawal-progress.js';
+import { registerTenantNetworkRoutes } from './network-foundation.routes.js';
+import { assertLegacyNetworkSelection } from '../../core/networks/catalog.js';
 /**
  * Tenant-scoped Solana HD wallet API.
  *
@@ -59,6 +61,15 @@ export async function tenantWalletRoutes(app) {
   const appServices = (request) => getServices(app, request);
   const services = (request) => appServices(request).tenantWallets;
   const tenantId = (request) => request.tenant.id;
+
+  app.addHook('preHandler', async request => {
+    // Explicit new network selections may not fall through to legacy Solana.
+    for (const id of [request.query?.networkId, request.body?.networkId, request.headers['x-network-id']]) {
+      if (id !== undefined) assertLegacyNetworkSelection(id, appServices(request).deps.network);
+    }
+  });
+
+  registerTenantNetworkRoutes(app, { scope: requireTenantScope('wallets:read'), services: appServices });
 
   app.get('/identity',{preHandler:requireTenantScope('wallets:read')},async request=>({
     tenantId:String(request.tenant.id),code:request.tenant.code,purpose:request.tenant.purpose,
