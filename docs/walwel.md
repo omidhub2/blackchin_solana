@@ -74,6 +74,24 @@ transfer review and uncertain status, and saves screenshots under ignored
 
 ## VPS installation sequence
 
+For the existing unified VPS, `scripts/deploy-walwel.py ARTIFACT COMMIT SHA256`
+is the initial activation path. Run it as root only after the Linux tests/build.
+It validates the existing private Walwel configuration and restricted local DB,
+preserves the already-generated keys, provisions one dedicated frozen tenant if
+still pending, installs the proof verifier for that tenant, and activates the
+integrated core plus separate Walwel services. It retains the current corporate
+identity, MFA, signer/Vault keys, notification center, automatic reconciliation
+and migration checksums. No core database migration or payment is submitted.
+On an activation failure, corporate code/configuration are restored and Walwel
+execution is closed while its issued credentials are retained for inspection.
+
+After activation, registration, Authenticator enrollment and empty wallet
+creation/receiving are available at `https://91.239.211.189:9443`. The second
+administrator must configure and explicitly unfreeze **only the new Walwel
+tenant** in the existing Security page before a funded withdrawal test. Corporate
+tenant #1 is never assigned to Walwel. Do not reuse the initial activator for
+routine updates of an already-active Walwel service.
+
 The running VPS was inspected read-only: the corporate API, dashboard and
 Authority were active on release `9239e097…`. SSH works; unattended sudo is
 not available. No services or live database were changed during implementation.

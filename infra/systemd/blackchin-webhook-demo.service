@@ -1,0 +1,26 @@
+[Unit]
+Description=BLACKCHIN verified webhook demo receiver
+After=network-online.target
+
+[Service]
+Type=simple
+User=blackchin-webhook-demo
+Group=blackchin-webhook-demo
+WorkingDirectory=/opt/blackchin-production/current
+EnvironmentFile=/etc/blackchin-webhook-demo/receiver.env
+ExecStart=/usr/bin/node scripts/webhook-demo-server.mjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/blackchin-webhook-demo
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=128M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

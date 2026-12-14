@@ -12,10 +12,12 @@ import { Field, Modal } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime, formatSol, shortAddress } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
-import type { HotWallet, ListResponse } from '@/lib/types';
+import type { SessionResponse, HotWallet, ListResponse } from '@/lib/types';
 
 export default function HotWalletsPage() {
   const { t } = useI18n();
+  const session=useQuery({queryKey:['session'],queryFn:()=>api.get<SessionResponse>('/auth/session')});
+  const canSecondApprove=session.data?.canSecondApprove===true;
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [freezeTarget, setFreezeTarget] = useState<HotWallet | null>(null);
@@ -70,7 +72,7 @@ export default function HotWalletsPage() {
     { key: 'max', header: t('hot.maxSingle'), render: (row) => <span className="mono text-slate-400">{formatSol(row.maxSingleLamports)} SOL</span> },
     { key: 'status', header: t('common.status'), render: (row) => <StatusBadge status={row.status} /> },
     { key: 'actions', header: t('common.actions'), searchable: false, render: (row) => (
-      row.status === 'active' ? (
+      !canSecondApprove ? null : row.status === 'active' ? (
         <button type="button" className="btn-danger !px-2.5 !py-1.5 text-[11px]" onClick={() => { setError(null); setFreezeTarget(row); }}>
           <Snowflake size={12} /> {t('hot.freeze')}
         </button>
@@ -87,10 +89,10 @@ export default function HotWalletsPage() {
       <PageHeader
         title={t('hot.title')}
         subtitle={t('hot.subtitle')}
-        actions={
+        actions={canSecondApprove ?
           <button type="button" className="btn-primary" onClick={() => { setError(null); setOpen(true); }}>
             <Plus size={15} /> {t('hot.register')}
-          </button>
+          </button> : null
         }
       />
 

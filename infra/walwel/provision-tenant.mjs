@@ -1,7 +1,8 @@
 // Run as root on the existing VPS. No keys or connection strings are printed.
 import {readFile,open,rename,lstat} from 'node:fs/promises';
 import {parseEnv} from 'node:util';
-const release='/opt/walwel/releases/4c647c170edf44bf575a42c4d533f7c1cb05d55f';
+import {fileURLToPath} from 'node:url';
+const release=fileURLToPath(new URL('../../',import.meta.url)).replace(/\/$/,'');
 const configPath='/etc/walwel/api.env',pending='/etc/walwel/.api.env.tenant-pending';
 if(process.getuid?.()!==0)throw new Error('Run with sudo');
 const {default:pg}=await import(release+'/node_modules/pg/lib/index.js');

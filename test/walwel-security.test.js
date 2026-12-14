@@ -122,7 +122,7 @@ test('ambiguous transfers keep one durable request and cannot be submitted twice
         await db.query("INSERT INTO walwel_roots(id,user_id,label,chain,network,core_hd_id,state) VALUES($1,$2,'Mine','solana','devnet','3','active')", [rootId, user.id]);
         await db.query("INSERT INTO walwel_accounts(id,root_id,user_id,chain,network,public_key,account_index) VALUES($1,$2,$3,'solana','devnet',$4,0)", [accountId, rootId, user.id, from]);
         const calls = [];
-        let outcome = 'processing';
+        let outcome = 'processing', errorCode = 'CORE_OUTCOME_UNKNOWN';
         const core = { async request(method, path, options) {
                 calls.push({ method, path, options });
                 if (path === '/withdrawals/estimate')
@@ -131,7 +131,7 @@ test('ambiguous transfers keep one durable request and cannot be submitted twice
                     return { approval: { status: 'approved' } };
                 if (method === 'POST' && path === '/withdrawals') {
                     const error = new Error('Response lost');
-                    error.code = 'CORE_OUTCOME_UNKNOWN';
+                    error.code = errorCode;
                     throw error;
                 }
                 if (method === 'GET' && path.startsWith('/withdrawals/'))
@@ -161,6 +161,13 @@ test('ambiguous transfers keep one durable request and cannot be submitted twice
         const changed = await wallets.confirm(user, another.id, '654321');
         assert.equal(changed.state, 'failed');
         assert.equal(calls.filter(c => c.method === 'POST' && c.path === '/withdrawals').length, 1);
+        await db.query('UPDATE walwel_users SET auth_version=1 WHERE id=$1', [user.id]);
+        for(const code of ['WALLET_WITHDRAWAL_IN_PROGRESS','WALLET_OPERATION_IN_PROGRESS','RECIPIENT_INITIAL_FUNDING_REQUIRED']){
+            errorCode=code;
+            const request=await wallets.prepare(user,{accountId,to,amountSol:'0.0001'});
+            assert.equal((await wallets.confirm(user,request.id,'654321')).state,'failed');
+            assert.equal((await wallets.action(user,request.id)).state,'failed');
+        }
     }
     finally {
         await pg.close();

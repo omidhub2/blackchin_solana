@@ -8,7 +8,7 @@ if (process.platform !== 'linux' || process.getuid() !== 0 || !/^[1-9][0-9]*$/.t
   throw new Error('As root: node --env-file=/etc/blackchin-production/api.env scripts/resolve-unsigned-withdrawal.mjs TENANT KEY RESOLVE-UNSIGNED');
 }
 if (process.env.SOLANA_NETWORK !== 'mainnet-beta') throw new Error('Explicit Mainnet environment required');
-for (const unit of ['blackchin-api','blackchin-signer','blackchin-authority','blackchin-authority-review']) {
+for (const unit of ['blackchin-api','blackchin-signer','blackchin-authority','blackchin-authority-review','blackchin-dashboard-authority-review']) {
   const output=execFileSync('systemctl',['show',unit,'--property=ActiveState','--property=MainPID'],{encoding:'utf8'});
   const values=Object.fromEntries(output.trim().split('\n').map(line=>line.split('=')));
   if (!['inactive','failed'].includes(values.ActiveState) || values.MainPID !== '0') throw new Error('Stop '+unit+' completely before offline recovery');
@@ -31,9 +31,13 @@ local('blackchin_authority_mainnet',`UPDATE authority_review_requests SET status
 const db=new pg.Client({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:5000});
 try {
   await db.connect(); await db.query('BEGIN');
-  const found=await db.query(`SELECT network,status,transaction_signature,signing_context FROM api_idempotency_keys
+  const found=await db.query(`SELECT network,status,workflow_stage,transaction_signature,signing_context FROM api_idempotency_keys
     WHERE tenant_id=$1 AND idempotency_key=$2 AND operation='withdrawal' FOR UPDATE`,[tenant,key]);
   const row=found.rows[0];
+  if(row?.status==='failed'&&row.workflow_stage==='verified_unsigned'&&!row.transaction_signature){
+    await db.query('COMMIT');
+    console.log('Original unsigned reservation was already resolved; audit evidence preserved.');
+  }else{
   if (!row || row.network!=='mainnet-beta' || row.status!=='processing' || row.transaction_signature ||
       row.signing_context?.intentId!==key || row.signing_context?.tenantId!==tenant) throw new Error('Application record is not an unsigned matching Mainnet intent');
   const result=await db.query(`UPDATE api_idempotency_keys SET status='failed',workflow_stage='verified_unsigned',
@@ -42,6 +46,7 @@ try {
   if (result.rowCount!==1) throw new Error('Recovery state changed');
   await db.query('COMMIT');
   console.log('Unsigned reservation resolved with audit history. Original request preserved. No funds sent. Restart services after reviewing output.');
+  }
 } catch(error) {
   await db.query('ROLLBACK').catch(()=>{});
   console.error('Recovery stopped:',error.message);

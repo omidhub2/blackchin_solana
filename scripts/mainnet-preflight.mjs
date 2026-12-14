@@ -2,6 +2,7 @@
  * --env-file flags. No dotenv fallback, migration, signing or broadcasting. */
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import {readFileSync} from 'node:fs';
 import { assertMainnetRuntime, CUSTODY_GENESIS } from '../src/infrastructure/security/custody-network.js';
 import { assertApplicationRuntimeRole, assertMainnetWalletIsolation } from '../src/infrastructure/security/application-runtime-role.js';
 import { assertTenantRuntimeRole } from '../src/infrastructure/security/tenant-context.js';
@@ -42,6 +43,12 @@ export async function runMainnetPreflight({ env = process.env, configOnly = fals
         count(*) FILTER (WHERE totp_envelope IS NULL)::int AS unenrolled
         FROM dashboard_users WHERE status='active'`);
       if (rows[0].admins < 2 || rows[0].unenrolled !== 0) throw new Error('Enroll all operators and two independent admins');
+    });
+    if (env.DASHBOARD_AUTH_MODE==='unified') await check('private_dashboard_identity',async()=>{
+      if(env.DASHBOARD_IDENTITY_URL!=='http://127.0.0.1:3002')throw new Error('Private identity endpoint required');
+      const token=readFileSync(env.DASHBOARD_IDENTITY_READ_TOKEN_FILE,'utf8').trim();
+      const response=await fetch(env.DASHBOARD_IDENTITY_URL+'/internal/health',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token}});
+      if(!response.ok||(await response.json()).ready!==true)throw new Error('Private dashboard identities unavailable');
     });
     if (beforeActivation) await check('withdrawals_frozen', async () => {
       const { rows } = await control.query('SELECT count(*)::int AS count FROM tenant_withdrawal_policies WHERE enabled=true AND emergency_frozen=false');

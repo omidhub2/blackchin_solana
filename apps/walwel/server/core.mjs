@@ -36,6 +36,8 @@ export function createCoreClient({ baseUrl, apiKey, fetchImpl = fetch }) {
             }
             if (!response.ok) {
                 const code = typeof data.error === 'string' && /^[A-Z_]{1,80}$/.test(data.error) ? data.error : 'CORE_ERROR';
+                if(code==='RECIPIENT_INITIAL_FUNDING_REQUIRED'&&typeof data.details?.minimumTransferSol==='string'&&/^\d+(?:\.\d{1,9})?$/.test(data.details.minimumTransferSol))
+                    throw fail(`This recipient needs an initial transfer of at least ${data.details.minimumTransferSol} SOL.`,code,400);
                 throw fail(response.status >= 500 ? 'The wallet engine could not complete this request.' : 'The wallet engine rejected this request.', code, response.status);
             }
             return data;

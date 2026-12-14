@@ -1,3 +1,4 @@
+import { assertRecipientFunding } from './recipient-funding.js';
 /**
  * Fail-closed tenant withdrawal authorization for native SOL.
  *
@@ -68,7 +69,7 @@ async function isRegisteredCollection(db, tenantId, source, destination, network
   return result.rowCount===1;
 }
 
-export function createTenantWithdrawalPolicyService({ db, log = () => {}, walwelCustomer = false } = {}) {
+export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () => {}, walwelCustomer = false } = {}) {
   if (!db || typeof db.connect !== 'function') {
     throw new TypeError('A PostgreSQL database pool is required');
   }
@@ -670,6 +671,9 @@ export function createTenantWithdrawalPolicyService({ db, log = () => {}, walwel
         }
         return mapApproval(prior.rows[0], true);
       }
+
+      await assertRecipientFunding({ rpc, network: input.network,
+        toPublicKey: input.destinationPublicKey, amountLamports });
 
       const configuredPolicy = await db.query(
         `SELECT enabled, emergency_frozen

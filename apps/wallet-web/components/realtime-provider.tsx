@@ -21,7 +21,7 @@ const RealtimeContext = createContext<RealtimeContextValue>({
 
 const INVALIDATE_KEYS = [
   'overview', 'activity', 'webhooks', 'wallets', 'addresses', 'deposits',
-  'withdrawals', 'transactions', 'hot-wallets', 'security', 'network', 'credentials'
+  'withdrawals', 'transactions', 'hot-wallets', 'security', 'network', 'credentials', 'notifications', 'notification-reviews'
 ];
 
 export function RealtimeProvider({ children }: { children: React.ReactNode }) {
@@ -44,6 +44,7 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       setRecentEvents(snapshot.recentEvents ?? []);
       queryClient.setQueryData(['overview', snapshot.range], snapshot);
       queryClient.setQueryData(['overview'], snapshot);
+      scheduleInvalidate();
     },
     onEvent: (event: OperationalEvent) => {
       setRecentEvents((current) => [event, ...current.filter((item) => item.eventId !== event.eventId)].slice(0, 30));

@@ -254,7 +254,8 @@ export function createWalwelWallets({ db, core, auth, proofCodec, tenantId, netw
                 return { id, state, ...result };
             }
             catch (error) {
-                const state = submitted && !['AUTHORITY_REJECTED', 'AUTHORITY_UNAVAILABLE', 'WITHDRAWAL_NOT_AUTHORIZED', 'INVALID_MFA', 'WALLET_NOT_ACTIVE'].includes(error.code) ? 'under_review' : 'failed';
+                const state = submitted && !['AUTHORITY_REJECTED', 'AUTHORITY_UNAVAILABLE', 'WITHDRAWAL_NOT_AUTHORIZED', 'INVALID_MFA', 'WALLET_NOT_ACTIVE',
+                    'WALLET_WITHDRAWAL_IN_PROGRESS','WALLET_OPERATION_IN_PROGRESS','SIGNING_PREPARATION_FAILED','RECIPIENT_INITIAL_FUNDING_REQUIRED'].includes(error.code) ? 'under_review' : 'failed';
                 await storeResult(action, state, { code: error.code ?? 'CORE_OUTCOME_UNKNOWN', idempotencyKey: intentId });
                 return { id, state, code: error.code ?? 'CORE_OUTCOME_UNKNOWN', idempotencyKey: intentId };
             }

@@ -7,6 +7,7 @@
  * attempt by the delivery worker.
  */
 import crypto from 'node:crypto';
+import { recordOperationalEvent } from '../../infrastructure/database/operational-event.repository.js';
 
 import { conflict, notFound } from '../errors.js';
 import { validateWebhookUrlShape } from '../../infrastructure/security/ssrf-guard.js';
@@ -78,6 +79,37 @@ export function createWebhookEndpointService({ db, cipher, log = () => {} }) {
   }
 
   return Object.freeze({
+    /** Select one receiver atomically: the worker deliberately delivers once per event. */
+    async selectReceiver({ tenantId, endpointUrl } = {}) {
+      tenantId = assertTenantId(tenantId);
+      const shape = validateWebhookUrlShape(endpointUrl);
+      if (!shape.ok) throw conflict(`Webhook endpoint rejected: ${shape.reason}`, 'INVALID_WEBHOOK_ENDPOINT');
+      const client = await db.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [`blackchin:webhook-receiver:${tenantId}`]);
+        const existing = (await client.query(`SELECT id FROM tenant_webhook_endpoints
+          WHERE tenant_id=$1 AND endpoint_url=$2 ORDER BY id LIMIT 1 FOR UPDATE`, [tenantId, endpointUrl])).rows[0];
+        let secret, id = existing?.id;
+        if (!existing) {
+          const created = await createWebhookEndpointService({ db: client, cipher, log }).create({ tenantId, endpointUrl, eventTypes: [] });
+          id = created.endpoint.id; secret = created.secret;
+        }
+        await client.query(`UPDATE tenant_webhook_endpoints SET status='disabled',updated_at=now()
+          WHERE tenant_id=$1 AND id<>$2 AND status='active'`, [tenantId, id]);
+        const selected = await client.query(`UPDATE tenant_webhook_endpoints
+          SET status='active',event_types=ARRAY[]::text[],updated_at=now()
+          WHERE tenant_id=$1 AND id=$2 RETURNING id,tenant_id,endpoint_url,event_types,status,rotated_at,created_at,updated_at`, [tenantId, id]);
+        const row = selected.rows[0];
+        if (!row) throw new Error('Receiver selection failed');
+        await recordOperationalEvent(client, { eventType: 'webhook_endpoint.created', tenantId,
+          payload: { endpointId: String(id), endpointUrl, action: 'receiver_selected' }, returnMinimal: true });
+        await client.query('COMMIT');
+        return { endpoint: { id: String(row.id), tenantId, endpointUrl: row.endpoint_url, eventTypes: row.event_types,
+          status: row.status, rotatedAt: row.rotated_at, createdAt: row.created_at, updatedAt: row.updated_at }, ...(secret ? { secret } : {}) };
+      } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
+      finally { client.release(); }
+    },
     async create({ tenantId, endpointUrl, eventTypes } = {}) {
       tenantId = assertTenantId(tenantId);
       const shape = validateWebhookUrlShape(endpointUrl);

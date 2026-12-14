@@ -59,7 +59,7 @@ export default function SecurityPage() {
   const [approvalDestination, setApprovalDestination] = useState('');
   const [approvalReference, setApprovalReference] = useState('');
   const [approvalAmountSol, setApprovalAmountSol] = useState('');
-  const [approvalExpiry, setApprovalExpiry] = useState('300');
+  const [approvalExpiry, setApprovalExpiry] = useState('900');
 
   const security = useQuery({
     queryKey: ['security'],
@@ -426,7 +426,7 @@ export default function SecurityPage() {
             <button
               type="submit"
               className="btn-primary w-full"
-              disabled={createTenantMutation.isPending || !newTenantCode.trim() || !newTenantName.trim()}
+              disabled={!canSecondApprove || createTenantMutation.isPending || !newTenantCode.trim() || !newTenantName.trim()}
             >
               {createTenantMutation.isPending ? t('common.loading') : 'Create tenant'}
             </button>
@@ -445,7 +445,7 @@ export default function SecurityPage() {
                   <button
                     type="button"
                     className="btn-secondary !px-3 !py-1.5 text-xs"
-                    disabled={tenantStatusMutation.isPending}
+                    disabled={!canSecondApprove || tenantStatusMutation.isPending}
                     onClick={() => tenantStatusMutation.mutate({ id: tenant.id, status: 'active' })}
                   >
                     Activate
@@ -454,7 +454,7 @@ export default function SecurityPage() {
                   <button
                     type="button"
                     className="btn-secondary !px-3 !py-1.5 text-xs"
-                    disabled={tenantStatusMutation.isPending}
+                    disabled={!canSecondApprove || tenantStatusMutation.isPending}
                     onClick={() => tenantStatusMutation.mutate({ id: tenant.id, status: 'suspended' })}
                   >
                     Suspend
@@ -631,7 +631,7 @@ export default function SecurityPage() {
                       {t('security.reactivateDestination')}
                     </button>
                   ) : null}
-                  {destination.status !== 'revoked' ? (
+                  {canSecondApprove && destination.status !== 'revoked' ? (
                     <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" disabled={revokeDestination.isPending} onClick={() => revokeDestination.mutate(destination.id)}>
                       {t('security.revoke')}
                     </button>
@@ -712,7 +712,7 @@ export default function SecurityPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <StatusBadge status={approval.status} />
-                  {approval.status === 'approved' ? (
+                  {canSecondApprove && approval.status === 'approved' ? (
                     <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" disabled={revokeApproval.isPending} onClick={() => revokeApproval.mutate(approval.approvalReference)}>
                       {t('security.revokeApproval')}
                     </button>

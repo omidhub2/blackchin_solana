@@ -12,7 +12,7 @@ import { Field, Modal, Panel } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
-import type { CredentialRecord, ListResponse } from '@/lib/types';
+import type { SessionResponse, CredentialRecord, ListResponse } from '@/lib/types';
 
 type TenantOption = { id: number | string; tenantCode: string; displayName: string; status: string };
 
@@ -24,6 +24,8 @@ const allScopes = [
 
 export default function ApiCredentialsPage() {
   const { t } = useI18n();
+  const session=useQuery({queryKey:['session'],queryFn:()=>api.get<SessionResponse>('/auth/session')});
+  const canSecondApprove=session.data?.canSecondApprove===true;
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ tenantId: '', scopes: ['wallets:read', 'transactions:read'] });
@@ -76,7 +78,7 @@ export default function ApiCredentialsPage() {
     { key: 'lastUsed', header: t('credentials.lastUsed'), render: (row) => <span className="text-[11px] text-slate-500">{row.lastUsedAt ? formatDateTime(row.lastUsedAt) : t('common.never')}</span> },
     { key: 'created', header: t('common.created'), render: (row) => <span className="text-[11px] text-slate-500">{formatDateTime(row.createdAt)}</span> },
     { key: 'actions', header: '', searchable: false, render: (row) => (
-      row.status === 'active' ? (
+      canSecondApprove && row.status === 'active' ? (
         <button type="button" className="btn-danger !px-2.5 !py-1.5 text-[11px]" disabled={revoke.isPending} onClick={() => { setError(null); revoke.mutate(row); }}>
           {t('credentials.revoke')}
         </button>
@@ -89,10 +91,10 @@ export default function ApiCredentialsPage() {
       <PageHeader
         title={t('credentials.title')}
         subtitle={t('credentials.subtitle')}
-        actions={
+        actions={canSecondApprove ?
           <button type="button" className="btn-primary" onClick={() => { setError(null); setOpen(true); }}>
             <Plus size={15} /> {t('credentials.create')}
-          </button>
+          </button> : null
         }
       />
 

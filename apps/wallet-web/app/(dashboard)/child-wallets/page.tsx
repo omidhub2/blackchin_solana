@@ -12,10 +12,12 @@ import { Field, Modal } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatDateTime, shortAddress } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
-import type { ChildWallet, ListResponse } from '@/lib/types';
+import type { SessionResponse, ChildWallet, ListResponse } from '@/lib/types';
 
 export default function ChildWalletsPage() {
   const { t } = useI18n();
+  const session=useQuery({queryKey:['session'],queryFn:()=>api.get<SessionResponse>('/auth/session')});
+  const canSecondApprove=session.data?.canSecondApprove===true;
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ tenantId: '', hdWalletId: '', count: '1' });
@@ -61,10 +63,10 @@ export default function ChildWalletsPage() {
       <PageHeader
         title={t('child.title')}
         subtitle={t('child.subtitle')}
-        actions={
+        actions={canSecondApprove ?
           <button type="button" className="btn-primary" onClick={() => { setFormError(null); setOpen(true); }}>
             <GitBranch size={15} /> {t('child.generate')}
-          </button>
+          </button> : null
         }
       />
 
