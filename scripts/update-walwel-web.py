@@ -14,10 +14,11 @@ import tempfile
 import time
 import urllib.request
 
-if os.geteuid()!=0 or len(sys.argv)!=4:
-    raise SystemExit('Usage: sudo python3 update-walwel-web.py ARTIFACT COMMIT SHA256')
+check_only=len(sys.argv)==5 and sys.argv[4]=='--check-only'
+if len(sys.argv) not in [4,5] or (len(sys.argv)==5 and not check_only) or (not check_only and os.geteuid()!=0):
+    raise SystemExit('Usage: sudo python3 update-walwel-web.py ARTIFACT COMMIT SHA256 [--check-only]')
 artifact=Path(sys.argv[1]).resolve(strict=True)
-commit,checksum=sys.argv[2:]
+commit,checksum=sys.argv[2:4]
 if not re.fullmatch('[a-f0-9]{40}',commit) or not re.fullmatch('[a-f0-9]{64}',checksum): raise SystemExit('Invalid artifact identity.')
 with artifact.open('rb') as stream:
     if hashlib.file_digest(stream,'sha256').hexdigest()!=checksum: raise SystemExit('Artifact checksum mismatch.')
@@ -27,7 +28,7 @@ if previous.parent!=(base/'releases').resolve() or not (previous/'DEPLOYED_COMMI
 if shutil.disk_usage(base).free<256*1024*1024: raise SystemExit('Free at least 256 MiB before a UI update.')
 release=base/'releases'/commit
 if release.is_symlink() or release.resolve().parent!=(base/'releases').resolve(): raise SystemExit('Unexpected release target.')
-with tempfile.TemporaryDirectory(prefix='.web-update-',dir=base/'releases') as directory:
+with tempfile.TemporaryDirectory(prefix='.web-update-',dir=None if check_only else base/'releases') as directory:
     overlay=Path(directory)/'overlay'
     overlay.mkdir()
     with tarfile.open(artifact,'r:gz') as archive:
@@ -43,6 +44,9 @@ with tempfile.TemporaryDirectory(prefix='.web-update-',dir=base/'releases') as d
         if before!=after: raise SystemExit('Backend changed; a full reviewed deployment is required.')
     for path in ['package.json','package-lock.json','apps/walwel/package.json','apps/walwel/package-lock.json']:
         if (previous/path).read_bytes()!=(overlay/path).read_bytes(): raise SystemExit('Dependency change requires a full deployment.')
+    if check_only:
+        print('UI artifact, existing backend, schema and dependency reuse verified. Services unchanged.')
+        raise SystemExit(0)
     if release.exists():
         if (release/'WALWEL_WEB_ARTIFACT_SHA256').read_text().strip()!=checksum: raise SystemExit('Different existing release; stopped.')
     else:
