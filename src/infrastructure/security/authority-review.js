@@ -35,7 +35,7 @@ export async function reviewAuthorityRequest(db, { reference, reviewer, action, 
     if (!row || row.status !== 'pending') throw new Error('Request expired or was already decided');
     const reviewers = [...new Set([...row.reviewers, reviewer])];
     const status = action === 'reject' ? 'rejected' : 'approved';
-    const grantExpiry = action === 'approve' ? new Date(expiresAt ?? Math.min(Date.now()+300000,new Date(row.expires_at).getTime())) : null;
+    const grantExpiry = action === 'approve' ? new Date(expiresAt ?? Math.min(Date.now()+900000,new Date(row.expires_at).getTime())) : null;
     if (grantExpiry && (!Number.isFinite(grantExpiry.getTime()) || grantExpiry.getTime()<Date.now()+30000 ||
         grantExpiry.getTime()>Date.now()+900000 || grantExpiry.getTime()>new Date(row.expires_at).getTime())) throw new Error('Expiry must be within 30 seconds to 15 minutes and the request deadline');
     if (status === 'approved') {

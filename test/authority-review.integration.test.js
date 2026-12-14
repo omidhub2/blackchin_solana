@@ -84,6 +84,20 @@ test('independent review uses real PostgreSQL transactions, permissions, two adm
         .add(SystemProgram.transfer({fromPubkey:sender,toPubkey:to,lamports:100000})).serializeMessage().toString('base64');
       await assert.rejects(()=>authority({...request,context:{...request.context,message:changed}}));
     });
+    await t.test('cached intent recovery is automatic only for the exact previously authorized signed message', async () => {
+      const before=(await pg.query('SELECT count(*)::int AS n FROM authority_review_requests')).rows[0].n;
+      const recovery={approvalReference:'withdrawal-recovery-fixture-001',context:{...request.context,operation:'lookup-intent'}};
+      const result=await authority(recovery);
+      const payload=JSON.parse(Buffer.from(result.payload,'base64').toString('utf8'));
+      assert.equal(payload.operation,'lookup-intent');assert.equal(payload.intentId,context.intentId);
+      assert.equal(payload.message,message);
+      assert.equal((await pg.query('SELECT count(*)::int AS n FROM authority_review_requests')).rows[0].n,before);
+      const changed=new Transaction({feePayer:sender,recentBlockhash:Keypair.generate().publicKey.toBase58()})
+        .add(SystemProgram.transfer({fromPubkey:sender,toPubkey:to,lamports:100000})).serializeMessage().toString('base64');
+      await assert.rejects(authority({...recovery,context:{...recovery.context,message:changed}}));
+      await assert.rejects(authority({...recovery,context:{...recovery.context,tenantId:'2'}}));
+      await assert.rejects(authority({...recovery,context:{...recovery.context,operation:'sign'}}));
+    });
     await t.test('reject and expiration cannot issue a grant',async()=>{
       for(const suffix of ['rejected','expired']){
         const ref='review-'+suffix+'-00001';

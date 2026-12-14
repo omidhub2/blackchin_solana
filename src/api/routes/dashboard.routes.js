@@ -1,3 +1,7 @@
+import { readDemoReceipts } from '../../infrastructure/webhooks/demo-reader.js';
+import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
+import { randomUUID } from 'node:crypto';
+import { dashboardNotifications, NOTIFICATION_CATEGORIES } from '../../infrastructure/database/dashboard-notifications.repository.js';
 import { isSecondApprover, requireSecondApprover } from '../middleware/second-approver.js';
 /**
  * Platform operations dashboard API.
@@ -59,6 +63,12 @@ function secureCookies() {
 }
 
 export async function dashboardRoutes(app) {
+  const activeStreams = new Set();
+  let streamsClosing = false;
+  app.addHook('preClose', async () => {
+    streamsClosing = true;
+    for (const close of [...activeStreams]) close();
+  });
   const services = (request) => getServices(app, request);
   const authService = () => app.services?.dashboardAuth ?? null;
   const db = () => app.services?.deps?.db ?? null;
@@ -201,6 +211,19 @@ export async function dashboardRoutes(app) {
     offset: parseListOffset(request.query.offset)
   }));
 
+  app.get('/notifications', { preHandler: authHook }, async (request, reply) => {
+    const seen = {};
+    for (const category of NOTIFICATION_CATEGORIES) {
+      const value = request.query[category];
+      if (value !== undefined) {
+        if (typeof value !== 'string' || value.length > 40 || !Number.isFinite(Date.parse(value))) throw badRequest('Invalid notification cursor', 'INVALID_NOTIFICATION_CURSOR');
+        seen[category] = value;
+      }
+    }
+    reply.header('Cache-Control', 'no-store');
+    return dashboardNotifications(db(), seen);
+  });
+
   app.get('/webhooks', { preHandler: authHook }, async (request) => services(request).dashboard.webhooks({
     limit: parseListLimit(request.query.limit, 50, 200),
     offset: parseListOffset(request.query.offset),
@@ -230,10 +253,12 @@ export async function dashboardRoutes(app) {
   }));
 
   app.post('/tenants', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
-    rejectUnknownKeys(body, ['tenantCode', 'displayName']);
+    rejectUnknownKeys(body, ['tenantCode', 'displayName', 'purpose']);
+    const purpose=requireString(body.purpose??'partner','purpose',{min:1,max:20});
+    if(!['partner','walwel'].includes(purpose))throw badRequest('purpose must be partner or walwel');
     const tenantCode = requireString(body.tenantCode, 'tenantCode', {
       min: 2, max: 64, pattern: /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/
     });
@@ -241,7 +266,8 @@ export async function dashboardRoutes(app) {
 
     let tenant;
     try {
-      tenant = await createTenant(db(), { tenantCode, displayName });
+      tenant = await createTenant(db(), { tenantCode, displayName,
+        metadata:purpose==='walwel'?{application:'walwel'}:{} });
     } catch (error) {
       throw mapUniqueViolation(error, 'A tenant with this code already exists', 'TENANT_CODE_CONFLICT');
     }
@@ -261,7 +287,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.put('/tenants/:tenantId/status', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['status']);
@@ -299,7 +325,7 @@ export async function dashboardRoutes(app) {
   );
 
   app.put('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [
@@ -334,7 +360,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.patch('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [
@@ -369,7 +395,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.delete('/tenants/:tenantId/withdrawal-policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     return services(request).tenantWithdrawalPolicy.deletePolicy({
       tenantId: parseTenantId(request.params.tenantId),
@@ -378,7 +404,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-policy/freeze', {
-    preHandler: [authHook, operatorGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['reason']);
@@ -396,7 +422,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-policy/unfreeze', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);
@@ -482,7 +508,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/tenants/:tenantId/withdrawal-destinations/:destinationId/revoke', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);
@@ -506,7 +532,7 @@ export async function dashboardRoutes(app) {
   }));
 
   app.post('/tenants/:tenantId/withdrawal-approvals/:approvalReference/revoke', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, []);
@@ -543,7 +569,7 @@ export async function dashboardRoutes(app) {
     });
     const walletPublicKey = requirePublicKey(body.walletPublicKey, 'walletPublicKey');
     const destinationPublicKey = requirePublicKey(body.destinationPublicKey, 'destinationPublicKey');
-    const expiresInSeconds = requireSafeInteger(Number(body.expiresInSeconds ?? 300), 'expiresInSeconds', {
+    const expiresInSeconds = requireSafeInteger(Number(body.expiresInSeconds ?? 900), 'expiresInSeconds', {
       min: 60, max: 900
     });
     const approval = await services(request).tenantWithdrawalPolicy.issueApproval({
@@ -585,7 +611,7 @@ export async function dashboardRoutes(app) {
   // Operational mutations
   // -------------------------------------------------------------------------
 
-  app.post('/hot-wallets', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/hot-wallets', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId', 'publicKey', 'label', 'maxSingleLamports']);
     const wallet = await services(request).hotWallets.register({
@@ -608,7 +634,7 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send({ wallet });
   });
 
-  app.post('/tenants/:tenantId/hd-wallets', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/tenants/:tenantId/hd-wallets', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['label', 'ownerId']);
     const result = await services(request).tenantWallets.createHdWallet({
@@ -624,7 +650,7 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send(result);
   });
 
-  app.post('/tenants/:tenantId/hd-wallets/:id/provision', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/tenants/:tenantId/hd-wallets/:id/provision', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['recoverExisting']);
     if (body.recoverExisting !== undefined && typeof body.recoverExisting !== 'boolean') throw badRequest('recoverExisting must be boolean');
@@ -635,7 +661,7 @@ export async function dashboardRoutes(app) {
     return result;
   });
 
-  app.post('/tenants/:tenantId/hd-wallets/:id/accounts', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/tenants/:tenantId/hd-wallets/:id/accounts', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['count']);
     const count = body.count === undefined
@@ -649,7 +675,7 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send(result);
   });
 
-  app.patch('/tenants/:tenantId/hd-wallets/:id', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request) => {
+  app.patch('/tenants/:tenantId/hd-wallets/:id', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['status', 'approvalReference']);
     return services(request).tenantWallets.updateStatus(
@@ -660,7 +686,7 @@ export async function dashboardRoutes(app) {
     );
   });
 
-  app.post('/hot-wallets/:publicKey/freeze', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request) => {
+  app.post('/hot-wallets/:publicKey/freeze', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId', 'reason']);
     const wallet = await services(request).hotWallets.freeze(
@@ -678,7 +704,7 @@ export async function dashboardRoutes(app) {
     return { wallet };
   });
 
-  app.post('/hot-wallets/:publicKey/unfreeze', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request) => {
+  app.post('/hot-wallets/:publicKey/unfreeze', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId']);
     const wallet = await services(request).hotWallets.unfreeze(
@@ -710,6 +736,15 @@ export async function dashboardRoutes(app) {
     });
     reply.header('Cache-Control', 'no-store');
     return reply.code(201).send(result);
+  });
+
+  app.post('/webhooks/receiver', { preHandler: [authHook, adminGuard, mutationLimiter] }, async (request, reply) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['tenantId', 'endpointUrl']);
+    const result = await services(request).webhookEndpoints.selectReceiver({ tenantId: parseTenantId(body.tenantId),
+      endpointUrl: requireString(body.endpointUrl, 'endpointUrl', { min: 8, max: 2048 }) });
+    reply.header('Cache-Control', 'no-store');
+    return result;
   });
 
   app.post('/webhooks/:id/rotate', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
@@ -749,7 +784,7 @@ export async function dashboardRoutes(app) {
     return { event };
   });
 
-  app.post('/tenants/:tenantId/credentials', { preHandler: [authHook, adminGuard, mutationLimiter] }, async (request, reply) => {
+  app.post('/tenants/:tenantId/credentials', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['scopes', 'expiresAt']);
     if (!Array.isArray(body.scopes) || body.scopes.length === 0) {
@@ -777,7 +812,7 @@ export async function dashboardRoutes(app) {
     return reply.code(201).send(result);
   });
 
-  app.post('/credentials/:credentialId/revoke', { preHandler: [authHook, adminGuard, mutationLimiter] }, async (request) => {
+  app.post('/credentials/:credentialId/revoke', { preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter] }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId']);
     const credential = await revokeApiCredential(
@@ -814,7 +849,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.put('/sweeper/policy', {
-    preHandler: [authHook, adminGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, [
@@ -863,7 +898,7 @@ export async function dashboardRoutes(app) {
   });
 
   app.post('/sweeper/plan', {
-    preHandler: [authHook, operatorGuard, mutationLimiter]
+    preHandler: [authHook, adminGuard, requireSecondApprover, mutationLimiter]
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['tenantId', 'sourcePublicKey']);
@@ -895,6 +930,19 @@ export async function dashboardRoutes(app) {
   // Server-Sent Events stream (durable replay + heartbeat)
   // -------------------------------------------------------------------------
 
+  app.get('/webhook-demo/receipts', { preHandler: authHook }, async () => readDemoReceipts());
+  app.post('/webhook-demo/test', { preHandler: [authHook, operatorGuard, mutationLimiter] }, async (request, reply) => {
+    const body = requireObject(request.body ?? {}, 'body');
+    rejectUnknownKeys(body, ['tenantId']);
+    const tenantId = String(parseTenantId(body.tenantId ?? 1));
+    const eventId = randomUUID();
+    await emitEvent(db(), { eventId, eventType: 'transaction.under_review', tenantId,
+      network: app.services.deps.network, returnMinimal: true,
+      payload: { demo: true, eventType: 'transaction.under_review', status: 'test',
+        message: 'Webhook notification test. No payment was requested or sent.' } });
+    return reply.code(202).send({ accepted: true, eventId });
+  });
+
   app.get('/stream', { preHandler: authHook }, async (request, reply) => {
     const dashboard = services(request).dashboard;
     const eventDb = db();
@@ -909,6 +957,8 @@ export async function dashboardRoutes(app) {
       });
     }
 
+    if (streamsClosing) return reply.code(503).send({ error: 'SERVER_SHUTTING_DOWN' });
+
     const headerCursor = Number(request.headers['last-event-id']);
     const queryCursor = Number(request.query.lastEventId);
     let cursor = Number.isSafeInteger(queryCursor) && queryCursor > 0
@@ -919,6 +969,8 @@ export async function dashboardRoutes(app) {
 
     reply.hijack();
     const response = reply.raw;
+    let closed = false;
+    let polling = false;
 
     response.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -928,6 +980,7 @@ export async function dashboardRoutes(app) {
     });
 
     const write = (chunk) => {
+      if (closed || response.destroyed || response.writableEnded) return;
       try {
         response.write(chunk);
       } catch {
@@ -941,9 +994,6 @@ export async function dashboardRoutes(app) {
 
     write('retry: 3000\n\n');
     sendEvent(cursor, 'snapshot', snapshot);
-
-    let closed = false;
-    let polling = false;
 
     const poll = async () => {
       if (closed || polling) return;
@@ -971,10 +1021,16 @@ export async function dashboardRoutes(app) {
       closed = true;
       clearInterval(pollTimer);
       clearInterval(heartbeatTimer);
+      activeStreams.delete(closeStream);
     };
-
-    request.raw.on('close', cleanup);
-    request.raw.on('error', cleanup);
+    const closeStream = () => {
+      cleanup();
+      if (!response.writableEnded) response.end();
+    };
+    activeStreams.add(closeStream);
+    response.on('close', cleanup);
+    response.on('error', cleanup);
+    request.raw.on('aborted', closeStream);
   });
 
 }

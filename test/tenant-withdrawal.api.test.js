@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { Keypair } from '@solana/web3.js';
 import { buildServer } from '../src/api/server.js';
 import { createTenantContextSigner } from '../src/infrastructure/security/tenant-context.js';
+import { assertRecipientFunding } from '../src/core/withdrawals/recipient-funding.js';
 
 
 function buildTenantTestServer(fake) {
@@ -66,6 +67,50 @@ function harness(scopes = ['withdrawals:estimate', 'withdrawals:submit']) {
 
 const sender = Keypair.generate().publicKey.toBase58();
 const recipient = Keypair.generate().publicKey.toBase58();
+
+test('funding warnings include actionable public minimums across approval, estimate and submit endpoints', async () => {
+  for (const path of ['withdrawal-approvals', 'withdrawals/estimate', 'withdrawals']) {
+    const h = harness(['withdrawals:submit', 'withdrawals:approve', 'withdrawals:estimate']);
+    const validate = async () => assertRecipientFunding({ rpc: { getBalance: async () => ({ lamports: '0', network: 'devnet' }) },
+      network: 'devnet', toPublicKey: recipient, amountLamports: '100000' });
+    h.services.tenantWithdrawalPolicy.issueApproval = validate;
+    h.services.tenantWithdrawals.estimate = validate;
+    h.services.tenantWithdrawals.submit = validate;
+    const app = buildTenantTestServer(h);
+    try {
+      const payload = { fromPublicKey: sender, toPublicKey: recipient, amountSol: '0.0001',
+        ...(path === 'withdrawals/estimate' ? {} : { approvalReference: 'funding-warning-reference' }) };
+      const response = await app.inject({ method: 'POST', url: '/api/v1/tenant/' + path,
+        headers: { 'x-api-key': h.apiKey, 'idempotency-key': 'funding-warning-request-001' }, payload });
+      assert.equal(response.statusCode, 400);
+      assert.equal(response.json().error, 'RECIPIENT_INITIAL_FUNDING_REQUIRED');
+      assert.equal(response.json().details.recipientBalanceSol, '0');
+      assert.equal(response.json().details.minimumTransferSol, '0.001');
+      assert.equal(response.json().details.minimumTransferLamports, '1000000');
+    } finally { await app.close(); }
+  }
+});
+
+test('approval defaults to 15 minutes and a queued withdrawal returns 202 for server-owned execution', async () => {
+  const h = harness(['withdrawals:submit', 'withdrawals:approve']);
+  h.services.tenantWithdrawals.submit = async input => ({ idempotencyKey: input.idempotencyKey,
+    status: 'processing', workflowStage: 'awaiting_authority', signature: null, requiresAuthorityApproval: true });
+  const app = buildTenantTestServer(h);
+  try {
+    const payload = { fromPublicKey: sender, toPublicKey: recipient, amountSol: '0.0001', approvalReference: 'queued-approval-reference' };
+    const start = Date.now();
+    const approval = await app.inject({ method: 'POST', url: '/api/v1/tenant/withdrawal-approvals',
+      headers: { 'x-api-key': h.apiKey, 'idempotency-key': 'queued-approval-issuer-event' }, payload });
+    assert.equal(approval.statusCode, 201);
+    const issued = h.calls.find(([kind]) => kind === 'approval')[1];
+    const remaining = issued.expiresAt.getTime() - start;
+    assert.ok(remaining >= 899000 && remaining <= 901000);
+    const response = await app.inject({ method: 'POST', url: '/api/v1/tenant/withdrawals',
+      headers: { 'x-api-key': h.apiKey, 'idempotency-key': 'queued-withdrawal-key-001' }, payload });
+    assert.equal(response.statusCode, 202);
+    assert.equal(response.json().workflowStage, 'awaiting_authority');
+  } finally { await app.close(); }
+});
 
 test('partner approval issuance requires its separate scope and is bound to authenticated tenant credential', async () => {
   const h = harness(['withdrawals:submit', 'withdrawals:approve']);
@@ -229,5 +274,25 @@ test('tenant withdrawal routes enforce operation scopes', async () => {
     });
     assert.equal(response.statusCode, 403);
     assert.equal(h.calls.length, 0);
+  } finally { await app.close(); }
+});
+
+test('server-owned ambiguous withdrawal returns 202 and a status link without submitting twice', async () => {
+  const h = harness(); h.services.deps.serverManagedWithdrawals = true;
+  let submits = 0;
+  h.services.tenantWithdrawals.submit = async () => {
+    submits++; throw Object.assign(new Error('Uncertain network result'), { code: 'WITHDRAWAL_RECONCILIATION_REQUIRED', statusCode: 503 });
+  };
+  h.services.tenantWithdrawals.get = async () => ({ status: 'processing', workflowStage: 'reconciliation_required', signature: 'saved-signature' });
+  const app = buildTenantTestServer(h);
+  try {
+    const response = await app.inject({ method: 'POST', url: '/api/v1/tenant/withdrawals',
+      headers: { 'x-api-key': h.apiKey, 'idempotency-key': 'tenant-withdrawal-key-001' },
+      payload: { fromPublicKey: sender, toPublicKey: recipient, amountSol: '0.001', approvalReference: 'partner-approval-001' } });
+    assert.equal(response.statusCode, 202); assert.equal(submits, 1);
+    const result = response.json();
+    assert.equal(result.terminal, false); assert.equal(result.reservationReleased, false);
+    assert.equal(result.serverManaged, true); assert.equal(result.requiresReconciliation, true);
+    assert.equal(result.statusUrl, '/api/v1/tenant/withdrawals/tenant-withdrawal-key-001');
   } finally { await app.close(); }
 });

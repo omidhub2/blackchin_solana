@@ -42,6 +42,7 @@ export function createTenantAuthHook({
       id: identity.tenant.id,
       code: identity.tenant.tenantCode,
       status: identity.tenant.status,
+      purpose: identity.tenant.metadata?.application==='walwel'?'walwel':null,
       credentialId: identity.credential.id,
       scopes: Object.freeze([...identity.credential.scopes])
     });
@@ -54,7 +55,7 @@ export function createTenantAuthHook({
     const tenantDb = createTenantScopedDatabase(tenantPool, signedContext);
 
     request.tenant = tenant;
-    request.services = createTenantServices(tenantDb, tenant);
+    request.services = createTenantServices(tenantDb, tenant, request);
 
     // The service container is request-local and carries no admin connection.
     if (!request.services?.deps?.db || request.services.deps.db !== tenantDb) {

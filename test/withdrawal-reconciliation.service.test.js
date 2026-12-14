@@ -239,8 +239,8 @@ test('reconciliation event write failure rolls back ledger and idempotency compl
 
   await assert.rejects(() => service.scan(), /simulated reconciliation event write failure/);
 
-  assert.equal(h.clientCalls.some((x) => x.query.includes('INSERT INTO blockchain_transactions')), true);
-  assert.equal(h.clientCalls.some((x) => x.query.includes("SET status = 'completed'")), true);
+  assert.equal(h.clientCalls.some((x) => x.query.includes('INSERT INTO blockchain_transactions')), false);
+  assert.equal(h.clientCalls.some((x) => x.query.includes("SET status = 'completed'")), false);
   assert.equal(h.clientCalls.some((x) => x.query === 'ROLLBACK'), true);
   assert.equal(h.clientCalls.some((x) => x.query === 'COMMIT'), false);
   assert.equal(h.calls.some((x) => x.query.includes('UPDATE withdrawal_reconciliation_cursors') && x.query.includes('last_id = $2')), false);
@@ -255,4 +255,30 @@ test('expired pending Authority review is failed only with a pre-signer CAS and 
   const update=h.clientCalls.find(x=>x.query.includes("workflow_stage='authority_review_expired'"));
   assert.ok(update);assert.match(update.query,/workflow_stage='awaiting_authority'/);assert.match(update.query,/NOT EXISTS/);
   assert.equal(h.clientCalls.some(x=>x.query==='COMMIT'),true);
+});
+
+test('expired signed resolution advances reconciliation without another signature or broadcast', async () => {
+  const h = harness(); let resolutions = 0;
+  const service = createWithdrawalReconciliationService({ db: h.db, rpc: h.rpc, network: 'devnet',
+    resolveExpiredSigned: async (row, ownership) => {
+      resolutions++; await ownership(); assert.equal(row.transaction_signature, SIGNATURE); return { resolved: true };
+    } });
+  await service.scan();
+  assert.equal(resolutions, 1);
+  assert.equal(h.calls.some(x => x.query.includes('last_id = $2')), true);
+  assert.equal(h.clientCalls.some(x => x.query.includes('INSERT INTO withdrawal_reconciliation_events')), false);
+});
+
+test('remote preparation timeout is fenced before signing and emits a terminal webhook atomically', async () => {
+  const h = harness({ row: candidate({ tenant_id: '1', transaction_signature: null, workflow_stage: 'authorizing' }) });
+  let calls = 0;
+  const service = createWithdrawalReconciliationService({ db: h.db, rpc: h.rpc, network: 'devnet',
+    remoteWalletCustody: { async execute() { calls++; throw new Error('must not call signer'); } } });
+  await service.scan();
+  assert.equal(calls, 0);
+  const update = h.clientCalls.find(x => x.query.includes("workflow_stage='preparation_failed'"));
+  assert.ok(update); assert.match(update.query, /workflow_stage=\$3/);
+  assert.equal(update.params[2], 'authorizing');
+  assert.equal(h.clientCalls.some(x => x.query.includes('INSERT INTO webhook_outbox')), true);
+  assert.equal(h.clientCalls.some(x => x.query === 'COMMIT'), true);
 });

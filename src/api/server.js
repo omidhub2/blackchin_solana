@@ -1,3 +1,4 @@
+import { AppError } from '../core/errors.js';
 import Fastify from 'fastify';
 import { requireApiKey, assertApiKeyConfigured } from './middleware/api-key-auth.js';
 import { tenantWalletRoutes } from './routes/tenant-wallet.routes.js';
@@ -160,11 +161,13 @@ export function buildServer({ services, logger = true, health = null, metrics = 
 
     return reply.code(statusCode).send({
       error: statusCode >= 500
-        ? (error.code === 'WITHDRAWAL_RECONCILIATION_REQUIRED' ? error.code : 'INTERNAL_SERVER_ERROR')
+        ? (['WITHDRAWAL_RECONCILIATION_REQUIRED', 'RECIPIENT_BALANCE_UNAVAILABLE'].includes(error.code) ? error.code : 'INTERNAL_SERVER_ERROR')
         : keepErrorCode
           ? error.code
           : (error.code ?? 'REQUEST_ERROR'),
-      message: statusCode >= 500 ? 'The request could not be completed' : error.message
+      message: statusCode >= 500 ? 'The request could not be completed' : error.message,
+      ...(statusCode === 400 && error instanceof AppError && error.code === 'RECIPIENT_INITIAL_FUNDING_REQUIRED'
+        ? { details: error.details } : {})
     });
   });
 

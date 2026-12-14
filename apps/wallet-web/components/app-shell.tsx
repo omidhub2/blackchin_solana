@@ -32,6 +32,8 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { LiveIndicator } from '@/components/live-indicator';
 import { RealtimeProvider, useRealtime } from '@/components/realtime-provider';
+import { NotificationProvider, NotificationBadge, useNotifications } from '@/components/notification-provider';
+import { NotificationCenter } from '@/components/notification-center';
 import { Spinner } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { shortAddress } from '@/lib/format';
@@ -64,6 +66,7 @@ const navigation = [
     group: 'Platform',
     items: [
       { href: '/webhooks', key: 'nav.webhooks', icon: Boxes },
+      { href: '/webhook-demo', key: 'nav.webhookDemo', icon: Bell },
       { href: '/api-credentials', key: 'nav.credentials', icon: KeyRound },
       { href: '/network', key: 'nav.network', icon: Network },
       { href: '/security', key: 'nav.security', icon: ShieldCheck },
@@ -74,6 +77,7 @@ const navigation = [
 
 function Brand() {
   const { t } = useI18n();
+
   return (
     <div className="flex items-center gap-3 px-2">
       <span className="relative grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 via-electric-500 to-violet-500 shadow-glow">
@@ -90,6 +94,7 @@ function Brand() {
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const { t } = useI18n();
+  const {counts,markRead}=useNotifications();
 
   return (
     <div className="flex h-full flex-col">
@@ -106,7 +111,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={onNavigate}
+                    onClick={()=>{if(item.href!=='/independent-approvals')markRead(item.href.slice(1));onNavigate?.();}}
                     className={clsx(
                       'group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition',
                       active
@@ -116,7 +121,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                   >
                     <Icon size={16} className={active ? 'text-cyan-300' : 'text-slate-500 group-hover:text-slate-300'} />
                     <span>{t(item.key)}</span>
-                    {active ? <span className="ms-auto h-1.5 w-1.5 rounded-full bg-cyan-300" /> : null}
+                    {counts[item.href]>0?<span className="ms-auto"><NotificationBadge count={counts[item.href]} label={item.href==='/independent-approvals'?'requests awaiting approval':`${t(item.key)} notifications`}/></span>:active ? <span className="ms-auto h-1.5 w-1.5 rounded-full bg-cyan-300" /> : null}
                   </Link>
                 );
               })}
@@ -142,6 +147,7 @@ function Topbar({ onOpenMenu, user, onLogout }: {
 }) {
   const { t, locale, setLocale } = useI18n();
   const { status } = useRealtime();
+  const network=useQuery({queryKey:['network'],queryFn:()=>api.get<{network:string}>('/network'),refetchInterval:60000});
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
@@ -153,7 +159,7 @@ function Topbar({ onOpenMenu, user, onLogout }: {
           </button>
           <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 sm:flex">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            {t('network.cluster')}: <span className="text-slate-200">devnet</span>
+            {t('network.cluster')}: <span className="text-slate-200">{network.data?.network ?? '...'}</span>
           </div>
         </div>
 
@@ -168,9 +174,7 @@ function Topbar({ onOpenMenu, user, onLogout }: {
             <Globe size={13} />
             {locale === 'en' ? 'FA' : 'EN'}
           </button>
-          <button type="button" className="btn-ghost !p-2" aria-label="Notifications">
-            <Bell size={17} />
-          </button>
+          <NotificationCenter/>
           <div className="relative">
             <button
               type="button"
@@ -260,6 +264,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <RealtimeProvider>
+      <NotificationProvider userId={user.id}>
       <div className="min-h-screen">
         <aside className="fixed inset-y-0 start-0 z-40 hidden w-[264px] border-e border-white/[0.06] bg-[#1f2125] px-3 lg:block">
           <SidebarContent />
@@ -290,6 +295,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </footer>
         </div>
       </div>
+      </NotificationProvider>
     </RealtimeProvider>
   );
 }

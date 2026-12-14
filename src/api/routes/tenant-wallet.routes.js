@@ -1,3 +1,4 @@
+import { withdrawalProgress } from '../../core/withdrawals/withdrawal-progress.js';
 /**
  * Tenant-scoped Solana HD wallet API.
  *
@@ -58,6 +59,29 @@ export async function tenantWalletRoutes(app) {
   const appServices = (request) => getServices(app, request);
   const services = (request) => appServices(request).tenantWallets;
   const tenantId = (request) => request.tenant.id;
+
+  app.get('/identity',{preHandler:requireTenantScope('wallets:read')},async request=>({
+    tenantId:String(request.tenant.id),code:request.tenant.code,purpose:request.tenant.purpose,
+    network:appServices(request).deps.network,
+    remoteCustody:Boolean(appServices(request).deps.remoteWalletCustody)
+  }));
+
+  // Public metadata only. Walwel uses a stable owner operation ID to recover
+  // a root-create response without issuing a second non-idempotent create.
+  app.get('/hd-wallets', {preHandler:requireTenantScope('wallets:read')},async request=>{
+    const owner=requireString(request.query.ownerId,'ownerId',{min:1,max:64,pattern:/^[A-Za-z0-9._:-]+$/});
+    const result=await appServices(request).deps.db.query(`SELECT id,label,owner_id,network,status,next_account_index
+      FROM hd_wallets WHERE tenant_id=$1 AND owner_id=$2 ORDER BY id LIMIT 20`,[tenantId(request),owner]);
+    return {items:result.rows.map(row=>({id:String(row.id),label:row.label,ownerId:row.owner_id,network:row.network,status:row.status,nextAccountIndex:Number(row.next_account_index)}))};
+  });
+  app.get('/wallets/:publicKey/activity', {preHandler:requireTenantScope('transactions:read')},async request=>{
+    const address=requirePublicKey(request.params.publicKey,'publicKey');
+    const result=await appServices(request).deps.db.query(`SELECT signature,direction,amount_lamports,fee_lamports,
+      counterparty,network,status,commitment,block_time,created_at FROM blockchain_transactions
+      WHERE tenant_id=$1 AND wallet_public_key=$2 ORDER BY created_at DESC LIMIT $3`,
+      [tenantId(request),address,parseListLimit(request.query.limit,30,100)]);
+    return {items:result.rows.map(row=>({...row,amountLamports:String(row.amount_lamports),feeLamports:row.fee_lamports===null?null:String(row.fee_lamports),blockTime:row.block_time,createdAt:row.created_at}))};
+  });
 
   app.post('/hd-wallets', {
     preHandler: [requireTenantScope('wallets:write'), createLimiter]
@@ -306,7 +330,7 @@ export async function tenantWalletRoutes(app) {
     const approvalReference = requireString(body.approvalReference, 'approvalReference', {
       min: 8, max: 128, pattern: /^[A-Za-z0-9._:-]+$/
     });
-    const expiresInSeconds = requireSafeInteger(Number(body.expiresInSeconds ?? 300), 'expiresInSeconds', {
+    const expiresInSeconds = requireSafeInteger(Number(body.expiresInSeconds ?? 900), 'expiresInSeconds', {
       min: 60, max: 900
     });
     const network = appServices(request).deps.network;
@@ -389,7 +413,9 @@ export async function tenantWalletRoutes(app) {
   }, async (request, reply) => {
     const body = requireObject(request.body ?? {}, 'body');
     rejectUnknownKeys(body, ['fromPublicKey', 'toPublicKey', 'amountSol', 'approvalReference']);
-    const result = await appServices(request).tenantWithdrawals.submit({
+    const idempotencyKey = requireIdempotencyKey(request.headers['idempotency-key']);
+    let result;
+    try { result = await appServices(request).tenantWithdrawals.submit({
       tenantId: tenantId(request),
       credentialId: request.tenant.credentialId,
       idempotencyKey: requireIdempotencyKey(request.headers['idempotency-key']),
@@ -397,8 +423,15 @@ export async function tenantWalletRoutes(app) {
       toPublicKey: requirePublicKey(body.toPublicKey, 'toPublicKey'),
       amountSol: requireSolAmount(body.amountSol),
       approvalReference: requireString(body.approvalReference, 'approvalReference', { min: 8, max: 128, pattern: /^[A-Za-z0-9._:-]+$/ })
-    });
-    return reply.code(result.replayed ? 200 : 201).send(result);
+    }); } catch (error) {
+      if (error.code !== 'WITHDRAWAL_RECONCILIATION_REQUIRED' || !appServices(request).deps.serverManagedWithdrawals) throw error;
+      // An ambiguous network result is accepted server-owned work, never a
+      // suggestion to send another payment. This lookup performs no retry.
+      result = await appServices(request).tenantWithdrawals.get({ tenantId: tenantId(request), idempotencyKey });
+      result.serverManaged = true;
+    }
+    result = withdrawalProgress(result, idempotencyKey);
+    return reply.code(!result.terminal ? 202 : result.replayed ? 200 : 201).send(result);
   });
 
   app.get('/monitoring/deposits', {

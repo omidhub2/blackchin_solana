@@ -1,0 +1,33 @@
+[Unit]
+Description=Walwel customer wallet API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=walwel-api
+Group=walwel-api
+WorkingDirectory=/opt/walwel/current
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/walwel/api.env
+ExecStart=/usr/bin/node apps/walwel/server/index.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+MemoryMax=512M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target
