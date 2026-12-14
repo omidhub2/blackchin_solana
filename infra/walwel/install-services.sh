@@ -19,6 +19,18 @@ nginx_backup="$nginx_config.before-$commit"
 nginx_touched=false
 had_enabled=false
 [[ ! -e /etc/nginx/sites-enabled/walwel ]] || had_enabled=true
+was_running=false
+if systemctl is-active --quiet walwel-api && systemctl is-active --quiet walwel-web; then was_running=true; fi
+wait_http(){
+  local url=$1 code deadline=$((SECONDS+60))
+  while (( SECONDS < deadline )); do
+    code=$(curl --connect-timeout 2 --max-time 4 -s -o /dev/null -w '%{http_code}' "$url" || true)
+    [[ "$code" == 200 ]] && return 0
+    sleep 1
+  done
+  echo "Readiness timed out: $url (last HTTP ${code:-000})" >&2
+  return 1
+}
 for identity in walwel-api walwel-web; do
   id "$identity" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$identity"
 done
@@ -46,7 +58,8 @@ rollback(){
   if [[ -n "$previous" && -d "$previous" ]]; then
     ln -s "$previous" "$base/current.rollback.$$"
     mv -Tf "$base/current.rollback.$$" "$base/current"
-    systemctl restart walwel-api walwel-web || true
+    if [[ "$was_running" == true ]]; then systemctl restart walwel-api walwel-web || true;
+    else systemctl stop walwel-api walwel-web || true; fi
   else
     systemctl stop walwel-api walwel-web || true
   fi
@@ -55,12 +68,8 @@ rollback(){
 }
 trap rollback ERR
 systemctl restart walwel-api walwel-web
-ready=false
-for attempt in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:3102/api/walwel/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:3103/ >/dev/null 2>&1; then ready=true; break; fi
-  sleep 2
-done
-[[ "$ready" == true ]]
+wait_http http://127.0.0.1:3102/api/walwel/health
+wait_http http://127.0.0.1:3103/
 test -r /etc/letsencrypt/live/91.239.211.189/fullchain.pem
 [[ ! -e "$nginx_config" ]] || cp -a "$nginx_config" "$nginx_backup"
 nginx_touched=true
@@ -68,6 +77,9 @@ install -m 0644 "$release/infra/walwel/nginx.conf" "$nginx_config"
 [[ -e /etc/nginx/sites-enabled/walwel ]] || ln -s "$nginx_config" /etc/nginx/sites-enabled/walwel
 nginx -t
 systemctl reload nginx
-curl -fsS https://91.239.211.189:9443/ >/dev/null
+# nginx reload schedules a new worker; successful systemctl reload does not
+# mean a newly added listen socket is already accepting connections.
+wait_http https://91.239.211.189:9443/
+wait_http https://91.239.211.189:9443/api/walwel/health
 systemctl enable walwel-api walwel-web
 echo 'Walwel web and account API are active. Wallet execution follows the configured activation flag.'
