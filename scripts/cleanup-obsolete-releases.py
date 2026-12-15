@@ -29,8 +29,19 @@ def required():
     units = [line.split()[0] for line in listing.stdout.splitlines() if line.strip()]
     if not units:
         raise RuntimeError('Active service inventory unavailable; stopped.')
-    details = subprocess.run(['systemctl', 'show', *units, '-p', 'WorkingDirectory', '-p', 'ExecStart', '-p', 'ReadOnlyPaths', '-p', 'ReadWritePaths'], check=True, capture_output=True, text=True)
+    details = subprocess.run(['systemctl', 'show', *units, '-p', 'WorkingDirectory', '-p', 'ExecStart', '-p', 'ReadOnlyPaths', '-p', 'ReadWritePaths', '-p', 'Environment', '-p', 'EnvironmentFiles'], check=True, capture_output=True, text=True)
     keep.update(Path(value) for value in PATTERN.findall(details.stdout))
+    # Inspect only release references; never print environment contents or secrets.
+    for line in details.stdout.splitlines():
+        match = re.match(r'EnvironmentFiles=(/\S+)', line)
+        if match:
+            try:
+                keep.update(Path(value) for value in PATTERN.findall(Path(match[1]).read_text()))
+            except PermissionError:
+                if os.geteuid() == 0:
+                    raise RuntimeError('Cannot inspect an active environment file; stopped.') from None
+            except FileNotFoundError:
+                pass
     for process in Path('/proc').iterdir():
         if process.name.isdigit():
             for name in ('cwd', 'exe'):
@@ -59,7 +70,7 @@ def contains_private_material(root):
     for parent, directories, files in os.walk(root, followlinks=False):
         directories[:] = [name for name in directories if name not in ('node_modules', '.git', '.next')]
         for name in files:
-            if name in ('.env', '.env.local', '.env.production', 'api.env', 'migrator.env') or name.endswith(('.gpg', '.key', '.sqlite', '.sqlite3')):
+            if name in ('.env', '.env.local', '.env.production', 'api.env', 'migrator.env', 'wallets.json') or name.endswith(('.gpg', '.key', '.pem', '.p12', '.db', '.sqlite', '.sqlite3')):
                 return True
     return False
 
