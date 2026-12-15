@@ -3,7 +3,7 @@
 import argparse
 import os
 from pathlib import Path
-import shutil
+import time
 import subprocess
 import tempfile
 
@@ -79,9 +79,13 @@ def prepare():
             raise RuntimeError('New peer rule validation failed.')
         sql('SELECT pg_reload_conf()')
         for database, role in rows():
-            result = subprocess.run(['runuser', '-u', 'blackchin-authority-review', '--', 'psql', '-X', '-w', '-v', 'ON_ERROR_STOP=1', '-U', role, '-d', database, '-At', '-c', 'SELECT current_user'],
-                                    capture_output=True, text=True, cwd='/')
-            if result.returncode or result.stdout.strip() != role:
+            for attempt in range(10):
+                result = subprocess.run(['runuser', '-u', 'blackchin-authority-review', '--', 'psql', '-X', '-w', '-v', 'ON_ERROR_STOP=1', '-U', role, '-d', database, '-At', '-c', 'SELECT current_user'],
+                                        capture_output=True, text=True, cwd='/')
+                if result.returncode == 0 and result.stdout.strip() == role:
+                    break
+                time.sleep(0.5)
+            else:
                 raise RuntimeError('Private reviewer peer access verification failed.')
         for network in NETWORKS:
             denied = subprocess.run(['runuser', '-u', 'blackchin-authority-review', '--', 'psql', '-X', '-w', '-U', 'evm_' + network + '_signer', '-d', 'blackchin_evm_' + network + '_signer', '-c', 'SELECT 1'],
