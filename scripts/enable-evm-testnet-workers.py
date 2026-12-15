@@ -54,6 +54,11 @@ def workers_ok(status):
 def enable():
     if os.geteuid() != 0:
         raise SystemExit('Run --activate with sudo. No Root Token required.')
+    import fcntl
+    descriptor = os.open('/run/lock/blackchin-evm-testnet-enable.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    if os.fstat(descriptor).st_uid != 0 or os.fstat(descriptor).st_mode & 0o077:
+        raise RuntimeError('Unsafe activation lock file.')
+    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     helper = runpy.run_path(str(Path(__file__).with_name('configure-evm-testnet-services.py')))
     rpc, expected = helper['rpc'], helper['NETWORKS']
     unit = Path('/etc/systemd/system/blackchin-evm-worker@.service')
