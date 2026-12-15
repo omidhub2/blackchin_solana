@@ -79,6 +79,8 @@ def stage(source, previous):
                 temporary_file.chmod(0o755 if item.stat().st_mode & 0o111 else 0o644)
                 temporary_file.replace(destination)
         (staged / 'services/evm/node_modules').symlink_to(EVM / 'services/evm/node_modules', target_is_directory=True)
+        (staged / 'MULTI_CORE_ARTIFACT_SHA256').unlink(missing_ok=True)
+        (staged / 'EVM_DASHBOARD_ARTIFACT_SHA256').write_text(CHECKSUM + '\n')
         cache = staged / 'apps/wallet-web/.next/cache'
         cache.mkdir(parents=True, exist_ok=True)
         user = pwd.getpwnam('blackchin-web')
@@ -110,6 +112,8 @@ def probe_api(target, network):
 
 
 def activate(source, previous):
+    for service in [*UNITS, 'blackchin-signer', 'blackchin-authority', 'walwel-api', 'walwel-web']:
+        run('systemctl', 'is-active', '--quiet', service)
     for network in NETWORKS:
         config = json.loads((Path('/etc/blackchin-evm') / network / 'api.json').read_text())
         if config['networkId'] != network.replace('_', '-') or config['executionEnabled'] is not False:
