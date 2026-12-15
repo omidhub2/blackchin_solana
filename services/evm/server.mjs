@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { createWalletSetupProof } from './security.mjs';
 import { createPrivateServer } from './transport.mjs';
 import { createEvmEngine } from './engine.mjs';
 import { createEvmWebhooks } from './webhooks.mjs';
@@ -42,7 +43,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const config = loadConfig(), db = pool(config.database,roleFor(config.networkId,'api')), rpc = rpcFor(config);
   await assertDatabase(db,'business',config); await rpc.verifyNetworkIdentity();
   const webhooks = createEvmWebhooks({ db,networkId:config.networkId,cipher:createCipher(createEnvKeyProvider({ENCRYPTION_KEY:secret(config.webhookKeyFile)})) });
-  const app = createEvmApi({ db,networkId:config.networkId,key:secret(config.bridgeKeyFile),engine:createEvmEngine({db,networkId:config.networkId,rpc,executionEnabled:config.executionEnabled===true,withdrawalsEnabled:config.withdrawalsEnabled!==false}),webhooks });
+  const certifySetup=config.autoTenantSetup===true?createWalletSetupProof(secret(config.setupProofKeyFile)).issue:null;
+  const app = createEvmApi({ db,networkId:config.networkId,key:secret(config.bridgeKeyFile),engine:createEvmEngine({db,networkId:config.networkId,rpc,executionEnabled:config.executionEnabled===true,withdrawalsEnabled:config.withdrawalsEnabled!==false,autoTenantSetup:config.autoTenantSetup===true,certifySetup}),webhooks });
   await app.listen({host:'127.0.0.1',port:config.port});
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{await app.close();await db.end();});
 }

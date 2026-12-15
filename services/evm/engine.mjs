@@ -9,7 +9,7 @@ export async function emit(db, networkId, tenantId, eventType, payload) {
   await db.query('INSERT INTO evm_outbox(id,network_id,tenant_id,event_type,payload) VALUES($1,$2,$3,$4,$5::jsonb)', [randomUUID(), networkId, tenantId, eventType, JSON.stringify({ networkId, ...payload })]);
 }
 const QUOTA_SQL="SELECT COALESCE(sum(amount_atomic),0)::text AS used FROM evm_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND asset_id=$3 AND (created_at>=date_trunc('day',now()) OR updated_at>=date_trunc('day',now()) OR status IN('awaiting_authority','signing','signed','broadcast','under_review')) AND status NOT IN('failed','rejected')";
-export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, withdrawalsEnabled = true, now = () => Date.now() }) {
+export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, withdrawalsEnabled = true, autoTenantSetup = false, certifySetup = null, now = () => Date.now() }) {
   const config = network(networkId), tenant = value => id(value);
   const query = (sql, params = []) => db.query(sql, [networkId, ...params]);
   const execute = () => { if (!executionEnabled) throw fail('EVM_EXECUTION_DISABLED', 'Execution is not activated for this network', 503); };
@@ -47,12 +47,14 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
       if (typeof label !== 'string' || !label.trim() || label.length > 100 || !['hd', 'hot'].includes(kind)) throw fail('INVALID_WALLET_INPUT', 'Wallet name and type are required', 400);
       const rootId = randomUUID(), operationId = randomUUID();
       const context = { id: operationId, operation: 'create', networkId, chainId: config.chainId, tenantId, rootId, requester, expiresAt: now() + 900000 };
+      if (autoTenantSetup && requester?.kind === 'tenant') { if (!certifySetup) throw fail('WALLET_SETUP_PROOF_REQUIRED'); context.setupProof = certifySetup(context); }
       await transaction(db, async client => {
         await client.query('INSERT INTO evm_roots(network_id,tenant_id,id,label,owner_id,kind) VALUES($1,$2,$3,$4,$5,$6)', [networkId, tenantId, rootId, label.trim(), ownerId, kind]);
         await client.query('INSERT INTO evm_operations(network_id,tenant_id,id,kind,context,context_hash,expires_at) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7)', [networkId, tenantId, operationId, 'create', JSON.stringify(context), digest(context), new Date(context.expiresAt)]);
         await emit(client, networkId, tenantId, 'wallet.provisioning', { rootId, operationId });
       });
-      return { rootId, operationId, status: 'awaiting_authority', requiresAuthorityApproval: true };
+      const manual = !(autoTenantSetup && requester?.kind === 'tenant');
+      return { rootId, operationId, status: manual ? 'awaiting_authority' : 'processing', requiresAuthorityApproval: manual };
     },
     async derive(tenantId, rootId, count = 1, requester = null) {
       execute(); tenant(tenantId);
@@ -65,11 +67,13 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         const operations = [];
         for (let index = start; index < start + count; index++) {
           const context = { id: randomUUID(), operation: 'derive', networkId, chainId: config.chainId, tenantId, rootId, accountIndex: index, requester, expiresAt: now() + 900000 };
+          if (autoTenantSetup && requester?.kind === 'tenant') { if (!certifySetup) throw fail('WALLET_SETUP_PROOF_REQUIRED'); context.setupProof = certifySetup(context); }
           await client.query('INSERT INTO evm_operations(network_id,tenant_id,id,kind,context,context_hash,expires_at) VALUES($1,$2,$3,$4,$5::jsonb,$6,$7)', [networkId, tenantId, context.id, 'derive', JSON.stringify(context), digest(context), new Date(context.expiresAt)]);
           operations.push({ operationId: context.id, accountIndex: index });
         }
         await client.query('UPDATE evm_roots SET next_index=$4 WHERE network_id=$1 AND tenant_id=$2 AND id=$3', [networkId, tenantId, rootId, start + count]);
-        return { rootId, operations, status: 'awaiting_authority' };
+        const manual = !(autoTenantSetup && requester?.kind === 'tenant');
+        return { rootId, operations, status: manual ? 'awaiting_authority' : 'processing', requiresAuthorityApproval: manual };
       });
     },
     async balance(tenantId, accountId, assetKey) {

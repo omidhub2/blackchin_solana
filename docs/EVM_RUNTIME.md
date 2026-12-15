@@ -209,3 +209,10 @@ Receive-only Mainnet staging:
 - This switch must not be used to abandon previously signed/pending withdrawals. Stage it only on a fresh instance with no withdrawal history.
 - `scripts/prepare-bsc-mainnet-databases.py --prepare` provisions only fresh isolated BSC Mainnet databases using the installed schema. It does not activate runtime services or create receiving addresses.
 - The initial native-BNB test uses direct transfers. A direct-only scanner does not account for contract-internal transfers; do not use exchange batches, bridges or contracts for that test.
+
+Tenant API wallet setup:
+- With `autoTenantSetup: true`, new Tenant API create/derive operations use an independent API-to-Authority setup proof bound to the exact context. Configure `setupProofKeyFile` on API and private review only; workers must not read this key.
+- Authority verifies that proof, the persisted business operation, and live tenant/credential `wallets:write` authorization before recording `automatic_wallet_setup` audit evidence and issuing a short-lived signer capability.
+- Transfers (`sign`) and dashboard-created roots/accounts retain independent human approval. A revoked or expired credential cannot authorize pending setup.
+- Old operation contexts without the setup proof preserve their original approval behavior; do not rewrite their contexts or audit history.
+- `apply-auto-tenant-setup.py` enables this policy only for BSC Mainnet, preserves the receive-only withdrawal guard, and restarts only its API and the private dashboard review service. Existing signer roots, keys and migrations remain intact.

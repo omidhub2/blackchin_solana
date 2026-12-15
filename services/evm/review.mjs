@@ -1,8 +1,9 @@
 import { createEvmAuthority } from './authority.mjs';
 import { createEvmSettings } from './settings.mjs';
-import { createPrivateServer } from './transport.mjs';
+import { createPrivateServer, privateClient } from './transport.mjs';
 import { protectedJson, secret, pool, rpcFor, roleFor, assertDatabase } from './config.mjs';
 import { network } from './domain.mjs';
+import { createWalletSetupProof } from './security.mjs';
 
 export async function loadEvmReview(path) {
   const configs = protectedJson(path).networks, services = new Map(), cleanups=[];
@@ -13,7 +14,10 @@ export async function loadEvmReview(path) {
       business=pool(config.businessDatabase,roleFor(config.networkId,'reviewer')),rpc=rpcFor(config);
     try {
       await assertDatabase(db,'authority',config);await assertDatabase(business,'business',config);
-      const authority=createEvmAuthority({db,networkId:config.networkId,privateKey:secret(config.privateKeyFile),rpc});
+      const authorizeCall=config.autoTenantSetup===true?privateClient({networkId:config.networkId,key:secret(config.authorizationKeyFile),audience:'authorization',url:'http://127.0.0.1:3000/'}):null;
+      const authorizeSetup=authorizeCall?async context=>(await authorizeCall('/api/v1/internal/evm/'+config.networkId+'/authorize',{requester:context.requester,tenantId:context.tenantId,operation:context.operation})).allowed===true:null;
+      const verifySetup=authorizeCall?createWalletSetupProof(secret(config.setupProofKeyFile)).verify:null;
+      const authority=createEvmAuthority({db,networkId:config.networkId,privateKey:secret(config.privateKeyFile),rpc,business,authorizeSetup,verifySetup});
       const settings=createEvmSettings({db:business,networkId:config.networkId,rpc});
       const internal=createPrivateServer({db,networkId:config.networkId,key:secret(config.transportKeyFile),audience:'authority',methods:{
         '/enqueue':body=>authority.enqueue(body.context),'/grant':body=>authority.grant(body.context),'/health':()=>authority.health()

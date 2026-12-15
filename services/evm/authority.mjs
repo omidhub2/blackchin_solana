@@ -1,7 +1,7 @@
 import { digest, fail, network } from './domain.mjs';
 import { issueCapability } from './security.mjs';
 
-export function createEvmAuthority({ db, networkId, privateKey, rpc, now = () => Date.now() }) {
+export function createEvmAuthority({ db, networkId, privateKey, rpc, business = null, authorizeSetup = null, verifySetup = null, now = () => Date.now() }) {
   const config = network(networkId);
   return {
     async health() {
@@ -38,6 +38,29 @@ export function createEvmAuthority({ db, networkId, privateKey, rpc, now = () =>
       } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
     },
     async grant(context) {
+      // Automatic authorization is restricted to persisted tenant wallet setup.
+      // Transfers and dashboard requests retain independent human approval.
+      if (business && authorizeSetup && verifySetup && context.setupProof && ['create','derive'].includes(context.operation) && context.requester?.kind === 'tenant') {
+        verifySetup(context);
+        if (context.networkId !== networkId || context.chainId !== config.chainId || context.requester.tenantId !== context.tenantId ||
+            !Number.isSafeInteger(context.expiresAt) || context.expiresAt <= now() || context.expiresAt > now() + 900000) throw fail('AUTHORITY_CONTEXT_REJECTED');
+        const operation = (await business.query('SELECT kind,context_hash,status FROM evm_operations WHERE network_id=$1 AND tenant_id=$2 AND id=$3', [networkId,context.tenantId,context.id])).rows[0];
+        if (!operation || operation.kind !== context.operation || operation.context_hash !== digest(context) || !['awaiting_authority','under_review'].includes(operation.status)) throw fail('AUTHORITY_CONTEXT_CONFLICT');
+        if (!await authorizeSetup(context)) throw fail('REQUESTER_AUTHORIZATION_REVOKED');
+        await rpc.verifyNetworkIdentity();
+        const client = await db.connect();
+        try {
+          await client.query('BEGIN');
+          const row = (await client.query('SELECT * FROM evm_authority_requests WHERE network_id=$1 AND tenant_id=$2 AND id=$3 FOR UPDATE',[networkId,context.tenantId,context.id])).rows[0];
+          if (!row || row.context_hash !== digest(context)) throw fail('AUTHORITY_CONTEXT_CONFLICT');
+          if (row.status === 'pending' && new Date(row.expires_at).getTime() > now()) {
+            const issuer = 'tenant_credential:' + context.requester.credentialId;
+            await client.query("UPDATE evm_authority_requests SET status='approved',reviewer=$4 WHERE network_id=$1 AND tenant_id=$2 AND id=$3",[networkId,context.tenantId,context.id,issuer]);
+            await client.query('INSERT INTO evm_authority_audit(network_id,tenant_id,request_id,reviewer,action,context_hash) VALUES($1,$2,$3,$4,$5,$6)',[networkId,context.tenantId,context.id,issuer,'automatic_wallet_setup',digest(context)]);
+          }
+          await client.query('COMMIT');
+        } catch(error) { await client.query('ROLLBACK').catch(()=>{}); throw error; } finally { client.release(); }
+      }
       const row = (await db.query('SELECT context_hash,status,expires_at FROM evm_authority_requests WHERE network_id=$1 AND tenant_id=$2 AND id=$3', [networkId, context.tenantId, context.id])).rows[0];
       if (!row || row.context_hash !== digest(context)) throw fail('AUTHORITY_CONTEXT_CONFLICT');
       if (row.status !== 'approved' || new Date(row.expires_at).getTime() <= now()) return { status: row.status === 'rejected' ? 'rejected' : 'pending' };

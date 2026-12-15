@@ -2,6 +2,17 @@ import { createHmac, randomUUID, sign, verify, timingSafeEqual } from 'node:cryp
 import { canonical, digest, protocolError as fail } from '../../src/core/networks/canonical.js';
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+// Dedicated API-to-Authority proof; workers never receive this key.
+export function createWalletSetupProof(key) {
+  if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) throw Error('Independent wallet setup proof key required');
+  const mac = context => {
+    const { setupProof, ...body } = context;
+    if (!['create','derive'].includes(body.operation) || body.requester?.kind !== 'tenant' || body.requester.tenantId !== body.tenantId || !body.requester.scopes?.includes('wallets:write')) throw fail('WALLET_SETUP_PROOF_REJECTED');
+    return createHmac('sha256',key).update('wallet-setup-v1\0'+canonical(body)).digest('base64url');
+  };
+  return { issue:mac, verify(context) { if (!equal(mac(context),context.setupProof)) throw fail('WALLET_SETUP_PROOF_REJECTED'); return true; } };
+}
+
 export function issueCapability(privateKey, context, expiresAt, now = Date.now()) {
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 90000) throw fail('INVALID_CAPABILITY_EXPIRY');
   const body = { version: 1, networkId: context.networkId, chainId: context.chainId, tenantId: context.tenantId,
