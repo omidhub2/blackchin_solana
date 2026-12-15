@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 NETWORKS = ('bsc-testnet', 'ethereum-sepolia')
+ISOLATION_NETWORKS = ('bsc-testnet', 'ethereum-sepolia', 'bsc-mainnet', 'ethereum-mainnet')
 ORIGIN = 'http://127.0.0.1:8200/v1/'
 
 
@@ -142,8 +143,8 @@ def bootstrap(token):
         if sink.stat().st_uid != account.pw_uid or sink.stat().st_mode & 0o077:
             raise RuntimeError('EVM Agent sink permissions rejected.')
         own = 'transit/decrypt/blackchin-evm-' + network
-        other = 'transit/decrypt/blackchin-evm-' + next(item for item in NETWORKS if item != network)
-        paths = [own, other, 'transit/decrypt/blackchin-envelope']
+        others = ['transit/decrypt/blackchin-evm-' + item for item in ISOLATION_NETWORKS if item != network]
+        paths = [own, *others, 'transit/decrypt/blackchin-envelope']
         capabilities = request('sys/capabilities-self', sink.read_text().strip(), {'paths': paths})
         if 'update' not in capabilities.get(own, []) or any(capabilities.get(path) != ['deny'] for path in paths[1:]):
             raise RuntimeError('EVM Agent scope verification failed.')
