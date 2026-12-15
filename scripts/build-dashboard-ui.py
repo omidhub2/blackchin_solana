@@ -25,7 +25,7 @@ def main():
         run('git','archive','--format=tar.gz','--output='+str(archive),commit,'apps/wallet-web','package.json','package-lock.json')
         extract_artifact(archive,source)
         verify_dependencies(source,previous,'apps/wallet-web')
-        allowed={'apps/wallet-web/components/evm-dashboard.tsx','apps/wallet-web/components/evm-presentation.tsx','apps/wallet-web/components/evm-operations.tsx'}
+        allowed={'apps/wallet-web/components/evm-dashboard.tsx','apps/wallet-web/components/evm-presentation.tsx','apps/wallet-web/components/evm-operations.tsx','apps/wallet-web/components/evm-chain.tsx'}
         for directory in ('apps/wallet-web/app','apps/wallet-web/components','apps/wallet-web/lib'):
             old,new=tree_hashes(previous,directory),tree_hashes(source,directory)
             if {p for p in old.keys()|new.keys() if old.get(p)!=new.get(p)}-allowed:raise RuntimeError('Unexpected shared/Solana UI source change.')

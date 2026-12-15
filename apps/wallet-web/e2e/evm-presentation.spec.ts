@@ -75,7 +75,7 @@ test('all six EVM Operations pages match the Solana page structures and preserve
   await page.getByRole('combobox',{name:'HD wallet',exact:true}).selectOption(root);
   await page.getByLabel('Number of accounts (1-50)').fill('2');
   await page.getByRole('button',{name:'Save',exact:true}).click();
-  expect(writes).toEqual([{path:'/evm/bsc-mainnet/execute',body:{operation:'derive',input:{tenantId:'1',rootId:root,count:2}}}]);
+  await expect.poll(()=>writes).toEqual([{path:'/evm/bsc-mainnet/execute',body:{operation:'derive',input:{tenantId:'1',rootId:root,count:2}}}]);
   await page.keyboard.press('Escape');
   await navigate('Hot wallets');
   await expect(page.getByRole('heading',{name:'Hot Wallets',exact:true})).toBeVisible();
