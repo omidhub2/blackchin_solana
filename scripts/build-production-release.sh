@@ -13,6 +13,12 @@ git archive "$COMMIT" | tar -xf - -C "$BUILD_DIR"
 (
   cd "$BUILD_DIR"
   npm ci
+  # Independent package/lockfile: private EVM review imports never change Solana dependencies.
+  if [[ -f services/evm/package-lock.json ]]; then
+    npm ci --ignore-scripts --prefix services/evm
+    npm test --prefix services/evm
+    npm prune --omit=dev --ignore-scripts --prefix services/evm
+  fi
   npm ci --prefix apps/wallet-web
   npm run typecheck --prefix apps/wallet-web
   # Only the local backend address is embedded. No deployment secrets at build.

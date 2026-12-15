@@ -4,6 +4,7 @@ import { requireApiKey, assertApiKeyConfigured } from './middleware/api-key-auth
 import { tenantWalletRoutes } from './routes/tenant-wallet.routes.js';
 import { dashboardRoutes } from './routes/dashboard.routes.js';
 import { trustedProxies } from './trusted-proxies.js';
+import { registerEvmAuthorization } from '../infrastructure/security/evm-bridge.js';
 
 const OPEN_PATHS = new Set(['/health', '/health/ready']);
 
@@ -28,6 +29,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
             paths: [
               'req.headers["x-api-key"]',
               'req.headers["idempotency-key"]',
+              'req.headers["x-evm-proof"]',
               'req.body.token',
               'req.body.password',
               'req.body.totp',
@@ -85,6 +87,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
     // Dashboard routes authenticate with an operator session cookie, never a
     // partner API key. The dashboard plugin enforces its own session + CSRF.
     if (request.url.startsWith('/api/v1/dashboard/')) return;
+    if (/^\/api\/v1\/internal\/evm\/[a-z-]+\/authorize$/.test(request.url)) return; // Separate network-bound HMAC authentication.
     return requireApiKey(request, reply);
   });
 
@@ -138,6 +141,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
   // HD-wallet and transfer routes are intentionally not mounted.
   app.register(tenantWalletRoutes, { prefix: '/api/v1/tenant' });
   app.register(dashboardRoutes, { prefix: '/api/v1/dashboard' });
+  registerEvmAuthorization(app);
 
   // Fastify's own client errors (invalid JSON, oversized payload) keep their
   // 4xx status instead of being masked as an internal server error.

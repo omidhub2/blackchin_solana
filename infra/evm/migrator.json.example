@@ -1,0 +1,9 @@
+{
+  "networkId": "bsc-testnet",
+  "genesisHash": "REPLACE_WITH_PINNED_GENESIS_HASH",
+  "databases": {
+    "business": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet","user":"evm_bsc_testnet_migrator"},
+    "signer": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet_signer","user":"evm_bsc_testnet_migrator"},
+    "authority": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet_authority","user":"evm_bsc_testnet_migrator"}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "networks": [{
+    "networkId": "bsc-testnet",
+    "url": "http://127.0.0.1:3200/",
+    "keyFile": "/etc/blackchin-production/evm/bsc-testnet/bridge.key",
+    "authorizationKeyFile": "/etc/blackchin-production/evm/bsc-testnet/authorization.key"
+  }]
+}

@@ -15,6 +15,7 @@ const nextConfig: NextConfig = {
     return [
       {source:'/api/v1/dashboard/auth/:path*',destination:`${reviewBackend}/api/v1/dashboard/auth/:path*`},
       {source:'/api/v1/dashboard/independent-approvals/:path*',destination:`${reviewBackend}/api/v1/dashboard/independent-approvals/:path*`},
+      {source:'/api/v1/dashboard/evm-review/:path*',destination:`${reviewBackend}/api/v1/dashboard/evm-review/:path*`},
       {
         source: '/api/v1/dashboard/:path*',
         destination: `${backend}/api/v1/dashboard/:path*`

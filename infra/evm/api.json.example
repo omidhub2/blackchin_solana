@@ -1,0 +1,13 @@
+{
+  "networkId": "bsc-testnet",
+  "port": 3200,
+  "database": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet","user":"evm_bsc_testnet_api"},
+  "rpcUrl": "https://REPLACE_WITH_VERIFIED_RPC",
+  "genesisHash": "REPLACE_WITH_PINNED_GENESIS_HASH",
+  "confirmations": 20,
+  "scannerStartHeight": "REPLACE_WITH_REVIEWED_BLOCK_HEIGHT",
+  "nativeTraceMode": "parity",
+  "executionEnabled": false,
+  "bridgeKeyFile": "/etc/blackchin-evm/bsc_testnet/api/bridge.key",
+  "webhookKeyFile": "/etc/blackchin-evm/bsc_testnet/api/webhook.key"
+}

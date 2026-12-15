@@ -35,6 +35,7 @@ import { RealtimeProvider, useRealtime } from '@/components/realtime-provider';
 import { NotificationProvider, NotificationBadge, useNotifications } from '@/components/notification-provider';
 import { NotificationCenter } from '@/components/notification-center';
 import { Spinner } from '@/components/ui';
+import { EvmDashboard, NetworkPicker } from '@/components/evm-dashboard';
 import { api, ApiError } from '@/lib/api';
 import { shortAddress } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
@@ -140,10 +141,11 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-function Topbar({ onOpenMenu, user, onLogout }: {
+function Topbar({ onOpenMenu, user, onLogout, onNetworkChange }: {
   onOpenMenu: () => void;
   user: SessionResponse['user'];
   onLogout: () => void;
+  onNetworkChange: (value:string)=>void;
 }) {
   const { t, locale, setLocale } = useI18n();
   const { status } = useRealtime();
@@ -152,7 +154,7 @@ function Topbar({ onOpenMenu, user, onLogout }: {
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#1f2125]">
-      <div className="flex h-16 items-center justify-between gap-3 px-4 md:px-6">
+      <div className="flex min-h-16 flex-wrap items-center justify-between gap-3 px-4 py-2 md:px-6">
         <div className="flex items-center gap-3">
           <button type="button" onClick={onOpenMenu} className="btn-ghost !p-2 lg:hidden" aria-label="Menu">
             <Menu size={18} />
@@ -161,6 +163,7 @@ function Topbar({ onOpenMenu, user, onLogout }: {
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             {t('network.cluster')}: <span className="text-slate-200">{network.data?.network ?? '...'}</span>
           </div>
+          <NetworkPicker value="solana" onChange={onNetworkChange}/>
         </div>
 
         <div className="flex items-center gap-2">
@@ -214,6 +217,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [activeNetwork,setActiveNetwork]=useState('solana');
 
   const session = useQuery({
     queryKey: ['session'],
@@ -261,6 +265,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (content) return content;
 
   const user = session.data!.user;
+  if(activeNetwork!=='solana')return <EvmDashboard key={activeNetwork} networkId={activeNetwork} onNetworkChange={setActiveNetwork} session={session.data!} onLogout={()=>logout.mutate()}>{children}</EvmDashboard>;
 
   return (
     <RealtimeProvider>
@@ -285,7 +290,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ) : null}
 
         <div className="lg:ps-[264px]">
-          <Topbar onOpenMenu={() => setMobileOpen(true)} user={user} onLogout={() => logout.mutate()} />
+          <Topbar onOpenMenu={() => setMobileOpen(true)} user={user} onLogout={() => logout.mutate()} onNetworkChange={setActiveNetwork}/>
           <main className="mx-auto w-full max-w-[1500px] px-4 py-6 md:px-6 md:py-8">
             <div className="animate-[fadeIn_0.3s_ease-out]">{children}</div>
           </main>

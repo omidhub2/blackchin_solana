@@ -1,0 +1,13 @@
+{
+  "networks": [{
+    "networkId": "bsc-testnet",
+    "port": 3203,
+    "database": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet_authority","user":"evm_bsc_testnet_authority"},
+    "businessDatabase": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet","user":"evm_bsc_testnet_reviewer"},
+    "rpcUrl": "https://REPLACE_WITH_VERIFIED_RPC",
+    "genesisHash": "REPLACE_WITH_PINNED_GENESIS_HASH",
+    "confirmations": 20,
+    "privateKeyFile": "/etc/blackchin-evm/bsc_testnet/review/authority-private.pem",
+    "transportKeyFile": "/etc/blackchin-evm/bsc_testnet/review/transport.key"
+  }]
+}

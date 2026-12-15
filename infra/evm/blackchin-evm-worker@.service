@@ -1,0 +1,29 @@
+[Unit]
+Description=BLACKCHIN isolated EVM workers (%i)
+After=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=evm_%i_worker
+Group=evm_%i_worker
+WorkingDirectory=/opt/blackchin-evm/current
+Environment=NODE_ENV=production
+Environment=EVM_CONFIG_FILE=/etc/blackchin-evm/%i/worker.json
+ExecStart=/usr/bin/node services/evm/worker.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=512M
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

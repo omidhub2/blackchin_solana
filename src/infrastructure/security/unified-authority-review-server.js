@@ -3,7 +3,7 @@ import {reviewAuthorityRequest,safeEqual,digest} from './authority-review.js';
 import {buildSessionCookie,buildCsrfCookie,buildClearSessionCookies,parseCookies} from '../../core/dashboard/dashboard-auth.service.js';
 const PREFIX='/api/v1/dashboard/independent-approvals';
 
-export function createUnifiedAuthorityReviewServer({db,identity,origin,readToken,now=()=>Date.now()}){
+export function createUnifiedAuthorityReviewServer({db,identity,origin,readToken,now=()=>Date.now(),registerEvmReview=null}){
   const url=new URL(origin);if(url.protocol!=='https:'||url.origin!==origin)throw new Error('Exact dashboard HTTPS origin required');
   if(typeof readToken!=='string'||readToken.length<32)throw new Error('Private session bridge token required');
   const app=Fastify({logger:false,bodyLimit:4096,trustProxy:false});
@@ -78,6 +78,7 @@ export function createUnifiedAuthorityReviewServer({db,identity,origin,readToken
       return await reviewAuthorityRequest(db,{reference,reviewer:user.email,isSecondApprover:true,action,expiresAt:body.expiresAt});
     }catch{return reply.code(409).send({error:'REVIEW_CONFLICT',message:'The request expired or was already decided; refresh the list.'});}
   });
+  if(registerEvmReview)registerEvmReview(app,{identity,now});
   app.setErrorHandler((_error,_request,reply)=>reply.code(503).send({error:'AUTHORITY_REVIEW_UNAVAILABLE',message:'Authority review is unavailable; no approval was issued.'}));
   return app;
 }

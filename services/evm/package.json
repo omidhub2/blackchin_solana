@@ -1,0 +1,26 @@
+{
+  "name": "blackchin-evm-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "start": "node server.mjs",
+    "signer": "node signer-server.mjs",
+    "worker": "node worker.mjs"
+  },
+  "dependencies": {
+    "ethers": "6.17.0",
+    "fastify": "5.12.9",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  },
+  "overrides": {
+    "ws": "8.23.2"
+  }
+}

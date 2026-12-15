@@ -26,6 +26,14 @@ const tokenPath=process.env.AUTHORITY_DASHBOARD_SESSION_TOKEN_FILE,tokenStat=sta
 if(!tokenStat.isFile()||(tokenStat.mode&0o077)!==0||tokenStat.size>512)throw new Error('Private session bridge token required');
 const readToken=readFileSync(tokenPath,'utf8').trim();
 await identity.health();
-const app=createUnifiedAuthorityReviewServer({db,identity,origin:process.env.AUTHORITY_REVIEW_ORIGIN,readToken});
+let evmReview=null,registerEvmReview=null;
+if(process.env.EVM_REVIEW_CONFIG_FILE){
+  try{
+    const module=await import('../services/evm/review.mjs');
+    evmReview=await module.loadEvmReview(process.env.EVM_REVIEW_CONFIG_FILE);
+    registerEvmReview=(app,options)=>module.registerEvmReviewRoutes(app,{...options,services:evmReview.services});
+  }catch{console.error('Optional EVM review unavailable; Solana review preserved');}
+}
+const app=createUnifiedAuthorityReviewServer({db,identity,origin:process.env.AUTHORITY_REVIEW_ORIGIN,readToken,registerEvmReview});
 await app.listen({host:'127.0.0.1',port:3002});
-for(const signal of ['SIGTERM','SIGINT'])process.once(signal,async()=>{await app.close();await identityDb.end();await db.end();process.exit(0);});
+for(const signal of ['SIGTERM','SIGINT'])process.once(signal,async()=>{await app.close();await evmReview?.close();await identityDb.end();await db.end();process.exit(0);});

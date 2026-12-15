@@ -1,0 +1,39 @@
+import { randomUUID } from 'node:crypto';
+import { getAddress, Interface, Transaction, ZeroAddress } from 'ethers';
+import { parseAtomic, formatAtomic } from '../../src/core/networks/amounts.js';
+export { canonical, digest, protocolError as fail } from '../../src/core/networks/canonical.js';
+import { protocolError as fail } from '../../src/core/networks/canonical.js';
+
+export { parseAtomic, formatAtomic, randomUUID, Transaction };
+export const ERC20 = new Interface(['function transfer(address to,uint256 amount) returns (bool)',
+  'function balanceOf(address owner) view returns (uint256)', 'function decimals() view returns (uint8)',
+  'event Transfer(address indexed from,address indexed to,uint256 value)']);
+export const EVM_NETWORKS = Object.freeze({ 'ethereum-mainnet': { chainId: '1', symbol: 'ETH', feeMode: 'eip1559' },
+  'bsc-mainnet': { chainId: '56', symbol: 'BNB', feeMode: 'legacy' },
+  'bsc-testnet': { chainId: '97', symbol: 'tBNB', feeMode: 'legacy' },
+  'ethereum-sepolia': { chainId: '11155111', symbol: 'ETH', feeMode: 'eip1559' } });
+export function address(value) {
+  try { const result = getAddress(value); if (result === ZeroAddress) throw Error(); return result.toLowerCase(); }
+  catch { throw fail('INVALID_EVM_ADDRESS', 'Enter a valid non-zero EVM address.', 400); }
+}
+export function id(value) { if (typeof value !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value)) throw fail('INVALID_IDENTIFIER', 'Invalid identifier', 400); return value; }
+export function amount(value) { if (typeof value !== 'string' || !/^[1-9]\d{0,77}$/.test(value) || BigInt(value) >= 2n ** 256n) throw fail('INVALID_ATOMIC_AMOUNT', 'Positive integer amount required', 400); return value; }
+export function network(value) { const result = Object.hasOwn(EVM_NETWORKS,value) ? EVM_NETWORKS[value] : null; if (!result) throw fail('EVM_NETWORK_NOT_SUPPORTED', 'Unsupported EVM network', 404); return { id: value, ...result }; }
+export function assetId(networkId, contract = null) { network(networkId); return networkId + (contract ? ':erc20:' + address(contract) : ':native'); }
+export function transferCall(asset, to, atomic) {
+  address(to); amount(atomic);
+  if (!['native','erc20'].includes(asset?.kind)) throw fail('INVALID_ASSET');
+  return asset.kind === 'native' ? { to: address(to), value: atomic, data: '0x' }
+    : { to: address(asset.contract_address), value: '0', data: ERC20.encodeFunctionData('transfer', [to, atomic]) };
+}
+export function assertSignedIntent(raw, context) {
+  const tx = Transaction.from(raw);
+  const expected = transferCall(context.asset, context.to, context.amountAtomic);
+  if (tx.chainId.toString() !== context.chainId || address(tx.to) !== expected.to || tx.value.toString() !== expected.value ||
+      tx.data.toLowerCase() !== expected.data.toLowerCase() || tx.unsignedHash !== context.unsignedHash ||
+      ![0, 2].includes(tx.type) || tx.gasLimit <= 0n || (tx.gasPrice ?? tx.maxFeePerGas ?? 0n) <= 0n ||
+      tx.gasLimit * (tx.gasPrice ?? tx.maxFeePerGas) > BigInt(context.maxFeeAtomic) ||
+      tx.accessList?.length || tx.authorizationList?.length || tx.blobs?.length) throw fail('SIGNING_INTENT_MISMATCH');
+  if (tx.isSigned() && address(tx.from) !== address(context.from)) throw fail('SIGNER_ADDRESS_MISMATCH');
+  return tx;
+}

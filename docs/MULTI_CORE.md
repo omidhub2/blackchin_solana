@@ -1,8 +1,9 @@
 # Multi-core foundation
 
-This branch adds network discovery, disabled-network UX, draft configuration storage,
-integer amount helpers and an explicit adapter/runtime contract. It does not implement
-EVM, Bitcoin, Dogecoin or TRON execution. It does not replace the proven Solana pipeline.
+The original foundation adds network discovery, disabled-network UX, draft profiles,
+integer amounts and an adapter/runtime contract. The optional Ethereum/BNB runtime
+and global dashboard selector are documented in [EVM_RUNTIME.md](EVM_RUNTIME.md).
+Bitcoin, Dogecoin and TRON remain planned. Solana retains its existing pipeline.
 
 ## Compatibility boundary
 
@@ -18,8 +19,8 @@ EVM, Bitcoin, Dogecoin or TRON execution. It does not replace the proven Solana 
 - Original API clients can omit network selection. Explicit unsupported `networkId`
   query/body selections or `X-Network-Id` headers on tenant routes fail closed.
   A matching body field is still subject to the original route's strict schema.
-- No `/networks/:id/withdrawals` or other new multi-network business routes are shipped.
-  Do not point another network at the legacy Solana endpoints.
+- Optional EVM business routes use `/networks/:id/...` with their own configured
+  service, database and custody. They never dispatch through legacy Solana endpoints.
 
 ## Authenticated discovery
 
@@ -37,8 +38,9 @@ EVM, Bitcoin, Dogecoin or TRON execution. It does not replace the proven Solana 
 The dashboard Network page has a network selector, immutable identity metadata,
 per-network draft settings and existing Solana live status only for its actual runtime.
 Selecting an uninstalled network never shows Solana scanner status as that network's data.
-Other dashboard pages retain their existing Solana scope; this is not yet a global
-multi-network ledger selector.
+The top-level selector now switches all financial menus to a separate EVM workspace.
+The original profile-draft catalog remains descriptive; actual EVM readiness comes
+from its dedicated service, not a draft activation flag.
 
 Walwel offers a network selector. An unavailable selection hides Solana balances,
 receive addresses, setup and transfer forms. Switching networks does not move funds

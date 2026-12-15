@@ -1,0 +1,82 @@
+import { ERC20, Transaction, address, amount, fail, network, transferCall } from './domain.mjs';
+import { keccak256 } from 'ethers';
+
+function integer(value) { if (typeof value !== 'string' || !/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value)) throw fail('INVALID_RPC_INTEGER'); return BigInt(value); }
+const hex = value => '0x' + BigInt(value).toString(16);
+export function createEvmRpc({ networkId, url, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000 }) {
+  const config = network(networkId), endpoint = new URL(url);
+  if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.hash || !/^0x[0-9a-f]{64}$/i.test(expectedGenesisHash) ||
+      !Number.isSafeInteger(confirmations) || confirmations < 1) throw Error('Verified HTTPS EVM RPC configuration required');
+  let sequence = 0;
+  async function call(method, params = []) {
+    const requestId = ++sequence;
+    let response, body;
+    try { response = await fetchImpl(endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) }); body = await response.json(); }
+    catch { throw fail('EVM_RPC_UNAVAILABLE', 'Network RPC is unavailable', 503); }
+    if (!response.ok || body.id !== requestId || body.jsonrpc !== '2.0' || body.error || !Object.hasOwn(body, 'result')) throw fail('EVM_RPC_REJECTED', 'The network could not complete this operation', 503);
+    return body.result;
+  }
+  async function verifyNetworkIdentity() {
+    const [chain, genesis] = await Promise.all([call('eth_chainId'), call('eth_getBlockByNumber', ['0x0', false])]);
+    if (integer(chain).toString() !== config.chainId || genesis?.hash?.toLowerCase() !== expectedGenesisHash.toLowerCase()) throw fail('EVM_NETWORK_IDENTITY_MISMATCH');
+    return true;
+  }
+  async function getBalance(owner, asset, tag = 'latest') {
+    if (asset.kind === 'native') return integer(await call('eth_getBalance', [address(owner), tag])).toString();
+    return ERC20.decodeFunctionResult('balanceOf', await call('eth_call', [{ to: asset.contract_address,
+      data: ERC20.encodeFunctionData('balanceOf', [address(owner)]) }, tag]))[0].toString();
+  }
+  async function verifyToken(contract, decimals) {
+    await verifyNetworkIdentity();
+    const normalized = address(contract), code = await call('eth_getCode', [normalized, 'latest']);
+    if (typeof code !== 'string' || code === '0x' || !/^0x(?:[a-f0-9]{2})+$/i.test(code)) throw fail('TOKEN_CONTRACT_NOT_FOUND');
+    const actual = ERC20.decodeFunctionResult('decimals', await call('eth_call', [{ to: normalized, data: ERC20.encodeFunctionData('decimals') }, 'latest']))[0];
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36 || actual !== BigInt(decimals)) throw fail('TOKEN_DECIMALS_MISMATCH');
+    return { contract: normalized, decimals, codeHash: keccak256(code) };
+  }
+  async function estimate({ from, to, asset, amountAtomic, nonce }) {
+    await verifyNetworkIdentity();
+    if (asset.kind === 'erc20') {
+      const verified = await verifyToken(asset.contract_address,asset.decimals);
+      if (verified.codeHash !== asset.code_hash) throw fail('TOKEN_IDENTITY_CHANGED');
+    }
+    const transfer = transferCall(asset, to, amountAtomic);
+    const gas = integer(await call('eth_estimateGas', [{ from: address(from), to: transfer.to, value: hex(transfer.value), data: transfer.data }]));
+    const gasLimit = (gas * 120n + 99n) / 100n;
+    if (gasLimit > BigInt(maxGasLimit)) throw fail('GAS_LIMIT_EXCEEDED');
+    const nextNonce = nonce === undefined ? integer(await call('eth_getTransactionCount', [address(from), 'pending'])) : BigInt(nonce);
+    if (nextNonce > BigInt(Number.MAX_SAFE_INTEGER)) throw fail('NONCE_OUT_OF_RANGE');
+    const fee = {};
+    if (config.feeMode === 'eip1559') {
+      const block = await call('eth_getBlockByNumber', ['latest', false]);
+      const priority = integer(await call('eth_maxPriorityFeePerGas'));
+      fee.maxPriorityFeePerGas = priority;
+      fee.maxFeePerGas = integer(block.baseFeePerGas) * 2n + priority;
+      fee.type = 2;
+    } else { fee.gasPrice = integer(await call('eth_gasPrice')); fee.type = 0; }
+    const maxFeeAtomic = gasLimit * (fee.gasPrice ?? fee.maxFeePerGas);
+    amount(maxFeeAtomic.toString());
+    const tx = Transaction.from({ ...transfer, value: BigInt(transfer.value), chainId: BigInt(config.chainId), nonce: Number(nextNonce), gasLimit, ...fee });
+    const native = { kind: 'native' };
+    const [available, nativeAvailable] = await Promise.all([getBalance(from, asset), getBalance(from, native)]);
+    if (BigInt(available) < BigInt(amountAtomic) || BigInt(nativeAvailable) < maxFeeAtomic + (asset.kind === 'native' ? BigInt(amountAtomic) : 0n)) throw fail('INSUFFICIENT_BALANCE', 'Insufficient asset balance or native currency for gas');
+    return { unsigned: tx.unsignedSerialized, unsignedHash: tx.unsignedHash, nonce: tx.nonce, gasLimit: gasLimit.toString(), maxFeeAtomic: maxFeeAtomic.toString(), amountAtomic, availableAtomic: available, nativeAvailableAtomic: nativeAvailable };
+  }
+  return Object.freeze({ networkId, family: 'evm', chainId: config.chainId, call, verifyNetworkIdentity, getBalance, verifyToken, estimate,
+    async head() { return integer(await call('eth_blockNumber')); },
+    async finalizedHeight() {
+      const head = integer(await call('eth_blockNumber'));
+      const depth = head >= BigInt(confirmations) ? head - BigInt(confirmations) : 0n;
+      if (config.chainId === '1' || config.chainId === '11155111') {
+        const finalized = await call('eth_getBlockByNumber', ['finalized', false]);
+        const height = integer(finalized?.number);
+        return height < depth ? height : depth;
+      }
+      return depth;
+    },
+    async receipt(hash) { return call('eth_getTransactionReceipt', [hash]); },
+    async broadcast(raw) { await verifyNetworkIdentity(); const tx = Transaction.from(raw); if (!tx.isSigned() || tx.chainId.toString() !== config.chainId) throw fail('INVALID_SIGNED_TRANSACTION');
+      const hash = await call('eth_sendRawTransaction', [raw]); if (hash?.toLowerCase() !== tx.hash.toLowerCase()) throw fail('BROADCAST_HASH_MISMATCH'); return hash; }
+  });
+}
