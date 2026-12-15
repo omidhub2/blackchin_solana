@@ -14,6 +14,7 @@ import time
 NETWORK = 'bsc-mainnet'
 SUFFIX = 'bsc_mainnet'
 PORT = 3220
+CHAIN = 56
 RPC = 'https://bsc-dataseed.bnbchain.org'
 GENESIS = '0x0d21840abff46b96c84b2ac9e10e4f5cdaeb5693cb665db62a2f3b02d2d57b5b'
 COMMIT = 'a9883e58ef818b53d7c7d6ccc3358d208c9d4242'
@@ -32,21 +33,23 @@ def prepare():
     if not FOLDER.is_dir() or FOLDER.is_symlink() or not (FOLDER/'migration/migrator.json').is_file():
         raise RuntimeError('Prepare the independent Mainnet databases first.')
     targets = [FOLDER/name for name in ('api','worker','signer','review','api.json','worker.json','signer.json','review-entry.json','bridge-entry.json')]
-    dropin = Path('/etc/systemd/system/blackchin-evm-signer@bsc_mainnet.service.d')
+    dropin = Path('/etc/systemd/system/blackchin-evm-signer@'+SUFFIX+'.service.d')
     if any(path.exists() or path.is_symlink() for path in [*targets,CORE_KEYS,dropin]):
         raise RuntimeError('Existing Mainnet configuration preserved. Inspect before resuming.')
     users = {kind:'evm_'+SUFFIX+'_'+kind for kind in ('api','worker','signer')}
     for user in [*users.values(),'blackchin','blackchin-authority-review']:
         pwd.getpwnam(user)
-    run('systemctl','is-active','--quiet','blackchin-evm-bsc-mainnet-vault-agent.service')
+    run('systemctl','is-active','--quiet','blackchin-evm-'+NETWORK+'-vault-agent.service')
     run('systemctl','cat','blackchin-evm-signer@.service',stdout=subprocess.DEVNULL)
     for number in (PORT,PORT+2,PORT+3):
         with socket.socket() as check:
             check.bind(('127.0.0.1',number))
-    if int(rpc(RPC,'eth_chainId'),16) != 56 or rpc(RPC,'eth_getBlockByNumber',['0x0',False])['hash'] != GENESIS:
-        raise RuntimeError('BSC Mainnet RPC identity mismatch.')
+    if int(rpc(RPC,'eth_chainId'),16) != CHAIN or rpc(RPC,'eth_getBlockByNumber',['0x0',False])['hash'] != GENESIS:
+        raise RuntimeError(NETWORK+': RPC identity mismatch.')
     head = int(rpc(RPC,'eth_blockNumber'),16)
     start = max(0,head-20)
+    if CHAIN == 1:
+        start = min(start,int(rpc(RPC,'eth_getBlockByNumber',['finalized',False])['number'],16))
     block = rpc(RPC,'eth_getBlockByNumber',[hex(start),True])
     if not block or int(block['number'],16) != start or not isinstance(block['transactions'],list):
         raise RuntimeError('Mainnet full-block RPC verification failed.')
@@ -89,13 +92,13 @@ def prepare():
     dropin.mkdir(mode=0o755)
     save(dropin/'10-pinned-runtime.conf','[Service]\nWorkingDirectory='+str(RELEASE)+'\n','root')
     run('systemctl','daemon-reload')
-    service = 'blackchin-evm-signer@bsc_mainnet.service'
+    service = 'blackchin-evm-signer@'+SUFFIX+'.service'
     run('systemctl','enable','--now',service)
     probe = "import {readFileSync} from 'node:fs'; import {privateClient} from '"+str(RELEASE/'services/evm/transport.mjs')+"'; const c=JSON.parse(readFileSync(process.env.EVM_CONFIG_FILE)); const call=privateClient({networkId:c.networkId,key:readFileSync(c.signerKeyFile,'utf8').trim(),audience:'signer',url:c.signerUrl}); try{const r=await call('/health');if(r.ready!==true||r.networkId!==c.networkId)process.exit(1);}catch{process.exit(1);}"
     for _ in range(20):
         result = subprocess.run(['runuser','-u',users['worker'],'--','env','EVM_CONFIG_FILE='+str(FOLDER/'worker.json'),'/usr/bin/node','--input-type=module','-e',probe],cwd='/',capture_output=True)
         if result.returncode == 0:
-            print('BSC Mainnet signer authenticated health verified.')
+            print(NETWORK+': signer authenticated health verified.')
             print('Receive-only API/worker configuration staged; those services were NOT started.')
             print('Registry entries staged only. Existing core/testnet registries and services unchanged.')
             print('No HD root, address or payment created. Do not deposit yet.')
