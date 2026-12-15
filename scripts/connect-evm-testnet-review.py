@@ -10,6 +10,7 @@ import tempfile
 NETWORKS = ('bsc_testnet', 'ethereum_sepolia')
 MAP = 'blackchin_evm_testnet_review'
 MARKER = '# BLACKCHIN EVM TESTNET REVIEW'
+BACKUP_SUFFIX = '.before-evm-review'
 
 
 def rows():
@@ -64,7 +65,7 @@ def prepare():
         if sql("SELECT count(*) FROM pg_database WHERE datname='" + database + "'") != '1' or sql("SELECT count(*) FROM pg_roles WHERE rolname='" + role + "'") != '1':
             raise SystemExit('Expected testnet database/role is missing.')
     for path in paths:
-        backup = Path(str(path) + '.before-evm-review')
+        backup = Path(str(path) + BACKUP_SUFFIX)
         if backup.exists():
             raise SystemExit('Existing PostgreSQL backup preserved; inspect before resuming.')
         fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -92,7 +93,7 @@ def prepare():
                                     capture_output=True, cwd='/')
             if denied.returncode == 0:
                 raise RuntimeError('Unexpected private reviewer access to signer database.')
-        print('Four exact peer mappings verified. Reviewer/Authority access allowed; signer database access denied.')
+        print(str(len(rows())) + ' exact peer mappings verified. Reviewer/Authority access allowed; signer database access denied.')
         print('PostgreSQL configuration reloaded without restart. No wallet service restarted or payment sent.')
     except Exception:
         if changed:

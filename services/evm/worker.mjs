@@ -5,6 +5,8 @@ import { createEvmScanner } from './scanner.mjs';
 import { createEvmWebhooks } from './webhooks.mjs';
 import { createCipher, createEnvKeyProvider } from '../../src/infrastructure/security/hd-envelope.js';
 const config = loadConfig(), db = pool(config.database,roleFor(config.networkId,'worker')), rpc = rpcFor(config);
+const scannerBatchSize = config.scannerBatchSize ?? 10;
+if (!Number.isSafeInteger(scannerBatchSize) || scannerBatchSize < 1 || scannerBatchSize > 500) throw Error('Scanner batch size must be between 1 and 500');
 await assertDatabase(db,'business',config); await rpc.verifyNetworkIdentity();
 const signerCall = privateClient({networkId:config.networkId,key:secret(config.signerKeyFile),audience:'signer',url:config.signerUrl});
 const authorityCall = privateClient({networkId:config.networkId,key:secret(config.authorityKeyFile),audience:'authority',url:config.authorityUrl});
@@ -25,7 +27,7 @@ while(!stopping) {
   if(config.withdrawalsEnabled===false) {
     await db.query("INSERT INTO evm_worker_health(name,status,last_success) VALUES('withdrawals','disabled',now()) ON CONFLICT(name) DO UPDATE SET status='disabled',last_success=now(),last_error=NULL");
   }else await tick('withdrawals',()=>worker.withdrawals());
-  await tick('scanner',()=>scanner.run());
+  await tick('scanner',()=>scanner.run(scannerBatchSize));
   await tick('webhooks',()=>webhooks.run());
   await new Promise(resolve=>setTimeout(resolve,3000));
 }
