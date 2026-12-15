@@ -9,7 +9,7 @@ export async function emit(db, networkId, tenantId, eventType, payload) {
   await db.query('INSERT INTO evm_outbox(id,network_id,tenant_id,event_type,payload) VALUES($1,$2,$3,$4,$5::jsonb)', [randomUUID(), networkId, tenantId, eventType, JSON.stringify({ networkId, ...payload })]);
 }
 const QUOTA_SQL="SELECT COALESCE(sum(amount_atomic),0)::text AS used FROM evm_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND asset_id=$3 AND (created_at>=date_trunc('day',now()) OR updated_at>=date_trunc('day',now()) OR status IN('awaiting_authority','signing','signed','broadcast','under_review')) AND status NOT IN('failed','rejected')";
-export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, now = () => Date.now() }) {
+export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, withdrawalsEnabled = true, now = () => Date.now() }) {
   const config = network(networkId), tenant = value => id(value);
   const query = (sql, params = []) => db.query(sql, [networkId, ...params]);
   const execute = () => { if (!executionEnabled) throw fail('EVM_EXECUTION_DISABLED', 'Execution is not activated for this network', 503); };
@@ -34,9 +34,10 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
       if (instance.length !== 1 || instance[0].network_id !== networkId || instance[0].chain_id !== config.chainId) throw fail('EVM_DATABASE_NETWORK_MISMATCH');
       await rpc.verifyNetworkIdentity();
       const workers = (await db.query('SELECT * FROM evm_worker_health')).rows;
-      const executionReady = executionEnabled && ['custody', 'scanner', 'withdrawals'].every(name => workers.some(row => row.name === name && row.status === 'ok' && now() - new Date(row.last_success).getTime() < 60000));
+      const required = withdrawalsEnabled ? ['custody', 'scanner', 'withdrawals'] : ['custody', 'scanner'];
+      const executionReady = executionEnabled && required.every(name => workers.some(row => row.name === name && row.status === 'ok' && now() - new Date(row.last_success).getTime() < 60000));
       const quarantined = (await db.query("SELECT network_id FROM evm_scanner_cursor WHERE status='quarantined'")).rows.length > 0;
-      return { ready: true, networkId, chainId: config.chainId, symbol: config.symbol, executionReady: executionReady && !quarantined, workers };
+      return { ready: true, networkId, chainId: config.chainId, symbol: config.symbol, withdrawalsEnabled, executionReady: executionReady && !quarantined, workers };
     },
     async assets() { return { items: (await query('SELECT * FROM evm_assets WHERE network_id=$1 ORDER BY kind,id')).rows }; },
     async roots(tenantId) { return { items: (await query('SELECT * FROM evm_roots WHERE network_id=$1 AND ($2::text IS NULL OR tenant_id=$2) ORDER BY created_at DESC LIMIT 200', [tenantId ?? null])).rows }; },
@@ -85,6 +86,7 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         ...await rpc.estimate({ from: owned.address, to: address(input.to), asset: selected, amountAtomic: atomic }) };
     },
     async submit(tenantId, key, input, requester = null) {
+      if (!withdrawalsEnabled) throw fail('WITHDRAWALS_DISABLED', 'This network is in receive-only mode.', 403);
       execute(); tenant(tenantId); id(key);
       if ((await db.query("SELECT network_id FROM evm_scanner_cursor WHERE status='quarantined'")).rows.length) throw fail('SCANNER_QUARANTINED');
       const to = address(input.to), selected = await asset(input.assetId), atomic = amount(parseAtomic(input.amount, selected.decimals));

@@ -22,6 +22,11 @@ import { registerEvmReviewRoutes } from '../review.mjs';
 import Fastify from 'fastify';
 
 const networkId = 'bsc-testnet', chainId = '97', genesis = '0x' + 'a'.repeat(64);
+test('receive-only mode rejects withdrawals before any database, signer or network access',async()=>{
+  const forbidden=()=>{throw Error('must not be called');};
+  const engine=createEvmEngine({db:{query:forbidden},networkId:'bsc-mainnet',rpc:{call:forbidden},executionEnabled:true,withdrawalsEnabled:false});
+  await assert.rejects(engine.submit('1','deposit-test',{}),error=>error.code==='WITHDRAWALS_DISABLED'&&error.statusCode===403);
+});
 async function database(kind) {
   const pg = new PGlite();
   await pg.exec(await readFile(new URL('../sql/' + kind + '.sql', import.meta.url), 'utf8'));

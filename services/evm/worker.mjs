@@ -22,7 +22,9 @@ async function tick(name, fn) {
 for (const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>{stopping=true;});
 while(!stopping) {
   await tick('custody',async()=>{await signerCall('/health');await worker.setup();});
-  await tick('withdrawals',()=>worker.withdrawals());
+  if(config.withdrawalsEnabled===false) {
+    await db.query("INSERT INTO evm_worker_health(name,status,last_success) VALUES('withdrawals','disabled',now()) ON CONFLICT(name) DO UPDATE SET status='disabled',last_success=now(),last_error=NULL");
+  }else await tick('withdrawals',()=>worker.withdrawals());
   await tick('scanner',()=>scanner.run());
   await tick('webhooks',()=>webhooks.run());
   await new Promise(resolve=>setTimeout(resolve,3000));

@@ -199,3 +199,13 @@ security maintenance and regression-tested upgrades.
 No step above requires changing the Solana DB URL or migrating its keys. Current
 VPS capacity must be checked before adding services; do not build large dependency
 trees on a nearly full production root disk.
+
+Receive-only Mainnet staging:
+- Set `withdrawalsEnabled: false` in BOTH API and worker JSON configuration.
+- The API rejects submission with `WITHDRAWALS_DISABLED` before database/RPC access.
+- The worker skips withdrawal processing; custody setup and deposit scanning remain available.
+- Health exposes the flag and requires custody/scanner health for receive readiness.
+- The dashboard disables withdrawal creation when health reports receive-only mode.
+- This switch must not be used to abandon previously signed/pending withdrawals. Stage it only on a fresh instance with no withdrawal history.
+- `scripts/prepare-bsc-mainnet-databases.py --prepare` provisions only fresh isolated BSC Mainnet databases using the installed schema. It does not activate runtime services or create receiving addresses.
+- The initial native-BNB test uses direct transfers. A direct-only scanner does not account for contract-internal transfers; do not use exchange batches, bridges or contracts for that test.
