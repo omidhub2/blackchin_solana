@@ -35,7 +35,9 @@ def deploy(args):
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     helpers=runpy.run_path(str(Path(__file__).with_name('activate-bsc-mainnet-receive.py')))
     protected,replace,probe=[helpers[name] for name in ('protected','replace','probe')]
-    saved={path:protected(path) for path in (REVIEW,API,API_DROP)}
+    saved={path:protected(path) for path in (REVIEW,API)}
+    if API_DROP.is_symlink() or API_DROP.stat().st_uid!=0 or API_DROP.stat().st_mode&0o022:raise RuntimeError('Unsafe service override.')
+    saved[API_DROP]=(API_DROP.read_bytes(),API_DROP.stat())
     registry=json.loads(saved[REVIEW][0]);api=json.loads(saved[API][0])
     entries=[row for row in registry['networks'] if row['networkId']=='bsc-mainnet']
     if len(entries)!=1 or entries[0].get('autoTenantSetup') or api.get('autoTenantSetup') or api['withdrawalsEnabled'] is not False or api['executionEnabled'] is not True:raise RuntimeError('Expected active receive-only Mainnet without automatic setup.')
