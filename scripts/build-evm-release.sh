@@ -15,6 +15,7 @@ git archive "$commit" services/evm src/core/networks src/infrastructure/security
   npm prune --omit=dev --ignore-scripts --prefix services/evm
   printf '%s\n' "$commit" > DEPLOYED_COMMIT
 )
+chmod 0755 "$work"
 mkdir -p dist
 artifact="$root/dist/blackchin-evm-$commit.tar.gz"
 [[ ! -e "$artifact" ]] || { echo 'Artifact already exists.' >&2; exit 1; }

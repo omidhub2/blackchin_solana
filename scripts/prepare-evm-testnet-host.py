@@ -29,9 +29,9 @@ def run(*args, capture=False):
     return subprocess.run(args, check=True, text=True, capture_output=capture, cwd='/')
 
 
-def sql(statement):
+def sql(statement, database='postgres'):
     return run('runuser', '-u', 'postgres', '--', 'psql', '-X', '-v', 'ON_ERROR_STOP=1',
-               '-At', '-d', 'postgres', '-c', statement, capture=True).stdout.strip()
+               '-At', '-d', database, '-c', statement, capture=True).stdout.strip()
 
 
 def quote(value):
@@ -40,20 +40,64 @@ def quote(value):
     return '"' + value + '"'
 
 
-def prepare():
+def configuration(network):
+    roles, databases = identifiers(network)
+    return {'networkId': network, 'genesisHash': NETWORKS[network], 'databases': {
+        kind: {'host': '/var/run/postgresql', 'database': database, 'user': roles['migrator']}
+        for kind, database in databases.items()}}
+
+
+def validate_empty_resume(network, base):
+    roles, databases = identifiers(network)
+    config = base / network.replace('-', '_') / 'migration/migrator.json'
+    if config.is_symlink() or config.stat().st_uid != 0 or config.stat().st_mode & 0o007:
+        raise SystemExit('Unsafe existing migrator configuration; preserved.')
+    if json.loads(config.read_text()) != configuration(network):
+        raise SystemExit('Existing migrator target differs; preserved.')
+    for role in roles.values():
+        account = pwd.getpwnam(role)
+        if not 0 < account.pw_uid < 1000 or account.pw_dir != '/nonexistent' or account.pw_shell != '/usr/sbin/nologin':
+            raise SystemExit('Existing OS identity differs; preserved.')
+        flags = sql("SELECT rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls OR NOT rolcanlogin FROM pg_roles WHERE rolname='" + role + "'")
+        memberships = sql("SELECT count(*) FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname='" + role + "') OR roleid=(SELECT oid FROM pg_roles WHERE rolname='" + role + "')")
+        if flags != 'f' or memberships != '0':
+            raise SystemExit('Existing PostgreSQL privileges differ; preserved.')
+    for database in databases.values():
+        owner = sql("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='" + database + "'")
+        if owner != roles['migrator']:
+            raise SystemExit('Existing database owner differs; preserved.')
+        if sql("SELECT count(*) FROM pg_tables WHERE schemaname='public'", database) != '0':
+            raise SystemExit('Resume requires three empty databases; existing schema preserved.')
+
+
+def prepare(resume_empty=False):
     if os.geteuid() != 0:
         raise SystemExit('Run --prepare with sudo. No secrets are requested.')
     if RELEASE.is_symlink() or (RELEASE / 'DEPLOYED_COMMIT').read_text().strip() != COMMIT:
         raise SystemExit('Expected installed EVM release was not found.')
+    provision = RELEASE / 'services/evm/provision.mjs'
+    if not provision.is_file() or RELEASE.stat().st_uid != 0:
+        raise SystemExit('Expected root-owned provision source is missing; stopped before database changes.')
+    # tar restored the temporary build directory's 0700 mode onto ./.
+    # This release contains public source/dependencies only, not runtime secrets.
+    RELEASE.chmod(0o755)
+    for parent in (RELEASE.parent, RELEASE.parent.parent, provision.parent, provision.parent.parent):
+        if parent.stat().st_mode & 0o005 != 0o005:
+            raise SystemExit('Release ancestor is not traversable; stopped before database changes.')
     base = Path('/etc/blackchin-evm')
     if base.is_symlink():
         raise SystemExit('Refusing a symlink configuration directory.')
     # Check EVERY target before creating any identity or database. Existing state
     # is never overwritten or guessed, including after a partially completed run.
+    resumed = set()
     for network in NETWORKS:
         roles, databases = identifiers(network)
         if (base / network.replace('-', '_')).exists():
-            raise SystemExit('Existing testnet configuration preserved: ' + network)
+            if not resume_empty:
+                raise SystemExit('Existing testnet configuration preserved: ' + network)
+            validate_empty_resume(network, base)
+            resumed.add(network)
+            continue
         for role in roles.values():
             if sql("SELECT 1 FROM pg_roles WHERE rolname='" + role + "'"):
                 raise SystemExit('Existing PostgreSQL role preserved: ' + role)
@@ -68,6 +112,12 @@ def prepare():
     base.mkdir(mode=0o755, exist_ok=True)
     for network, genesis in NETWORKS.items():
         roles, databases = identifiers(network)
+        if network in resumed:
+            config_path = base / network.replace('-', '_') / 'migration/migrator.json'
+            run('runuser', '-u', roles['migrator'], '--', '/usr/bin/node', '--check', str(provision))
+            run('runuser', '-u', roles['migrator'], '--', '/usr/bin/node', str(provision), '--install', str(config_path))
+            print(network + ': existing empty targets initialized; identities preserved.', flush=True)
+            continue
         for role in roles.values():
             run('useradd', '--system', '--user-group', '--no-create-home',
                 '--home-dir', '/nonexistent', '--shell', '/usr/sbin/nologin', role)
@@ -105,8 +155,9 @@ def prepare():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--prepare', action='store_true')
+    parser.add_argument('--resume-empty', action='store_true')
     args = parser.parse_args()
-    if args.prepare:
-        prepare()
+    if args.prepare or args.resume_empty:
+        prepare(args.resume_empty)
     else:
         print(json.dumps({network: identifiers(network) for network in NETWORKS}, indent=2))
