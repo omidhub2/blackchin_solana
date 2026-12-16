@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { DataTable, type Column } from '@/components/data-table';
-import { PageHeader } from '@/components/page-header';
+import { SecurityWorkspace, SecurityTenantRegistry, SecurityPolicyDetails } from '@/components/security-workspace';
 import { StatusBadge } from '@/components/status-badge';
 import { Field, Panel } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -29,8 +29,8 @@ type SecurityResponse = {
   hotWallets: HotWallet[];
 };
 
-const inputClass = 'field-input w-full';
-const selectClass = 'field-input w-full';
+const inputClass = 'input field-input w-full';
+const selectClass = 'input field-input w-full';
 
 export default function SecurityPage() {
   const { t } = useI18n();
@@ -41,9 +41,9 @@ export default function SecurityPage() {
   const [tenantId, setTenantId] = useState('');
   const [editingPolicyTenantId, setEditingPolicyTenantId] = useState<string | null>(null);
   const [viewingPolicy, setViewingPolicy] = useState<PolicyRecord | null>(null);
-  const [newTenantCode, setNewTenantCode] = useState('');
-  const [newTenantName, setNewTenantName] = useState('');
-  const [newTenantPurpose,setNewTenantPurpose]=useState<'partner'|'walwel'>('partner');
+
+
+
   const [enabled, setEnabled] = useState(false);
   const [maxSingleLamports, setMaxSingleLamports] = useState('');
   const [maxDailyLamports, setMaxDailyLamports] = useState('');
@@ -70,29 +70,8 @@ export default function SecurityPage() {
     queryFn: () => api.get<ListResponse<TenantRecord>>('/tenants', { limit: 200 })
   });
 
-  const createTenantMutation = useMutation({
-    mutationFn: () => api.post<{ tenant: TenantRecord }>('/tenants', {
-      tenantCode: newTenantCode.trim(),
-      displayName: newTenantName.trim(),
-      purpose:newTenantPurpose
-    }),
-    onSuccess: async ({ tenant }) => {
-      setNewTenantCode('');
-      setNewTenantName('');
-      setNewTenantPurpose('partner');
-      setTenantId(tenant.id);
-      await queryClient.invalidateQueries({ queryKey: ['tenants'] });
-      await queryClient.invalidateQueries({ queryKey: ['security'] });
-    }
-  });
-  const tenantStatusMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: 'active' | 'suspended' | 'disabled' }) =>
-      api.put<{ tenant: TenantRecord }>(`/tenants/${id}/status`, { status }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['tenants'] });
-      await queryClient.invalidateQueries({ queryKey: ['security'] });
-    }
-  });
+
+
 
   useEffect(() => {
     if (!tenantId && tenants.data?.items[0]) setTenantId(tenants.data.items[0].id);
@@ -341,28 +320,11 @@ export default function SecurityPage() {
     }
   ];
 
-  const mutationError = createTenantMutation.error ?? tenantStatusMutation.error ?? configure.error ?? updatePolicy.error ??
+  const mutationError = configure.error ?? updatePolicy.error ??
     deletePolicy.error ?? freeze.error ?? unfreeze.error ?? addDestination.error ?? activateDestination.error ??
     reactivateDestination.error ?? revokeDestination.error ?? issueApproval.error ?? revokeApproval.error;
 
-  return (
-    <div className="space-y-6">
-      <PageHeader title={t('security.title')} subtitle={t('security.subtitle')} />
-
-      {viewingPolicy ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setViewingPolicy(null);
-        }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="policy-details-title" className="w-full max-w-2xl rounded-2xl border border-white/10 bg-slate-950 p-6 shadow-2xl">
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
-                <h2 id="policy-details-title" className="text-lg font-semibold text-slate-100">Withdrawal policy details</h2>
-                <p className="mt-1 text-sm text-slate-400">{viewingPolicy.tenantName} · {viewingPolicy.tenantCode} · Tenant #{viewingPolicy.tenantId}</p>
-              </div>
-              <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" onClick={() => setViewingPolicy(null)}>Close</button>
-            </div>
-            <dl className="grid gap-3 sm:grid-cols-2">
-              {[
+  return (<SecurityWorkspace title={t('security.title')} subtitle={t('security.subtitle')} sections={{dialogs: (viewingPolicy?<SecurityPolicyDetails subtitle={viewingPolicy.tenantName+' / '+viewingPolicy.tenantCode+' / Tenant #'+viewingPolicy.tenantId} details={[
                 ['Policy status', viewingPolicy.enabled ? 'Enabled' : 'Disabled'],
                 ['Emergency freeze', viewingPolicy.emergencyFrozen ? 'Frozen' : 'Not frozen'],
                 ['Maximum per withdrawal', `${formatSol(viewingPolicy.maxSingleLamports)} SOL (${viewingPolicy.maxSingleLamports} lamports)`],
@@ -373,103 +335,9 @@ export default function SecurityPage() {
                 ['Policy version', `v${viewingPolicy.policyVersion}`],
                 ['Freeze reason', viewingPolicy.freezeReason || '—'],
                 ['Last updated', formatDateTime(viewingPolicy.updatedAt)]
-              ].map(([label, value]) => (
-                <div key={label} className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3">
-                  <dt className="text-xs text-slate-500">{label}</dt>
-                  <dd className="mt-1 break-words text-sm text-slate-200">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        </div>
-      ) : null}
-
-      <Panel className="space-y-4 p-5">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-200">Tenant registry</h2>
-          <p className="mt-1 text-xs text-slate-500">Create a company tenant or a dedicated Walwel customer-wallet tenant. New tenants start pending. Activate the tenant, then configure its withdrawal policy below. API credentials are managed under API credentials.</p>
-        </div>
-        <form className="grid gap-3 md:grid-cols-[1fr_1fr_1fr_auto]" onSubmit={(event) => {
-          event.preventDefault();
-          createTenantMutation.mutate();
-        }}>
-          <Field label="Application type">
-            <select className={selectClass} value={newTenantPurpose}
-              onChange={event=>setNewTenantPurpose(event.target.value as 'partner'|'walwel')}>
-              <option value="partner">Partner / company</option>
-              <option value="walwel">Walwel customer wallet</option>
-            </select>
-          </Field>
-          <Field label="Tenant code">
-            <input
-              className={inputClass}
-              value={newTenantCode}
-              onChange={(event) => setNewTenantCode(event.target.value)}
-              minLength={2}
-              maxLength={64}
-              pattern="[A-Za-z0-9][A-Za-z0-9._-]{1,63}"
-              placeholder="acme-prod"
-              required
-            />
-          </Field>
-          <Field label="Display name">
-            <input
-              className={inputClass}
-              value={newTenantName}
-              onChange={(event) => setNewTenantName(event.target.value)}
-              maxLength={160}
-              placeholder="Acme Production"
-              required
-            />
-          </Field>
-          <div className="flex items-end">
-            <button
-              type="submit"
-              className="btn-primary w-full"
-              disabled={!canSecondApprove || createTenantMutation.isPending || !newTenantCode.trim() || !newTenantName.trim()}
-            >
-              {createTenantMutation.isPending ? t('common.loading') : 'Create tenant'}
-            </button>
-          </div>
-        </form>
-        <div className="space-y-2">
-          {(tenants.data?.items ?? []).map((tenant) => (
-            <div key={tenant.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-3">
-              <button type="button" className="min-w-0 text-left" onClick={() => setTenantId(tenant.id)}>
-                <span className="block truncate text-sm text-slate-200">{tenant.displayName} <span className="text-xs text-slate-500">· {tenant.tenantCode} · #{tenant.id}</span></span>
-                <span className="mt-1 block text-[11px] text-slate-500">{tenant.hdWallets} HD wallets · {tenant.childWallets} child wallets</span>
-              </button>
-              <div className="flex items-center gap-2">
-                <StatusBadge status={tenant.status} />
-                {tenant.status !== 'active' ? (
-                  <button
-                    type="button"
-                    className="btn-secondary !px-3 !py-1.5 text-xs"
-                    disabled={!canSecondApprove || tenantStatusMutation.isPending}
-                    onClick={() => tenantStatusMutation.mutate({ id: tenant.id, status: 'active' })}
-                  >
-                    Activate
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-secondary !px-3 !py-1.5 text-xs"
-                    disabled={!canSecondApprove || tenantStatusMutation.isPending}
-                    onClick={() => tenantStatusMutation.mutate({ id: tenant.id, status: 'suspended' })}
-                  >
-                    Suspend
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-          {tenants.isLoading ? <p className="text-xs text-slate-500">{t('common.loading')}</p> : null}
-          {tenants.isSuccess && (tenants.data?.items ?? []).length === 0 ? <p className="text-xs text-slate-500">No tenants created yet.</p> : null}
-          {tenants.error ? <p className="text-xs text-rose-300">{tenants.error.message}</p> : null}
-        </div>
-      </Panel>
-
-      <Panel className="p-5">
+              ]} onClose={()=>setViewingPolicy(null)}/>:null),
+registry: (<SecurityTenantRegistry canSecondApprove={canSecondApprove} onSelect={setTenantId}/>),
+policies: (<Panel className="p-5">
         <h2 className="mb-3 text-sm font-semibold text-slate-200">{t('security.policies')}</h2>
         <DataTable
           columns={policyColumns}
@@ -479,9 +347,8 @@ export default function SecurityPage() {
           onRetry={() => security.refetch()}
           emptyTitle="No tenant withdrawal policy configured (submissions fail closed)"
         />
-      </Panel>
-
-      <Panel className="space-y-4 p-5">
+      </Panel>),
+controls: (<Panel className="space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-slate-200">{t('security.withdrawalControl')}</h2>
           <div className="w-full max-w-xs">
@@ -580,9 +447,8 @@ export default function SecurityPage() {
         ) : (
           <p className="text-sm text-slate-500">{t('security.selectTenant')}</p>
         )}
-      </Panel>
-
-      {tenantId ? (
+      </Panel>),
+destinations: (tenantId ? (
         <Panel className="space-y-4 p-5">
           <h2 className="text-sm font-semibold text-slate-200">{t('security.destinationTitle')}</h2>
           <div className="grid gap-3 md:grid-cols-3">
@@ -601,7 +467,7 @@ export default function SecurityPage() {
             </Field>
           </div>
           <Field label={t('security.walletAssociation')} hint={t('security.walletAssociationHint')}>
-            <output className="field-input block w-full" aria-live="polite">{destinationAddress.trim() ? destinationIdentity(destinationAddress, network) : t('security.enterDestination')}</output>
+            <output className="input field-input block w-full" aria-live="polite">{destinationAddress.trim() ? destinationIdentity(destinationAddress, network) : t('security.enterDestination')}</output>
           </Field>
           <button type="button" className="btn-primary" disabled={addDestination.isPending || !destinationAddress.trim() || !childWallets.isSuccess} onClick={() => addDestination.mutate()}>
             {addDestination.isPending ? t('common.loading') : t('security.addDestination')}
@@ -642,9 +508,8 @@ export default function SecurityPage() {
             {(destinations.data?.items ?? []).length === 0 ? <p className="text-sm text-slate-500">{t('security.noDestinations')}</p> : null}
           </div>
         </Panel>
-      ) : null}
-
-      {tenantId ? (
+      ) : null),
+approvals: (tenantId ? (
         <Panel className="space-y-4 p-5">
           <h2 className="text-sm font-semibold text-slate-200">{t('security.approvalTitle')}</h2>
           {canSecondApprove ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -696,9 +561,8 @@ export default function SecurityPage() {
           </button> : <p className="text-sm text-slate-400">Only the designated second administrator can approve.</p>}
           <p className="text-xs text-slate-500">Approval is bound to one tenant credential, one source wallet, one allowlisted destination and one exact SOL amount. It expires automatically.</p>
         </Panel>
-      ) : null}
-
-      {tenantId ? (
+      ) : null),
+history: (tenantId ? (
         <Panel className="space-y-3 p-5">
           <h2 className="text-sm font-semibold text-slate-200">{t('security.approvalHistory')}</h2>
           <div className="space-y-2">
@@ -723,11 +587,9 @@ export default function SecurityPage() {
             {(approvals.data?.items ?? []).length === 0 ? <p className="text-sm text-slate-500">{t('common.noData')}</p> : null}
           </div>
         </Panel>
-      ) : null}
-
-      {mutationError ? <p className="rounded-xl border border-rose-500/20 bg-rose-500/[0.06] px-4 py-3 text-sm text-rose-200">{mutationError.message}</p> : null}
-
-      <div className="grid gap-4 lg:grid-cols-2">
+      ) : null),
+notice: (mutationError ? <p className="rounded-xl border border-rose-500/20 bg-rose-500/[0.06] px-4 py-3 text-sm text-rose-200">{mutationError.message}</p> : null),
+wallets: (<div className="grid gap-4 lg:grid-cols-2">
         <Panel className="p-5">
           <h2 className="mb-3 text-sm font-semibold text-slate-200">{t('security.hotWallets')}</h2>
           <div className="space-y-2.5">
@@ -759,7 +621,5 @@ export default function SecurityPage() {
             {(security.data?.credentials ?? []).length === 0 ? <p className="text-xs text-slate-500">No credentials issued.</p> : null}
           </div>
         </Panel>
-      </div>
-    </div>
-  );
+      </div>)}}/>);
 }
