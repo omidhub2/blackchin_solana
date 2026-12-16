@@ -3,19 +3,36 @@ import { keccak256 } from 'ethers';
 
 function integer(value) { if (typeof value !== 'string' || !/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value)) throw fail('INVALID_RPC_INTEGER'); return BigInt(value); }
 const hex = value => '0x' + BigInt(value).toString(16);
-export function createEvmRpc({ networkId, url, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000 }) {
+export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000 }) {
   const config = network(networkId), endpoint = new URL(url);
+  const logsEndpoint = tokenLogsUrl ? new URL(tokenLogsUrl) : null;
+  if (logsEndpoint && (logsEndpoint.protocol !== 'https:' || logsEndpoint.username || logsEndpoint.password || logsEndpoint.hash)) throw Error('Verified HTTPS token log RPC required');
   if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.hash || !/^0x[0-9a-f]{64}$/i.test(expectedGenesisHash) ||
       !Number.isSafeInteger(confirmations) || confirmations < 1) throw Error('Verified HTTPS EVM RPC configuration required');
   let sequence = 0;
-  async function call(method, params = []) {
+  async function request(target, method, params = []) {
     const requestId = ++sequence;
     let response, body;
-    try { response = await fetchImpl(endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+    try { response = await fetchImpl(target, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) }); body = await response.json(); }
     catch { throw fail('EVM_RPC_UNAVAILABLE', 'Network RPC is unavailable', 503); }
     if (!response.ok || body.id !== requestId || body.jsonrpc !== '2.0' || body.error || !Object.hasOwn(body, 'result')) throw fail('EVM_RPC_REJECTED', 'The network could not complete this operation', 503);
     return body.result;
+  }
+  async function call(method, params = []) {
+    if (method !== 'eth_getLogs' || !logsEndpoint) return request(endpoint, method, params);
+    const filter = params[0], tag = filter?.fromBlock;
+    if (!/^0x[0-9a-f]+$/i.test(tag ?? '') || filter.toBlock !== tag || filter.blockHash) throw fail('EXACT_TOKEN_LOG_BLOCK_REQUIRED');
+    // The primary provider retains the pinned genesis check. A log-only provider
+    // must agree on chain ID AND the exact canonical block before supplying logs.
+    const [chain, primary, secondary] = await Promise.all([
+      request(logsEndpoint, 'eth_chainId'),
+      request(endpoint, 'eth_getBlockByNumber', [tag, false]),
+      request(logsEndpoint, 'eth_getBlockByNumber', [tag, false])
+    ]);
+    if (integer(chain).toString() !== config.chainId || !/^0x[0-9a-f]{64}$/i.test(primary?.hash ?? '') ||
+        primary.hash.toLowerCase() !== secondary?.hash?.toLowerCase() || integer(primary.number) !== BigInt(tag) || integer(secondary.number) !== BigInt(tag)) throw fail('TOKEN_LOG_NETWORK_MISMATCH');
+    return request(logsEndpoint, method, params);
   }
   async function verifyNetworkIdentity() {
     const [chain, genesis] = await Promise.all([call('eth_chainId'), call('eth_getBlockByNumber', ['0x0', false])]);
