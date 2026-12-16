@@ -9,7 +9,7 @@ export async function emit(db, networkId, tenantId, eventType, payload) {
   await db.query('INSERT INTO evm_outbox(id,network_id,tenant_id,event_type,payload) VALUES($1,$2,$3,$4,$5::jsonb)', [randomUUID(), networkId, tenantId, eventType, JSON.stringify({ networkId, ...payload })]);
 }
 const QUOTA_SQL="SELECT COALESCE(sum(amount_atomic),0)::text AS used FROM evm_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND asset_id=$3 AND (created_at>=date_trunc('day',now()) OR updated_at>=date_trunc('day',now()) OR status IN('awaiting_authority','signing','signed','broadcast','under_review')) AND status NOT IN('failed','rejected')";
-export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, withdrawalsEnabled = true, autoTenantSetup = false, certifySetup = null, now = () => Date.now() }) {
+export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, withdrawalsEnabled = true, autoTenantSetup = false, certifySetup = null, networkPolicy = null, now = () => Date.now() }) {
   const config = network(networkId), tenant = value => id(value);
   const query = (sql, params = []) => db.query(sql, [networkId, ...params]);
   const execute = () => { if (!executionEnabled) throw fail('EVM_EXECUTION_DISABLED', 'Execution is not activated for this network', 503); };
@@ -26,9 +26,9 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
   }
   const publicWithdrawal = row => ({ id: row.id, networkId, idempotencyKey: row.idempotency_key, status: row.status,
     accountId: row.account_id, assetId: row.asset_id, to: row.destination, amountAtomic: row.amount_atomic,
-    hash: row.tx_hash, errorCode: row.error_code, expiresAt: row.expires_at, createdAt: row.created_at });
+    hash: row.tx_hash, ...(row.signing_context?.usdQuote?{usdValue:formatAtomic(row.signing_context.usdQuote.usdMicro,6),usdPriceTimestamp:row.signing_context.usdQuote.timestamp}:{}), errorCode: row.error_code, expiresAt: row.expires_at, createdAt: row.created_at });
   return {
-    networkId, rpc,
+    networkId, rpc, networkPolicy,
     async health() {
       const instance = (await db.query('SELECT * FROM evm_instance')).rows;
       if (instance.length !== 1 || instance[0].network_id !== networkId || instance[0].chain_id !== config.chainId) throw fail('EVM_DATABASE_NETWORK_MISMATCH');
@@ -37,7 +37,7 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
       const required = withdrawalsEnabled ? ['custody', 'scanner', 'withdrawals'] : ['custody', 'scanner'];
       const executionReady = executionEnabled && required.every(name => workers.some(row => row.name === name && row.status === 'ok' && now() - new Date(row.last_success).getTime() < 60000));
       const quarantined = (await db.query("SELECT network_id FROM evm_scanner_cursor WHERE status='quarantined'")).rows.length > 0;
-      return { ready: true, networkId, chainId: config.chainId, symbol: config.symbol, withdrawalsEnabled, executionReady: executionReady && !quarantined, workers };
+      return { ready: true, networkId, chainId: config.chainId, symbol: config.symbol, policyMode:networkPolicy?.mode??'per-asset', withdrawalsEnabled, executionReady: executionReady && !quarantined, workers };
     },
     async assets() { return { items: (await query('SELECT * FROM evm_assets WHERE network_id=$1 ORDER BY kind,id')).rows }; },
     async roots(tenantId) { return { items: (await query('SELECT * FROM evm_roots WHERE network_id=$1 AND ($2::text IS NULL OR tenant_id=$2) ORDER BY created_at DESC LIMIT 200', [tenantId ?? null])).rows }; },
@@ -87,7 +87,7 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
       if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
       const atomic = amount(parseAtomic(input.amount, selected.decimals));
       return { networkId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals,
-        ...await rpc.estimate({ from: owned.address, to: address(input.to), asset: selected, amountAtomic: atomic }) };
+        ...await rpc.estimate({ from: owned.address, to: address(input.to), asset: selected, amountAtomic: atomic }), ...(networkPolicy?{usdQuote:await networkPolicy.quote(selected,atomic)}:{}) };
     },
     async submit(tenantId, key, input, requester = null) {
       if (!withdrawalsEnabled) throw fail('WITHDRAWALS_DISABLED', 'This network is in receive-only mode.', 403);
@@ -101,15 +101,19 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         if (existing) { if (existing.request_hash !== requestHash) throw fail('IDEMPOTENCY_CONFLICT'); return { ...publicWithdrawal(existing), replayed: true }; }
         const owned = await account(tenantId, input.accountId, client, true);
         if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
+        let policy;
+        if(networkPolicy)policy=await networkPolicy.check(client,tenantId,selected,atomic);
+        else {
         // Serialize quota reservations without granting the API policy UPDATE permission.
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [networkId+':quota:'+tenantId+':'+selected.id]);
-        const policy = (await client.query('SELECT * FROM evm_policies WHERE network_id=$1 AND tenant_id=$2 AND asset_id=$3', [networkId, tenantId, selected.id])).rows[0];
+        policy = (await client.query('SELECT * FROM evm_policies WHERE network_id=$1 AND tenant_id=$2 AND asset_id=$3', [networkId, tenantId, selected.id])).rows[0];
         if (!policy?.enabled || policy.frozen) throw fail('WITHDRAWALS_FROZEN');
         if (BigInt(atomic) > BigInt(policy.max_amount)) throw fail('WITHDRAWAL_LIMIT_EXCEEDED');
         const destination = (await client.query("SELECT address FROM evm_destinations WHERE network_id=$1 AND tenant_id=$2 AND address=$3 AND status='active'", [networkId, tenantId, to])).rows[0];
         if (!destination) throw fail('DESTINATION_NOT_APPROVED');
         const usage = (await client.query(QUOTA_SQL, [networkId, tenantId, selected.id])).rows[0];
         if (BigInt(usage.used) + BigInt(atomic) > BigInt(policy.daily_limit)) throw fail('DAILY_LIMIT_EXCEEDED');
+        }
         const pending = (await client.query("SELECT id FROM evm_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND account_id=$3 AND status IN('awaiting_authority','signing','signed','broadcast','under_review')", [networkId, tenantId, owned.id])).rows;
         if (pending.length) throw fail('WALLET_WITHDRAWAL_IN_PROGRESS');
         const estimate = await rpc.estimate({ from: owned.address, to, asset: selected, amountAtomic: atomic });
@@ -117,9 +121,10 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         const withdrawalId = randomUUID(), expiresAt = now() + 900000;
         const context = { id: withdrawalId, operation: 'sign', networkId, chainId: config.chainId, tenantId, rootId: owned.root_id,
           accountIndex: Number(owned.account_index), from: owned.address, to, asset: selected, amountAtomic: atomic,
-          unsigned: estimate.unsigned, unsignedHash: estimate.unsignedHash, maxFeeAtomic: String(policy.max_fee), requester, expiresAt };
+          ...(networkPolicy?{usdQuote:policy.usdQuote}:{}), unsigned: estimate.unsigned, unsignedHash: estimate.unsignedHash, maxFeeAtomic: String(policy.max_fee), requester, expiresAt };
         const row = (await client.query(`INSERT INTO evm_withdrawals(network_id,tenant_id,id,idempotency_key,request_hash,account_id,asset_id,destination,amount_atomic,nonce,unsigned_tx,unsigned_hash,max_fee_atomic,expires_at,signing_context)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb) RETURNING *`, [networkId, tenantId, withdrawalId, key, requestHash, owned.id, selected.id, to, atomic, estimate.nonce, estimate.unsigned, estimate.unsignedHash, policy.max_fee, new Date(expiresAt), JSON.stringify(context)])).rows[0];
+        if(networkPolicy)await networkPolicy.record(client,tenantId,withdrawalId,policy.usdQuote);
         await client.query('INSERT INTO evm_nonce_reservations(network_id,tenant_id,account_id,nonce,withdrawal_id) VALUES($1,$2,$3,$4,$5)', [networkId, tenantId, owned.id, estimate.nonce, withdrawalId]);
         await emit(client, networkId, tenantId, 'withdrawal.awaiting_authority', { ...publicWithdrawal(row), context });
         return { ...publicWithdrawal(row), requiresAuthorityApproval: true };
@@ -128,9 +133,9 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
     async withdrawal(tenantId, key) { const row = (await query('SELECT * FROM evm_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND idempotency_key=$3', [tenant(tenantId), id(key)])).rows[0]; if (!row) throw fail('WITHDRAWAL_NOT_FOUND', 'Withdrawal not found', 404); return publicWithdrawal(row); },
     async list(tenantId, resource) {
       const tables = { withdrawals: 'evm_withdrawals', deposits: 'evm_chain_events', transactions: 'evm_chain_events', activity: 'evm_audit', destinations: 'evm_destinations', policies: 'evm_policies', operations: 'evm_operations', history: 'evm_withdrawal_history', receipts: 'evm_receipts' };
-      const table = tables[resource]; if (!table) throw fail('RESOURCE_NOT_FOUND', 'Resource not found', 404);
+      const table = resource==='policies'&&networkPolicy?'evm_network_policies':tables[resource]; if (!table) throw fail('RESOURCE_NOT_FOUND', 'Resource not found', 404);
       const rows = (await query(`SELECT * FROM ${table} WHERE network_id=$1 AND ($2::text IS NULL OR tenant_id=$2)${resource === 'deposits' ? " AND direction='deposit'" : ''}${['destinations','policies'].includes(resource)?'':' ORDER BY created_at DESC'} LIMIT 200`, [tenantId ?? null])).rows;
-      return { networkId, items: resource === 'withdrawals' ? rows.map(publicWithdrawal) : rows };
+      return { networkId, items: resource === 'withdrawals' ? rows.map(publicWithdrawal) : resource==='policies'&&networkPolicy?rows.map(row=>({...row,policy_mode:'network-usd'})):rows };
     },
     async overview(tenantId = null) {
       const counts = {};
@@ -193,7 +198,7 @@ export function createEvmWorker({ db, engine, signer, authority, authorize = asy
       let firstError;
       for (const candidate of rows) {
         const client = await db.connect();
-        let locked = false;
+        let locked = false, budgetLocked = false;
         try {
           const lock = await client.query('SELECT pg_try_advisory_lock(hashtext($1)::bigint) AS locked', [networkId + ':withdrawal:' + candidate.id]);
           locked = lock.rows[0].locked; if (!locked) continue;
@@ -213,10 +218,15 @@ export function createEvmWorker({ db, engine, signer, authority, authorize = asy
               const grant = await authority.grant(context);
               if (grant.status === 'rejected') { await transaction(db, c => finishUnsigned(c, row, 'rejected', 'AUTHORITY_REJECTED')); continue; }
               if (grant.status !== 'approved') continue;
+              if(engine.networkPolicy){
+                await client.query('SELECT pg_advisory_lock(hashtext($1)::bigint)',[networkId+':network-usd-quota:'+row.tenant_id]);budgetLocked=true;
+                if(!asset.enabled||!await engine.networkPolicy.authorize(client,row))continue;
+              }else{
               const live = (await client.query('SELECT p.*,a.status AS account_status,r.status AS root_status FROM evm_policies p JOIN evm_accounts a ON a.network_id=p.network_id AND a.tenant_id=p.tenant_id JOIN evm_roots r ON r.network_id=a.network_id AND r.tenant_id=a.tenant_id AND r.id=a.root_id WHERE p.network_id=$1 AND p.tenant_id=$2 AND p.asset_id=$3 AND a.id=$4', [networkId, row.tenant_id, row.asset_id, row.account_id])).rows[0];
               if (!live?.enabled || live.frozen || live.account_status !== 'active' || live.root_status !== 'active' || !asset.enabled || BigInt(row.amount_atomic) > BigInt(live.max_amount) || BigInt(row.max_fee_atomic) > BigInt(live.max_fee)) continue;
               const quota=(await client.query(QUOTA_SQL,[networkId,row.tenant_id,row.asset_id])).rows[0];
               if(BigInt(quota.used)>BigInt(live.daily_limit))continue;
+              }
               const destinationActive = (await client.query("SELECT address FROM evm_destinations WHERE network_id=$1 AND tenant_id=$2 AND address=$3 AND status='active'", [networkId, row.tenant_id, row.destination])).rows.length;
               if (!destinationActive) continue;
               if (asset.kind === 'erc20') {
@@ -262,6 +272,7 @@ export function createEvmWorker({ db, engine, signer, authority, authorize = asy
         } catch(error) {
           firstError??=error;
         } finally {
+          if(budgetLocked)await client.query('SELECT pg_advisory_unlock(hashtext($1)::bigint)',[networkId+':network-usd-quota:'+candidate.tenant_id]).catch(()=>{});
           if (locked) await client.query('SELECT pg_advisory_unlock(hashtext($1)::bigint)', [networkId + ':withdrawal:' + candidate.id]).catch(() => {});
           client.release();
         }

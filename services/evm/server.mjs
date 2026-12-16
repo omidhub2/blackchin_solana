@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { createWalletSetupProof } from './security.mjs';
 import { createPrivateServer } from './transport.mjs';
+import { createNetworkPolicy } from './network-policy.mjs';
+import { createUsdPrices } from './usd-prices.mjs';
 import { createEvmEngine } from './engine.mjs';
 import { createEvmWebhooks } from './webhooks.mjs';
 import { loadConfig, secret, pool, rpcFor, roleFor, assertDatabase } from './config.mjs';
@@ -44,7 +46,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await assertDatabase(db,'business',config); await rpc.verifyNetworkIdentity();
   const webhooks = createEvmWebhooks({ db,networkId:config.networkId,cipher:createCipher(createEnvKeyProvider({ENCRYPTION_KEY:secret(config.webhookKeyFile)})) });
   const certifySetup=config.autoTenantSetup===true?createWalletSetupProof(secret(config.setupProofKeyFile)).issue:null;
-  const app = createEvmApi({ db,networkId:config.networkId,key:secret(config.bridgeKeyFile),engine:createEvmEngine({db,networkId:config.networkId,rpc,executionEnabled:config.executionEnabled===true,withdrawalsEnabled:config.withdrawalsEnabled!==false,autoTenantSetup:config.autoTenantSetup===true,certifySetup}),webhooks });
+  const app = createEvmApi({ db,networkId:config.networkId,key:secret(config.bridgeKeyFile),engine:createEvmEngine({db,networkId:config.networkId,rpc,executionEnabled:config.executionEnabled===true,withdrawalsEnabled:config.withdrawalsEnabled!==false,autoTenantSetup:config.autoTenantSetup===true,certifySetup,networkPolicy:config.policyMode==='network-usd'?createNetworkPolicy({db,networkId:config.networkId,quotePrice:createUsdPrices({networkId:config.networkId,apiKey:config.pricingKeyFile?secret(config.pricingKeyFile):null})}):null}),webhooks });
   await app.listen({host:'127.0.0.1',port:config.port});
   for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async()=>{await app.close();await db.end();});
 }

@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile,stat} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {createNetworkPolicy,USD_QUOTA_SQL} from '../network-policy.mjs';
+import {createEvmEngine} from '../engine.mjs';
+const socket=process.env.EVM_POLICY_TEST_SOCKET;
+test('real PostgreSQL serializes simultaneous BNB/USDT USD reservations and enforces split database grants',{skip:!socket},async()=>{
+ if(!socket.startsWith('/tmp/blackchin-usd-policy-test-'))throw Error('Private temporary test cluster required');
+ const info=await stat(socket);if(info.uid!==process.getuid()||(info.mode&0o077))throw Error('Private owned socket required');
+ const db=new pg.Pool({host:socket,port:33461,database:'evm_policy_test',user:process.env.USER,max:5,statement_timeout:10000});
+ try{
+  assert.equal((await db.query('SELECT current_database() AS name')).rows[0].name,'evm_policy_test');
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public'")).rows[0].n,0,'Never overwrite an existing database');
+  await db.query(await readFile(new URL('../sql/business.sql',import.meta.url),'utf8'));
+  await db.query(await readFile(new URL('../sql/002_network_usd_policy.sql',import.meta.url),'utf8'));
+  await db.query('CREATE ROLE evm_bsc_mainnet_api; CREATE ROLE evm_bsc_mainnet_worker; CREATE ROLE evm_bsc_mainnet_reviewer;');
+  await db.query(await readFile(new URL('../sql/002_network_usd_grants.sql',import.meta.url),'utf8'));
+  const permissions=(await db.query("SELECT has_table_privilege('evm_bsc_mainnet_api','evm_network_policies','UPDATE') AS update_policy,has_table_privilege('evm_bsc_mainnet_api','evm_usd_reservations','INSERT') AS reserve,has_table_privilege('evm_bsc_mainnet_api','evm_usd_reservations','UPDATE') AS rewrite,has_table_privilege('evm_bsc_mainnet_reviewer','evm_network_policies','UPDATE') AS review")).rows[0];
+  assert.deepEqual(permissions,{update_policy:false,reserve:true,rewrite:false,review:true});
+  const networkId='bsc-mainnet',native=networkId+':native',contract='0x'+'b'.repeat(40),token=networkId+':erc20:'+contract,genesis='0x'+'a'.repeat(64),root=randomUUID(),accounts=[randomUUID(),randomUUID()],to='0x'+'c'.repeat(40);
+  await db.query('INSERT INTO evm_instance(network_id,chain_id,genesis_hash) VALUES($1,$2,$3)',[networkId,'56',genesis]);
+  await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,enabled) VALUES($1,$2,'native','BNB',18,true)",[networkId,native]);
+  await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,contract_address,code_hash,enabled) VALUES($1,$2,'erc20','USDT',6,$3,$4,true)",[networkId,token,contract,genesis]);
+  await db.query("INSERT INTO evm_roots(network_id,tenant_id,id,label,status) VALUES($1,'1',$2,'test','active')",[networkId,root]);
+  for(let i=0;i<2;i++)await db.query("INSERT INTO evm_accounts(network_id,tenant_id,id,root_id,account_index,address) VALUES($1,'1',$2,$3,$4,$5)",[networkId,accounts[i],root,i,'0x'+String(i+1).repeat(40)]);
+  await db.query("INSERT INTO evm_destinations(network_id,tenant_id,address,label,created_by,status) VALUES($1,'1',$2,'test','first','active')",[networkId,to]);
+  const policy=createNetworkPolicy({db,networkId,quotePrice:async a=>({priceE8:a.kind==='native'?'40000000000':'100000000',source:'test',timestamp:Date.now(),contract:a.contract_address??'native'})});
+  for(const version of [0,1])await policy.configure('second',{tenantId:'1',maxSingleUsd:'100',dailyLimitUsd:'100',maxFeeAtomic:'10000',expectedVersion:version,frozen:false});
+  const engine=createEvmEngine({db,networkId,networkPolicy:policy,executionEnabled:true,rpc:{estimate:async()=>({unsigned:'0x',unsignedHash:genesis,maxFeeAtomic:'1000',nonce:0})}});
+  const results=await Promise.allSettled([engine.submit('1','bnb-concurrent',{accountId:accounts[0],assetId:native,to,amount:'0.2'}),engine.submit('1','usdt-concurrent',{accountId:accounts[1],assetId:token,to,amount:'30'})]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(results.find(r=>r.status==='rejected').reason.code,'DAILY_USD_LIMIT_EXCEEDED');
+  const total=(await db.query(USD_QUOTA_SQL,[networkId,'1'])).rows[0].used;assert.ok(BigInt(total)<=100000000n);
+  const row=(await db.query('SELECT * FROM evm_withdrawals')).rows[0];
+  await assert.rejects(policy.authorize(db,{...row,signing_context:{...row.signing_context,usdQuote:{...row.signing_context.usdQuote,usdMicro:'1'}}}),{code:'USD_RESERVATION_MISMATCH'});
+  await db.query("UPDATE evm_withdrawals SET created_at=now()-interval '2 days',updated_at=now()-interval '2 days'");
+  assert.equal((await db.query(USD_QUOTA_SQL,[networkId,'1'])).rows[0].used,total,'Pending funds remain reserved across UTC day boundaries');
+ }finally{await db.end();}
+});

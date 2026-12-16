@@ -1,6 +1,7 @@
 import { loadConfig, secret, pool, rpcFor, roleFor, assertDatabase } from './config.mjs';
 import { privateClient } from './transport.mjs';
 import { createEvmEngine, createEvmWorker } from './engine.mjs';
+import { createNetworkPolicy } from './network-policy.mjs';
 import { createEvmScanner } from './scanner.mjs';
 import { createEvmWebhooks } from './webhooks.mjs';
 import { createCipher, createEnvKeyProvider } from '../../src/infrastructure/security/hd-envelope.js';
@@ -13,7 +14,7 @@ const authorityCall = privateClient({networkId:config.networkId,key:secret(confi
 const authorizationCall = privateClient({networkId:config.networkId,key:secret(config.authorizationKeyFile),audience:'authorization',url:config.coreUrl});
 const signer = { lookup:(context,cancelExpired=false)=>signerCall('/lookup',{context,cancelExpired}),execute:(context,capability)=>signerCall('/execute',{context,capability}) };
 const authority = { enqueue:context=>authorityCall('/enqueue',{context}),grant:context=>authorityCall('/grant',{context}) };
-const engine = createEvmEngine({db,networkId:config.networkId,rpc}), worker = createEvmWorker({db,engine,signer,authority,authorize:async context=>(await authorizationCall('/api/v1/internal/evm/'+config.networkId+'/authorize',{requester:context.requester,tenantId:context.tenantId,operation:context.operation})).allowed===true});
+const engine = createEvmEngine({db,networkId:config.networkId,rpc,networkPolicy:config.policyMode==='network-usd'?createNetworkPolicy({db,networkId:config.networkId}):null}), worker = createEvmWorker({db,engine,signer,authority,authorize:async context=>(await authorizationCall('/api/v1/internal/evm/'+config.networkId+'/authorize',{requester:context.requester,tenantId:context.tenantId,operation:context.operation})).allowed===true});
 const scanner = createEvmScanner({db,networkId:config.networkId,rpc,startHeight:config.scannerStartHeight,nativeTraceMode:config.nativeTraceMode});
 const webhooks = createEvmWebhooks({db,networkId:config.networkId,cipher:createCipher(createEnvKeyProvider({ENCRYPTION_KEY:secret(config.webhookKeyFile)}))});
 let stopping=false;

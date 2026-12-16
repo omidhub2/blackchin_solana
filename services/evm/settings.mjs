@@ -2,7 +2,7 @@ import { address, amount, assetId, digest, fail, id, network } from './domain.mj
 import { transaction } from './engine.mjs';
 
 // Used only inside the private dashboard review process, under its distinct DB login.
-export function createEvmSettings({ db, networkId, rpc }) {
+export function createEvmSettings({ db, networkId, rpc, networkPolicy = null }) {
   network(networkId);
   async function audit(client, tenantId, reviewer, event, details) {
     await client.query('INSERT INTO evm_audit(network_id,tenant_id,actor,event,details) VALUES($1,$2,$3,$4,$5::jsonb)', [networkId, tenantId, reviewer, event, JSON.stringify(details)]);
@@ -33,7 +33,11 @@ export function createEvmSettings({ db, networkId, rpc }) {
         return { assetId: tokenId, ...verified, enabled: enabled === true };
       });
     },
-    async policy(reviewer, { tenantId, assetId: selected, maxAmountAtomic, dailyLimitAtomic, maxFeeAtomic, enabled = true, frozen = true, expectedVersion = 0 }) {
+    async policy(reviewer, input) {
+      if(networkPolicy)return networkPolicy.configure(reviewer,input);
+      return this.assetPolicy(reviewer,input);
+    },
+    async assetPolicy(reviewer, { tenantId, assetId: selected, maxAmountAtomic, dailyLimitAtomic, maxFeeAtomic, enabled = true, frozen = true, expectedVersion = 0 }) {
       id(tenantId); amount(maxAmountAtomic); amount(dailyLimitAtomic); amount(maxFeeAtomic);
       if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || BigInt(dailyLimitAtomic) < BigInt(maxAmountAtomic)) throw fail('INVALID_POLICY');
       return transaction(db, async client => {

@@ -23,6 +23,7 @@ export function pool(connection, role) {
 }
 export function loadConfig(path = process.env.EVM_CONFIG_FILE) {
   const config = protectedJson(path), selected = network(config.networkId);
+  if(config.policyMode!==undefined&&!['per-asset','network-usd'].includes(config.policyMode))throw Error('Unknown network policy mode');
   if (!Number.isSafeInteger(config.port) || config.port < 1024 || config.port > 65535) throw Error('Explicit loopback service port required');
   if (!/^(0|[1-9]\d*)$/.test(config.scannerStartHeight) || !['parity', 'direct-only'].includes(config.nativeTraceMode)) throw Error('Explicit scanner configuration required');
   return { ...config, chainId: selected.chainId };

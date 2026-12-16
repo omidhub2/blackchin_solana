@@ -12,5 +12,7 @@ test('Security renders shared section order and EVM network-specific fields with
  let index=-1;
  for(const key of ['registry','policies','controls','destinations','approvals','history','wallets']){const position=html.indexOf('data-security-section="'+key+'"');assert.ok(position>index,key);index=position;}
  assert.ok(html.includes('BNB Smart Chain'));assert.ok(html.includes('Tenant registry'));assert.ok(html.includes('Approved withdrawal destinations'));assert.ok(!html.includes('Solana public key'));
+ const usd=renderToStaticMarkup(React.createElement(QueryClientProvider,{client},React.createElement(I18nProvider,null,React.createElement(EvmSecurity,{...props,policyMode:'network-usd',policies:[{tenant_id:'1',policy_mode:'network-usd',max_single_usd_micro:'100000000',daily_usd_micro:'500000000',max_fee:'10000000000000',version:'1',enabled:true,frozen:true}]}))));
+ assert.ok(usd.includes('Maximum per withdrawal (USD)'));assert.ok(usd.includes('Daily total (USD)'));assert.ok(usd.includes('All supported assets'));assert.ok(!usd.includes('aria-label="Policy asset"'));
  client.clear();
 });

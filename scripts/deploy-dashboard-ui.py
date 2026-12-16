@@ -88,7 +88,7 @@ def main(args):
         if (BASE/'current').resolve()!=previous:raise RuntimeError('Unexpected concurrent core release change.')
         run('systemctl','is-active','--quiet','blackchin-api','blackchin-dashboard-authority-review')
         print('EVM dashboard UI deployed. Local/HTTPS dashboard HTTP 200.')
-        print('Solana pages, API, databases, keys, transfer policies and private review runtime unchanged.')
+        print('UI deployment preserved backend services, databases, keys and transfer policies.')
     except BaseException:
         if old is None:DROP.unlink(missing_ok=True)
         else:write(old)
