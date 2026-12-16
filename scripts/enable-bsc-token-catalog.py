@@ -59,8 +59,9 @@ def activate(args):
     if DROP.is_symlink() or DROP.stat().st_uid!=0 or DROP.stat().st_mode&0o022:raise RuntimeError('Unsafe worker override.')
     saved_drop=(DROP.read_bytes(),DROP.stat())
     config=json.loads(saved_config[0]);review=json.loads(protected(REVIEW)[0])
+    api=json.loads(protected(FOLDER/'api.json')[0])
     entries=[row for row in review['networks'] if row['networkId']=='bsc-mainnet']
-    if len(entries)!=1 or config['networkId']!='bsc-mainnet' or config['withdrawalsEnabled'] is not False or config['executionEnabled'] is not True:raise RuntimeError('Expected active receive-only BSC Mainnet.')
+    if len(entries)!=1 or config['networkId']!='bsc-mainnet' or config['withdrawalsEnabled'] is not False or api['networkId']!='bsc-mainnet' or api['executionEnabled'] is not True or api['withdrawalsEnabled'] is not False:raise RuntimeError('Expected active receive-only BSC Mainnet.')
     for unit in (UNIT,'blackchin-api','blackchin-web'):
         run('systemctl','is-active','--quiet',unit)
     current=Path('/opt/blackchin-production/current').resolve(strict=True)
