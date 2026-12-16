@@ -61,7 +61,7 @@ def main(args):
             snapshot.seek(0);extract_artifact(snapshot,staged)
         metadata=json.loads((staged/'UI_BUILD.json').read_text())
         if metadata['commit']!=args.commit or metadata['base']!=str(previous) or not(staged/'.next/BUILD_ID').is_file():raise RuntimeError('UI build/base mismatch.')
-        allowed={'components/evm-dashboard.tsx','components/evm-presentation.tsx','components/evm-operations.tsx','components/evm-chain.tsx'}
+        allowed={'components/evm-dashboard.tsx','components/evm-presentation.tsx','components/evm-operations.tsx','components/evm-chain.tsx','components/evm-tokens.tsx'}
         for directory in ('app','components','lib'):
             a,b=tree_hashes(previous/'apps/wallet-web',directory),tree_hashes(staged,directory)
             if {p for p in a.keys()|b.keys() if a.get(p)!=b.get(p)}-allowed:raise RuntimeError('Unexpected shared/Solana page change.')

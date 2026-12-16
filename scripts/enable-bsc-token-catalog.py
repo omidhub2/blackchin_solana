@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify and enable six BSC tokens; restart only the BSC receive worker."""
+"""Verify and enable the BSC token catalog; restart only the BSC receive worker."""
 import argparse
 import fcntl
 import hashlib
@@ -94,7 +94,7 @@ def activate(args):
                    input=json.dumps(payload),text=True,capture_output=True,timeout=180)
         return json.loads(result.stdout)
     evidence=command('probe')
-    print('Verified BSC chain, canonical log provider, contract code and 18 decimals: '+', '.join(evidence['symbols']),flush=True)
+    print('Verified BSC chain, canonical log provider, contract code and token decimals: '+', '.join(evidence['symbols']),flush=True)
     if not args.activate:
         print('Check completed. No configuration, asset or service changed. Add --activate to enable the catalog.')
         return
@@ -122,7 +122,7 @@ def activate(args):
         else:raise RuntimeError('BSC token scanner did not complete a fresh successful run.')
         run('systemctl','is-active','--quiet',UNIT,'blackchin-api','blackchin-web')
         if Path('/opt/blackchin-production/current').resolve()!=current:raise RuntimeError('Unexpected core release change.')
-        print('BSC tokens active: USDT, USDC, BTCB, ETH (Binance-Peg), WBNB, CAKE.')
+        print('BSC token catalog active: 20 contracts registered with verified decimals.')
         print('Fresh deposit scan verified. API asset lists and dashboard selectors use the registered tokens.')
         print('Mainnet withdrawals remain disabled. No payment sent; Solana, keys and withdrawal policies unchanged.')
     except BaseException:

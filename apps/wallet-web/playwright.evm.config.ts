@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: ['evm-presentation.spec.ts', 'evm-chain.spec.ts'],
+  testMatch: ['evm-presentation.spec.ts', 'evm-chain.spec.ts', 'evm-tokens.spec.ts'],
   outputDir: './test-artifacts/evm-ui',
   workers: 1,
   timeout: 60000,

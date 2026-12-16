@@ -40,6 +40,15 @@ export function registerEvmReviewRoutes(app,{identity,services,now=()=>Date.now(
   app.get(prefix+'/requests',async request=>({...(await selected(request).authority.list()),canApprove:request.reviewIdentity.canApprove}));
   app.post(prefix+'/:operation',async(request,reply)=>{
     const user=request.reviewIdentity,{operation}=request.params,{totp,...input}=request.body??{};
+    if(operation==='token-preview'){
+      if(!user.canApprove)return reply.code(403).send({error:'SECOND_APPROVER_REQUIRED'});
+      const stamp=now(),key='preview:'+user.user_id;
+      for(const [id,row]of attempts)if(row.until<=stamp)attempts.delete(id);
+      const row=attempts.get(key)??{count:0,until:stamp+60000};
+      if(row.count>=30||attempts.size>=1000)return reply.code(429).send({error:'REVIEW_RATE_LIMITED'});
+      row.count++;attempts.set(key,row);
+      return selected(request).settings.previewToken(input);
+    }
     if(!['review','token','policy','destination'].includes(operation))return reply.code(404).send({error:'NOT_FOUND'});
     const destinationRequest=operation==='destination'&&['request','reactivate'].includes(input.action);
     if(destinationRequest&&!['admin','operator'].includes(user.role))return reply.code(403).send({error:'OPERATOR_REQUIRED'});

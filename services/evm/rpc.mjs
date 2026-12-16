@@ -52,6 +52,35 @@ export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash
     if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36 || actual !== BigInt(decimals)) throw fail('TOKEN_DECIMALS_MISMATCH');
     return { contract: normalized, decimals, codeHash: keccak256(code) };
   }
+  async function inspectToken(contract) {
+    await verifyNetworkIdentity();
+    const normalized = address(contract);
+    const read = async method => ERC20.decodeFunctionResult(method, await call('eth_call', [{to:normalized,data:ERC20.encodeFunctionData(method)},'latest']))[0];
+    let name, symbol, decimals;
+    try { [name,symbol,decimals] = await Promise.all(['name','symbol','decimals'].map(read)); }
+    catch { throw fail('TOKEN_METADATA_UNAVAILABLE','This contract does not expose supported token metadata.',400); }
+    if (typeof name !== 'string' || !name.trim() || name.length>120 || /[\u0000-\u001f\u007f]/.test(name) ||
+        typeof symbol !== 'string' || !/^[A-Za-z0-9._-]{1,16}$/.test(symbol)) throw fail('INVALID_TOKEN_METADATA');
+    const verified = await verifyToken(normalized,Number(decimals));
+    return {...verified,name:name.trim(),symbol,networkId,chainId:config.chainId};
+  }
+  async function probeTokenLogs(contract) {
+    await verifyNetworkIdentity();
+    const tag='0x'+(await finalizedHeight()).toString(16);
+    const logs=await call('eth_getLogs',[{fromBlock:tag,toBlock:tag,address:[address(contract)],topics:[ERC20.getEvent('Transfer').topicHash]}]);
+    if(!Array.isArray(logs))throw fail('TOKEN_LOG_SUPPORT_REQUIRED');
+    return true;
+  }
+  async function finalizedHeight() {
+    const head = integer(await call('eth_blockNumber'));
+    const depth = head >= BigInt(confirmations) ? head - BigInt(confirmations) : 0n;
+    if (config.chainId === '1' || config.chainId === '11155111') {
+      const finalized = await call('eth_getBlockByNumber', ['finalized', false]);
+      const height = integer(finalized?.number);
+      return height < depth ? height : depth;
+    }
+    return depth;
+  }
   async function estimate({ from, to, asset, amountAtomic, nonce }) {
     await verifyNetworkIdentity();
     if (asset.kind === 'erc20') {
@@ -80,18 +109,9 @@ export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash
     if (BigInt(available) < BigInt(amountAtomic) || BigInt(nativeAvailable) < maxFeeAtomic + (asset.kind === 'native' ? BigInt(amountAtomic) : 0n)) throw fail('INSUFFICIENT_BALANCE', 'Insufficient asset balance or native currency for gas');
     return { unsigned: tx.unsignedSerialized, unsignedHash: tx.unsignedHash, nonce: tx.nonce, gasLimit: gasLimit.toString(), maxFeeAtomic: maxFeeAtomic.toString(), amountAtomic, availableAtomic: available, nativeAvailableAtomic: nativeAvailable };
   }
-  return Object.freeze({ networkId, family: 'evm', chainId: config.chainId, call, verifyNetworkIdentity, getBalance, verifyToken, estimate,
+  return Object.freeze({ networkId, family: 'evm', chainId: config.chainId, call, verifyNetworkIdentity, getBalance, verifyToken, inspectToken, probeTokenLogs, estimate,
     async head() { return integer(await call('eth_blockNumber')); },
-    async finalizedHeight() {
-      const head = integer(await call('eth_blockNumber'));
-      const depth = head >= BigInt(confirmations) ? head - BigInt(confirmations) : 0n;
-      if (config.chainId === '1' || config.chainId === '11155111') {
-        const finalized = await call('eth_getBlockByNumber', ['finalized', false]);
-        const height = integer(finalized?.number);
-        return height < depth ? height : depth;
-      }
-      return depth;
-    },
+    finalizedHeight,
     async receipt(hash) { return call('eth_getTransactionReceipt', [hash]); },
     async broadcast(raw) { await verifyNetworkIdentity(); const tx = Transaction.from(raw); if (!tx.isSigned() || tx.chainId.toString() !== config.chainId) throw fail('INVALID_SIGNED_TRANSACTION');
       const hash = await call('eth_sendRawTransaction', [raw]); if (hash?.toLowerCase() !== tx.hash.toLowerCase()) throw fail('BROADCAST_HASH_MISMATCH'); return hash; }

@@ -8,9 +8,22 @@ export function createEvmSettings({ db, networkId, rpc }) {
     await client.query('INSERT INTO evm_audit(network_id,tenant_id,actor,event,details) VALUES($1,$2,$3,$4,$5::jsonb)', [networkId, tenantId, reviewer, event, JSON.stringify(details)]);
   }
   return {
-    async token(reviewer, { contract, decimals, symbol, enabled = false }) {
+    async previewToken({contract}) {
+      const verified=await rpc.inspectToken(contract), tokenId=assetId(networkId,verified.contract);
+      const old=(await db.query('SELECT * FROM evm_assets WHERE network_id=$1 AND id=$2',[networkId,tokenId])).rows[0];
+      let canEnable=false;
+      try {canEnable=await rpc.probeTokenLogs(verified.contract)===true;} catch { /* Metadata can still be registered disabled. */ }
+      const identityChanged=Boolean(old&&(old.decimals!==verified.decimals||old.code_hash!==verified.codeHash));
+      return {...verified,assetId:tokenId,registered:Boolean(old),enabled:old?.enabled===true,canEnable:canEnable&&!identityChanged,identityChanged};
+    },
+    async token(reviewer, { contract, decimals, symbol, enabled = false, expectedCodeHash }) {
       if (typeof symbol !== 'string' || !/^[A-Za-z0-9._-]{1,16}$/.test(symbol)) throw fail('INVALID_TOKEN_SYMBOL');
       const verified = await rpc.verifyToken(contract, decimals), tokenId = assetId(networkId, verified.contract);
+      if(expectedCodeHash!==undefined){
+        const fresh=await rpc.inspectToken(verified.contract);
+        if(expectedCodeHash!==verified.codeHash||fresh.codeHash!==verified.codeHash||fresh.symbol!==symbol||fresh.decimals!==decimals)throw fail('TOKEN_PREVIEW_CHANGED','Token information changed. Inspect the contract again.',409);
+      }
+      if(enabled===true)await rpc.probeTokenLogs(verified.contract);
       return transaction(db, async client => {
         const old = (await client.query('SELECT * FROM evm_assets WHERE network_id=$1 AND id=$2 FOR UPDATE', [networkId, tokenId])).rows[0];
         if (old && (old.decimals !== decimals || old.code_hash !== verified.codeHash)) throw fail('TOKEN_IDENTITY_CHANGED');

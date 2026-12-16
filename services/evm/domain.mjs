@@ -7,6 +7,7 @@ import { protocolError as fail } from '../../src/core/networks/canonical.js';
 export { parseAtomic, formatAtomic, randomUUID, Transaction };
 export const ERC20 = new Interface(['function transfer(address to,uint256 amount) returns (bool)',
   'function balanceOf(address owner) view returns (uint256)', 'function decimals() view returns (uint8)',
+  'function name() view returns (string)', 'function symbol() view returns (string)',
   'event Transfer(address indexed from,address indexed to,uint256 value)']);
 export const EVM_NETWORKS = Object.freeze({ 'ethereum-mainnet': { chainId: '1', symbol: 'ETH', feeMode: 'eip1559' },
   'bsc-mainnet': { chainId: '56', symbol: 'BNB', feeMode: 'legacy' },
@@ -23,6 +24,8 @@ export function assetId(networkId, contract = null) { network(networkId); return
 export function transferCall(asset, to, atomic) {
   address(to); amount(atomic);
   if (!['native','erc20'].includes(asset?.kind)) throw fail('INVALID_ASSET');
+  if (['bsc-mainnet:erc20:0xfb5b838b6cfeedc2873ab27866079ac55363d37e','bsc-mainnet:erc20:0xc748673057861a797275cd8a068abb95a902e8de'].includes(asset.id))
+    throw fail('TOKEN_TRANSFER_ADAPTER_REQUIRED','This token requires a dedicated transfer-tax adapter. Balance and deposit tracking remain available.',400);
   return asset.kind === 'native' ? { to: address(to), value: atomic, data: '0x' }
     : { to: address(asset.contract_address), value: '0', data: ERC20.encodeFunctionData('transfer', [to, atomic]) };
 }

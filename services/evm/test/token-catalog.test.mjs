@@ -32,8 +32,9 @@ test('catalog rejects a wrong network or unusable log API before database writes
   await assert.rejects(verifyBscTokens(rpc),{code:'TOKEN_LOG_SUPPORT_REQUIRED'});
   rpc.call=async()=>[];
   const tokens=await verifyBscTokens(rpc);
-  assert.equal(tokens.length,6);assert.equal(new Set(tokens.map(t=>t.id)).size,6);
-  assert.ok(tokens.every(t=>t.decimals===18));
+  assert.equal(tokens.length,20);assert.equal(new Set(tokens.map(t=>t.id)).size,20);
+  assert.equal(tokens.find(t=>t.symbol==='DOGE').decimals,8);
+  assert.equal(tokens.find(t=>t.symbol==='BabyDoge').decimals,9);
 });
 
 test('catalog registration rolls back all six assets on identity conflict and preserves native BNB',async()=>{
@@ -60,7 +61,7 @@ test('real PostgreSQL catalog enable/restore is atomic, audited and preserves BN
     const db={connect:async()=>({query,release(){}})};
     const verified=BSC_TOKENS.map(row=>({...row,id:assetId('bsc-mainnet',row.contract),codeHash:'0x'+'a'.repeat(64)}));
     const snapshot=await configureBscTokens(db,verified,'test');
-    assert.equal((await pg.query('SELECT count(*)::int AS n FROM evm_assets WHERE enabled=true')).rows[0].n,7);
+    assert.equal((await pg.query('SELECT count(*)::int AS n FROM evm_assets WHERE enabled=true')).rows[0].n,21);
     await configureBscTokens(db,verified,'test',snapshot);
     assert.deepEqual((await pg.query('SELECT symbol FROM evm_assets WHERE enabled=true')).rows,[{symbol:'BNB'}]);
     await pg.query('UPDATE evm_assets SET code_hash=$1 WHERE id=$2',['0x'+'b'.repeat(64),verified[2].id]);
