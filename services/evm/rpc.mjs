@@ -32,6 +32,15 @@ export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash
     ]);
     if (integer(chain).toString() !== config.chainId || !/^0x[0-9a-f]{64}$/i.test(primary?.hash ?? '') ||
         primary.hash.toLowerCase() !== secondary?.hash?.toLowerCase() || integer(primary.number) !== BigInt(tag) || integer(secondary.number) !== BigInt(tag)) throw fail('TOKEN_LOG_NETWORK_MISMATCH');
+    // Public log providers cap the number of contracts per filter. Anchor once,
+    // then query disjoint chunks in parallel without changing the block range.
+    if(Array.isArray(filter.address)&&filter.address.length>5){
+      const chunks=[];
+      for(let index=0;index<filter.address.length;index+=5)chunks.push(request(logsEndpoint,method,[{...filter,address:filter.address.slice(index,index+5)}]));
+      const results=await Promise.all(chunks);
+      if(results.some(rows=>!Array.isArray(rows)))throw fail('INVALID_TRANSFER_LOGS');
+      return results.flat();
+    }
     return request(logsEndpoint, method, params);
   }
   async function verifyNetworkIdentity() {
