@@ -16,3 +16,29 @@ test('Security renders shared section order and EVM network-specific fields with
  assert.ok(usd.includes('Maximum per withdrawal (USD)'));assert.ok(usd.includes('Daily total (USD)'));assert.ok(usd.includes('All supported assets'));assert.ok(!usd.includes('aria-label="Policy asset"'));
  client.clear();
 });
+
+test('Ethereum and BSC render every shared Operations, Chain and Platform route with their own network data',()=>{
+ let activePath='/';const originalLoad=Module._load;
+ Module._load=function(name,...args){if(name==='next/navigation')return {usePathname:()=>activePath};return originalLoad.call(this,name,...args);};
+ const {EvmDashboard}=require('../components/evm-dashboard.tsx'),{evmNavigation}=require('../components/evm-presentation.tsx');
+ Module._load=originalLoad;
+ const paths=evmNavigation.flatMap(group=>group.items.map(([href])=>href));assert.equal(paths.length,16);
+ for(const network of [{id:'ethereum-mainnet',name:'Ethereum',symbol:'ETH',chainId:'1'},{id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'}]){
+  const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+  client.setQueryData(['evm-tenants'],{items:[]});client.setQueryData(['tenants'],{items:[]});client.setQueryData(['security'],{credentials:[]});
+  client.setQueryData(['evm',network.id,'health'],{ready:true,executionReady:true,withdrawalsEnabled:true,policyMode:'network-usd',workers:[]});
+  client.setQueryData(['evm',network.id,'assets'],{items:[{id:network.id+':native',symbol:network.symbol,kind:'native',decimals:18,enabled:true,contract_address:null}]});
+  for(const name of ['roots','accounts','deposits','withdrawals','transactions','activity','policies','destinations','security-history'])client.setQueryData(['evm',network.id,'',name],{items:[]});
+  client.setQueryData(['evm',network.id,'reviews'],{items:[],canApprove:true});
+  for(const path of paths){activePath=path;
+   const html=renderToStaticMarkup(React.createElement(QueryClientProvider,{client},React.createElement(I18nProvider,null,React.createElement(EvmDashboard,{networkId:network.id,onNetworkChange(){throw Error('unexpected network mutation');},session:{user:{role:'admin',displayName:'Reviewer'}},onLogout(){throw Error('unexpected logout');}},React.createElement('span',null,'Shared platform page')))));
+   assert.ok(html.includes(network.name),network.id+path);assert.ok(html.includes('Network navigation'));assert.ok(html.includes('aria-current="page"'),path);
+   assert.ok(!html.includes('EVM_NETWORK_NOT_CONFIGURED'));assert.ok(!html.includes('Solana public key'));
+   if(path==='/api-credentials'||path==='/settings')assert.ok(html.includes('Shared platform page'));
+  }
+  const usd=renderToStaticMarkup(React.createElement(QueryClientProvider,{client},React.createElement(I18nProvider,null,React.createElement(EvmSecurity,{networkId:network.id,networkName:network.name,symbol:network.symbol,tenantId:'1',onTenant(){},assets:[],policies:[],destinations:[],roots:[],accounts:[],reviews:[],canApprove:true,canWrite:true,loading:false,onRefresh(){},policyMode:'network-usd'}))));
+  assert.ok(usd.includes('Maximum gas fee ('+network.symbol+')'));assert.ok(usd.includes('One policy covers '+network.symbol+' and all supported tokens.'));
+  if(network.symbol==='ETH')assert.ok(!usd.includes('BNB'));
+  client.clear();
+ }
+});

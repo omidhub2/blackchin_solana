@@ -1,5 +1,5 @@
 import { ERC20, Transaction, address, amount, fail, network, transferCall } from './domain.mjs';
-import { keccak256 } from 'ethers';
+import { keccak256, decodeBytes32String } from 'ethers';
 
 function integer(value) { if (typeof value !== 'string' || !/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value)) throw fail('INVALID_RPC_INTEGER'); return BigInt(value); }
 const hex = value => '0x' + BigInt(value).toString(16);
@@ -64,7 +64,10 @@ export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash
   async function inspectToken(contract) {
     await verifyNetworkIdentity();
     const normalized = address(contract);
-    const read = async method => ERC20.decodeFunctionResult(method, await call('eth_call', [{to:normalized,data:ERC20.encodeFunctionData(method)},'latest']))[0];
+    const read = async method => {
+      const raw=await call('eth_call',[{to:normalized,data:ERC20.encodeFunctionData(method)},'latest']);
+      try{return ERC20.decodeFunctionResult(method,raw)[0];}catch(error){if(['name','symbol'].includes(method)&&/^0x[0-9a-f]{64}$/i.test(raw))return decodeBytes32String(raw);throw error;}
+    };
     let name, symbol, decimals;
     try { [name,symbol,decimals] = await Promise.all(['name','symbol','decimals'].map(read)); }
     catch { throw fail('TOKEN_METADATA_UNAVAILABLE','This contract does not expose supported token metadata.',400); }

@@ -21,10 +21,11 @@ test('pricing binds the BSC contract, caches fresh quotes and fails closed on st
  const missing=createUsdPrices({networkId,fetchImpl:async()=>({ok:true,json:async()=>({})})});await assert.rejects(missing(token),{code:'USD_PRICE_UNAVAILABLE'});
 });
 async function database(){const pg=new PGlite();await pg.exec(await readFile(new URL('../sql/business.sql',import.meta.url),'utf8'));await pg.exec(await readFile(new URL('../sql/002_network_usd_policy.sql',import.meta.url),'utf8'));const query=(sql,params)=>sql.includes('pg_advisory_xact_lock')?Promise.resolve({rows:[]}):pg.query(sql,params);return {query,connect:async()=>({query,release(){}}),close:()=>pg.close()};}
-test('one USD policy aggregates BNB and USDT, preserves reservations on replay, and releases failed payments',async()=>{
+for(const selected of [{id:'bsc-mainnet',symbol:'BNB',chain:'56'},{id:'ethereum-mainnet',symbol:'ETH',chain:'1'}])test(selected.id+': one USD policy aggregates native currency and USDT, preserves reservations on replay, and releases failed payments',async()=>{
+ const networkId=selected.id,native={id:networkId+':native',kind:'native',symbol:selected.symbol,decimals:18},token={id:networkId+':erc20:0x'+'b'.repeat(40),kind:'erc20',symbol:'USDT',decimals:6,contract_address:'0x'+'b'.repeat(40)};
  const db=await database();try{
-  await db.query('INSERT INTO evm_instance(network_id,chain_id,genesis_hash) VALUES($1,$2,$3)',[networkId,'56',genesis]);
-  await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,enabled) VALUES($1,$2,'native','BNB',18,true)",[networkId,native.id]);
+  await db.query('INSERT INTO evm_instance(network_id,chain_id,genesis_hash) VALUES($1,$2,$3)',[networkId,selected.chain,genesis]);
+  await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,enabled) VALUES($1,$2,'native',$3,18,true)",[networkId,native.id,selected.symbol]);
   await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,contract_address,code_hash,enabled) VALUES($1,$2,'erc20','USDT',6,$3,$4,true)",[networkId,token.id,token.contract_address,genesis]);
   const root=randomUUID(),accounts=[randomUUID(),randomUUID()],to='0x'+'c'.repeat(40);
   await db.query("INSERT INTO evm_roots(network_id,tenant_id,id,label,status) VALUES($1,'1',$2,'Root','active')",[networkId,root]);

@@ -11,7 +11,7 @@ export function valueUsd(atomic,decimals,quote){
  const result=(numerator+denominator-1n)/denominator;amount(result.toString());return result.toString();
 }
 export function createNetworkPolicy({db,networkId,quotePrice=null}){
- if(networkId!=='bsc-mainnet')throw Error('Network USD policy is currently BSC Mainnet only');
+ if(!['bsc-mainnet','ethereum-mainnet'].includes(networkId))throw Error('Network USD policy requires a supported Mainnet');
  return {
   mode:'network-usd',
   async quote(asset,atomic){if(!quotePrice)throw fail('USD_PRICE_UNAVAILABLE');const quote=await quotePrice(asset);return {...quote,usdMicro:valueUsd(atomic,asset.decimals,quote)};},
