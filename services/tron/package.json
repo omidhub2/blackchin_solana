@@ -1,0 +1,16 @@
+{
+  "name": "blackchin-tron-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check:mainnet": "node check.mjs"
+  },
+  "dependencies": {
+    "tronweb": "6.5.2"
+  }
+}
