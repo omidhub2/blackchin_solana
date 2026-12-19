@@ -9,7 +9,7 @@ test('TRON identities use Base58Check, 195 derivation and exact SUN instead of E
 });
 test('TRON reader pins genesis, scopes assets and does not treat unknown transactions as failed',async()=>{
  const seen=[];let mismatch=false;
- const reader=createTronReader({url:'https://tron.example/',genesisBlockId:genesis,fetchImpl:async(url,request)=>{
+ const reader=createTronReader({minIntervalMs:0,url:'https://tron.example/',genesisBlockId:genesis,fetchImpl:async(url,request)=>{
   seen.push(url.pathname);let row={};
   if(url.pathname==='/wallet/getblockbynum')row={blockID:mismatch?'b'.repeat(64):genesis};
   if(url.pathname.endsWith('/getaccount'))row={address:owner,balance:1234567};
@@ -21,6 +21,6 @@ test('TRON reader pins genesis, scopes assets and does not treat unknown transac
  mismatch=true;await assert.rejects(reader.verifyNetworkIdentity(),{code:'TRON_NETWORK_IDENTITY_MISMATCH'});
 });
 test('solidified failed receipts retain transaction fees and are never reported as completed',async()=>{
- const reader=createTronReader({url:'https://tron.example/',genesisBlockId:genesis,fetchImpl:async url=>({ok:true,json:async()=>url.pathname==='/wallet/getblockbynum'?{blockID:genesis}:url.pathname.endsWith('gettransactionbyid')?{txID:hash,ret:[{contractRet:'OUT_OF_ENERGY'}]}:{id:hash,blockNumber:100,fee:1000000,receipt:{result:'OUT_OF_ENERGY'}}})});
+ const reader=createTronReader({minIntervalMs:0,url:'https://tron.example/',genesisBlockId:genesis,fetchImpl:async url=>({ok:true,json:async()=>url.pathname==='/wallet/getblockbynum'?{blockID:genesis}:url.pathname.endsWith('gettransactionbyid')?{txID:hash,ret:[{contractRet:'OUT_OF_ENERGY'}]}:{id:hash,blockNumber:100,fee:1000000,receipt:{result:'OUT_OF_ENERGY'}}})});
  assert.deepEqual(await reader.transactionStatus(hash),{status:'failed',txId:hash,blockNumber:'100',feeSun:'1000000',solidified:true});
 });

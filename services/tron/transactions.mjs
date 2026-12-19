@@ -48,10 +48,17 @@ export function validateTransaction(tx,context,{signed=false,now=Date.now(),chec
 }
 export async function signTransfer(tx,context,privateKey,{now=Date.now()}={}){
  validateTransaction(tx,context,{now});
- if(TronWeb.address.fromPrivateKey(privateKey)!==address(context.from))throw fail('TRON_SIGNER_ADDRESS_MISMATCH');
+ const key=typeof privateKey==='string'?privateKey.replace(/^0x/,''):'';
+ if(!/^[a-f0-9]{64}$/i.test(key)||TronWeb.address.fromPrivateKey(key)!==address(context.from))throw fail('TRON_SIGNER_ADDRESS_MISMATCH');
  const offline=new TronWeb({fullHost:'https://offline.invalid'});
- const result=await offline.trx.sign(structuredClone(tx),privateKey);
+ const result=await offline.trx.sign(structuredClone(tx),key);
  validateTransaction(result,context,{signed:true,now});return result;
+}
+export function assertSignedIntent(serialized,context){
+ let tx;try{tx=JSON.parse(serialized);}catch{throw fail('INVALID_TRON_TRANSACTION');}
+ const signed=Array.isArray(tx.signature)&&tx.signature.length>0;
+ validateTransaction(tx,context,{signed,checkExpiry:false});
+ return {serialized:JSON.stringify(tx),hash:tx.txID,from:context.from,isSigned:()=>signed};
 }
 // Conservative bound: do not assume delegated/staked resources remain available
 // between estimation and signing. Exact resource consumption is recorded from receipts.

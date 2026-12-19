@@ -34,6 +34,15 @@ if(process.env.EVM_REVIEW_CONFIG_FILE){
     registerEvmReview=(app,options)=>module.registerEvmReviewRoutes(app,{...options,services:evmReview.services});
   }catch{console.error('Optional EVM review unavailable; Solana review preserved');}
 }
+let tronReview=null;
+if(process.env.TRON_REVIEW_CONFIG_FILE){
+  try{
+    const module=await import('../services/tron/review.mjs');
+    tronReview=await module.loadTronReview(process.env.TRON_REVIEW_CONFIG_FILE);
+    const previous=registerEvmReview;
+    registerEvmReview=(app,options)=>{previous?.(app,options);module.registerTronReviewRoutes(app,{...options,services:tronReview.services});};
+  }catch{console.error('Optional TRON review unavailable; existing review preserved');}
+}
 const app=createUnifiedAuthorityReviewServer({db,identity,origin:process.env.AUTHORITY_REVIEW_ORIGIN,readToken,registerEvmReview});
 await app.listen({host:'127.0.0.1',port:3002});
-for(const signal of ['SIGTERM','SIGINT'])process.once(signal,async()=>{await app.close();await evmReview?.close();await identityDb.end();await db.end();process.exit(0);});
+for(const signal of ['SIGTERM','SIGINT'])process.once(signal,async()=>{await app.close();await evmReview?.close();await tronReview?.close();await identityDb.end();await db.end();process.exit(0);});
