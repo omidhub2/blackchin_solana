@@ -178,21 +178,33 @@ export function createTronWorker({ db, engine, signer, authority, authorize = as
           if (now() > row.context.expiresAt) {
             if (now() > row.context.expiresAt + 120000) {
               result = await signer.lookup(row.context, true);
-              if (result.status === 'cancelled') await client.query("UPDATE tron_operations SET status='failed' WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id]);
+              if (result.status === 'cancelled') {
+                await client.query("UPDATE tron_operations SET status='failed',result=$4::jsonb WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id,JSON.stringify({errorCode:'UNSIGNED_AUTHORITY_EXPIRED'})]);
+                if(row.kind==='create')await client.query("UPDATE tron_roots SET status='failed' WHERE network_id=$1 AND tenant_id=$2 AND id=$3 AND status='provisioning'",[networkId,row.tenant_id,row.context.rootId]);
+                await emit(client,networkId,row.tenant_id,'wallet.setup.failed',{rootId:row.context.rootId,operationId:row.id,errorCode:'UNSIGNED_AUTHORITY_EXPIRED'});
+              }
             }
             return;
           }
           await authority.enqueue(row.context);
           const grant = await authority.grant(row.context);
-          if (grant.status === 'rejected') { await client.query("UPDATE tron_operations SET status='rejected' WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id]); return; }
+          if (grant.status === 'rejected') {
+            await client.query("UPDATE tron_operations SET status='rejected' WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id]);
+            if(row.kind==='create')await client.query("UPDATE tron_roots SET status='rejected' WHERE network_id=$1 AND tenant_id=$2 AND id=$3 AND status='provisioning'",[networkId,row.tenant_id,row.context.rootId]);
+            await emit(client,networkId,row.tenant_id,'wallet.setup.rejected',{rootId:row.context.rootId,operationId:row.id});return;
+          }
           if (grant.status !== 'approved') return;
           if (!await authorize(row.context)) throw fail('REQUESTER_AUTHORIZATION_REVOKED');
           result = { status: 'completed', result: await signer.execute(row.context, grant.capability) };
         }
         if (row.kind === 'create') await client.query("UPDATE tron_roots SET status='active' WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.context.rootId]);
         else await client.query('INSERT INTO tron_accounts(network_id,tenant_id,id,root_id,account_index,address) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(network_id,tenant_id,root_id,account_index) DO NOTHING', [networkId, row.tenant_id, randomUUID(), row.context.rootId, row.context.accountIndex, address(result.result.address)]);
-        await client.query("UPDATE tron_operations SET status='completed',result=$4::jsonb WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id, JSON.stringify(result.result)]);
-        await emit(client, networkId, row.tenant_id, 'wallet.' + row.kind + '.completed', result.result);
+        // A receiving address is published only after its child row is registered
+        // for deposit scanning. The custody root's first address stays private
+        // until Child 0 is explicitly derived.
+        const published=row.kind==='create'?{rootId:row.context.rootId}:result.result;
+        await client.query("UPDATE tron_operations SET status='completed',result=$4::jsonb WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id, JSON.stringify(published)]);
+        await emit(client, networkId, row.tenant_id, 'wallet.' + row.kind + '.completed', published);
       }); } catch(error) { firstError??=error; }
       if(firstError)throw firstError;
     },

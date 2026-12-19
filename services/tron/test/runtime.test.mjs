@@ -46,6 +46,7 @@ test('TRON durable custody creates three children; approval continues automatica
   const worker=createTronWorker({db,engine,signer,authority,authorize:async()=>true});
   const actor={kind:'tenant',tenantId:'1',credentialId:'1',scopes:['wallets:write','withdrawals:submit']};
   const root=await engine.createRoot('1',{label:'TRON Root'},actor);assert.equal(root.requiresAuthorityApproval,false);await worker.setup();
+  assert.equal((await db.query('SELECT result FROM tron_operations WHERE id=$1',[root.operationId])).rows[0].result.firstAddress,undefined,'Unregistered receiving addresses must not be published');
   await engine.derive('1',root.rootId,3,actor);await worker.setup();
   const accounts=(await engine.accounts('1',root.rootId)).items;assert.deepEqual(accounts.map(a=>String(a.account_index)),['0','1','2']);assert.ok(accounts.every(a=>TronWeb.isAddress(a.address)));assert.equal(new Set(accounts.map(a=>a.address)).size,3);
   assert.equal((await custody.query('SELECT count(*)::int AS n FROM tron_signer_roots')).rows[0].n,1);
@@ -70,6 +71,11 @@ test('TRON durable custody creates three children; approval continues automatica
   await worker.withdrawals();assert.equal((await engine.withdrawal('1','tron-payment-two')).status,'failed');
   assert.equal((await custody.query('SELECT status FROM tron_signer_intents WHERE id=$1',[second.id])).rows[0].status,'cancelled');
   assert.equal(broadcasts.length,2,'A failed unsigned preflight must not broadcast another payment');
+  const expired=await engine.createRoot('1',{label:'Expired setup'},actor),future=()=>Date.now()+1021000;
+  const futureSigner=createTronSigner({db:custody,networkId,authorityPublicKey:pair.publicKey,cipher,now:future});
+  await createTronWorker({db,engine,signer:futureSigner,authority,authorize:async()=>true,now:future}).setup();
+  assert.equal((await db.query('SELECT status FROM tron_roots WHERE id=$1',[expired.rootId])).rows[0].status,'failed');
+  assert.equal((await custody.query('SELECT count(*)::int AS n FROM tron_signer_roots')).rows[0].n,1,'Expired setup must not create another custody root');
   await assert.rejects(db.query("UPDATE tron_withdrawals SET signed_tx='{}'"),/Immutable signed/);
   await assert.rejects(db.query("DELETE FROM tron_receipts"),/Append-only/);
  }finally{await db.close();await custody.close();await review.close();}
