@@ -1,4 +1,5 @@
 'use client';
+import {networkApi,addressShape,transactionShape,transactionUrl} from './network-protocol';
 
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -20,8 +21,8 @@ const contextOf=(row:EvmRow)=>(row.context&&typeof row.context==='object'?row.co
 const explorers:Record<string,string>={'bsc-mainnet':'https://bscscan.com','bsc-testnet':'https://testnet.bscscan.com','ethereum-mainnet':'https://etherscan.io','ethereum-sepolia':'https://sepolia.etherscan.io'};
 
 function HashCell({value,networkId}:{value:unknown;networkId:string}) {
-  const hash=text(value),base=explorers[networkId];
-  return /^0x[0-9a-f]{64}$/i.test(hash)?<span className="inline-flex items-center gap-1.5"><span className="mono whitespace-nowrap text-slate-200" title={hash}>{shortAddress(hash,8)}</span>{base&&<a href={`${base}/tx/${hash}`} target="_blank" rel="noopener noreferrer" aria-label="View transaction in explorer" className="text-cyan-400 hover:text-cyan-300"><ExternalLink size={12}/></a>}</span>:<span className="text-slate-500">--</span>;
+  const hash=text(value),url=transactionUrl(networkId,hash);
+  return transactionShape(networkId,hash)?<span className="inline-flex items-center gap-1.5"><span className="mono whitespace-nowrap text-slate-200" title={hash}>{shortAddress(hash,8)}</span>{url&&<a href={url} target="_blank" rel="noopener noreferrer" aria-label="View transaction in explorer" className="text-cyan-400 hover:text-cyan-300"><ExternalLink size={12}/></a>}</span>:<span className="text-slate-500">--</span>;
 }
 
 type Props={path:string;networkId:string;networkName:string;symbol:string;tenantId:string;tenantFilter:ReactNode;rows:EvmRow[];loading:boolean;error?:string|null;enabled:boolean;roots:EvmRoot[];accounts:EvmAccount[];assets:EvmAsset[];reviews:EvmRow[];reviewsLoading:boolean;reviewsError?:string|null;canApprove:boolean;canWrite:boolean;ready:boolean;withdrawalsEnabled?:boolean;onOpen:(name:string,defaults?:Record<string,string>)=>void;onRetry:()=>void};
@@ -32,7 +33,7 @@ export function EvmChain(props:Props) {
   const [status,setStatus]=useState('all'),[selected,setSelected]=useState<EvmRow|null>(null),[action,setAction]=useState<'approve'|'reject'>('approve');
   const [expiry,setExpiry]=useState(''),[totp,setTotp]=useState(''),[notice,setNotice]=useState('');
   const reviewing=props.path==='/independent-approvals',withdrawals=props.path==='/withdrawals';
-  const history=useQuery({queryKey:['evm',props.networkId,props.tenantId,'chain-stage-history'],queryFn:()=>api.post<{items:EvmRow[]}>(`/evm/${props.networkId}/query`,{operation:'list',input:{tenantId:props.tenantId||null,resource:'history'}}),enabled:withdrawals&&props.enabled&&props.rows.length>0,refetchInterval:10000,retry:false});
+  const history=useQuery({queryKey:['evm',props.networkId,props.tenantId,'chain-stage-history'],queryFn:()=>api.post<{items:EvmRow[]}>(`${networkApi(props.networkId)}/query`,{operation:'list',input:{tenantId:props.tenantId||null,resource:'history'}}),enabled:withdrawals&&props.enabled&&props.rows.length>0,refetchInterval:10000,retry:false});
   const native=props.assets.find(asset=>asset.kind==='native');
   const owned=(row:EvmRow)=>props.accounts.find(account=>account.id===(row.account_id??row.accountId));
   const rowAsset=(row:EvmRow)=>props.assets.find(asset=>asset.id===(row.asset_id??row.assetId));
@@ -57,7 +58,7 @@ export function EvmChain(props:Props) {
   else columns=[
     {key:'event',header:t('activity.event'),render:row=><span className="text-slate-200">{humanize(text(row.event))}</span>},
     {key:'tenant',header:t('activity.tenant'),render:row=><span className="mono text-slate-400">{text(row.tenant_id)||'Platform'}</span>},
-    {key:'wallet',header:t('common.address'),render:row=>{const details=(row.details&&typeof row.details==='object'?row.details:{}) as EvmRow;const address=text(details.address??details.destination);const root=props.roots.find(item=>item.id===details.rootId);return /^0x[0-9a-f]{40}$/i.test(address)?<AddressCell value={address}/>:<span className="text-slate-400">{root?.label??'--'}</span>;}},
+    {key:'wallet',header:t('common.address'),render:row=>{const details=(row.details&&typeof row.details==='object'?row.details:{}) as EvmRow;const address=text(details.address??details.destination);const root=props.roots.find(item=>item.id===details.rootId);return addressShape(props.networkId,address)?<AddressCell value={address}/>:<span className="text-slate-400">{root?.label??'--'}</span>;}},
     {key:'network',header:t('common.network'),render:()=> <StatusBadge status="active" label={props.networkId}/>},
     {key:'actor',header:'Actor',render:row=><span className="text-slate-400">{text(row.actor)||'--'}</span>},
     {key:'created',header:t('common.created'),render:row=><span className="text-[11px] text-slate-500" title={formatDateTime(created(row))}>{formatRelative(created(row))}</span>},
@@ -71,7 +72,7 @@ export function EvmChain(props:Props) {
     if(asset)return asset;
     return typeof embedded.symbol==='string'&&typeof embedded.decimals==='number'&&Number.isInteger(embedded.decimals)&&embedded.decimals>=0&&embedded.decimals<=36?embedded:null;
   };
-  const reviewReady=(row:EvmRow)=>{const context=contextOf(row);return context.networkId===props.networkId&&(['create','derive'].includes(text(context.operation))||context.operation==='sign'&&!!reviewAsset(context)&&typeof context.amountAtomic==='string'&&/^[1-9]\d*$/.test(context.amountAtomic)&&/^0x[0-9a-f]{40}$/i.test(text(context.from))&&/^0x[0-9a-f]{40}$/i.test(text(context.to)));};
+  const reviewReady=(row:EvmRow)=>{const context=contextOf(row);return context.networkId===props.networkId&&(['create','derive'].includes(text(context.operation))||context.operation==='sign'&&!!reviewAsset(context)&&typeof context.amountAtomic==='string'&&/^[1-9]\d*$/.test(context.amountAtomic)&&addressShape(props.networkId,text(context.from))&&addressShape(props.networkId,text(context.to)));};
   const mutation=useMutation({mutationFn:async()=>{
     if(!props.canApprove||!selected)throw Error('Only the designated second administrator may decide.');
     const context=contextOf(selected);
@@ -83,7 +84,7 @@ export function EvmChain(props:Props) {
       if(!Number.isFinite(deadline)||deadline<Date.now()+30000||deadline>Date.now()+900000||deadline>Date.parse(text(selected.expires_at)))throw Error('Expiry must be 30 seconds to 15 minutes ahead and within the request deadline.');
       input.expiresAt=new Date(deadline).toISOString();
     }
-    return api.post(`/evm-review/${props.networkId}/review`,input);
+    return api.post(`${networkApi(props.networkId,true)}/review`,input);
   },onSuccess:async()=>{setTotp('');setSelected(null);setNotice('Decision recorded. Approved operations continue automatically on the server. Check Withdrawals for progress.');await cache.invalidateQueries({queryKey:['evm',props.networkId]});}});
   function choose(row:EvmRow,decision:'approve'|'reject'){
     mutation.reset();setNotice('');setTotp('');setSelected(row);setAction(decision);

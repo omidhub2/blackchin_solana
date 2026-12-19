@@ -22,7 +22,7 @@ export function policyAtomic(value:string,decimals:number){
   const [whole,fraction='']=value.split('.');if(fraction.length>decimals)throw Error(`This asset supports ${decimals} decimals.`);
   const result=BigInt(whole+fraction.padEnd(decimals,'0'));if(result<=0n||result>=2n**256n)throw Error('Amount is outside the supported range.');return result.toString();
 }
-type Props={path:string;networkName:string;symbol:string;chainId:string;tenantId:string;tenantFilter:ReactNode;assets:EvmAsset[];policies:EvmRow[];destinations:EvmRow[];hooks:EvmRow[];workers:EvmRow[];canApprove:boolean;canWrite:boolean;withdrawalsEnabled?:boolean;loading:boolean;error?:string|null;reviewError?:string|null;onRetry:()=>void;onImport:(contract?:string)=>void;onOpen:(name:string,defaults?:Record<string,string>)=>void};
+type Props={networkId?:string;path:string;networkName:string;symbol:string;chainId:string;tenantId:string;tenantFilter:ReactNode;assets:EvmAsset[];policies:EvmRow[];destinations:EvmRow[];hooks:EvmRow[];workers:EvmRow[];canApprove:boolean;canWrite:boolean;withdrawalsEnabled?:boolean;loading:boolean;error?:string|null;reviewError?:string|null;onRetry:()=>void;onImport:(contract?:string)=>void;onOpen:(name:string,defaults?:Record<string,string>)=>void};
 export function EvmPlatform(p:Props){
   const security=p.path==='/security',webhooks=p.path==='/webhooks';
   return <section className="space-y-6" data-testid="evm-platform">
@@ -34,7 +34,7 @@ export function EvmPlatform(p:Props){
     </>:<>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><StatCard label="Network" value={p.networkName} icon={Server}/><StatCard label="Chain ID" value={p.chainId} icon={Activity} accent="blue"/><StatCard label="Transfer service" value={p.withdrawalsEnabled===true?'Enabled':'Receive only'} icon={ShieldCheck} accent="emerald"/><StatCard label="Enabled assets" value={p.assets.filter(row=>row.enabled).length} icon={Coins} accent="violet"/></div>
       <Panel><div className="border-b border-white/5 p-5"><h2 className="text-sm font-semibold">Service health</h2><p className="mt-1 text-xs text-slate-500">Live worker status and the latest successful run.</p></div><DataTable rows={p.workers} loading={p.loading} searchable={false} emptyTitle="Worker status unavailable" columns={[{key:'name',header:'Service',render:row=>text(row.name)},{key:'status',header:'Status',render:row=><StatusBadge status={text(row.status)}/>},{key:'success',header:'Last success',render:row=>row.last_success?formatDateTime(text(row.last_success)):'--'},{key:'error',header:'Last error',render:row=>text(row.last_error)||'--'}]}/></Panel>
-      <EvmTokenList assets={p.assets} canImport={p.canApprove} onImport={p.onImport}/>
+      <EvmTokenList networkId={p.networkId??''} assets={p.assets} canImport={p.canApprove} onImport={p.onImport}/>
     </>}
   </section>;
 }

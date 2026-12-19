@@ -10,6 +10,6 @@ test('Solana and EVM render the same Security workspace, registry and policy dia
  const evm=fs.readFileSync(path.join(root,'apps/wallet-web/components/evm-security.tsx'),'utf8');
  for(const component of ['SecurityWorkspace','SecurityTenantRegistry','SecurityPolicyDetails']){assert.ok(current.includes('<'+component));assert.ok(evm.includes('<'+component));}
  for(const section of ['dialogs','registry','policies','controls','destinations','approvals','history','notice','wallets']){assert.match(current,new RegExp(section+':'));assert.match(evm,new RegExp(section+':'));}
- assert.ok(evm.includes('/evm-review/${p.networkId}/policy'));assert.ok(evm.includes('/evm-review/${p.networkId}/destination'));
+ assert.ok(evm.includes('${networkApi(p.networkId,true)}/policy'));assert.ok(evm.includes('${networkApi(p.networkId,true)}/destination'));
  assert.ok(!evm.includes('/withdrawal-policy'));assert.ok(evm.includes('Not available for this network'));
 });

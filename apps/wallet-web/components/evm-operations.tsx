@@ -1,4 +1,5 @@
 'use client';
+import {networkApi,accountPath} from './network-protocol';
 
 import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -26,7 +27,7 @@ const operationPaths=['/','/wallets','/hd-wallets','/child-wallets','/hot-wallet
 export const isEvmOperations=(path:string)=>operationPaths.includes(path);
 
 function Balance({networkId,account,asset}:{networkId:string;account:Account;asset:EvmAsset}) {
-  const balance=useQuery({queryKey:['evm',networkId,account.tenant_id,'balance',account.id,asset.id],queryFn:()=>api.post<{amount:string;symbol:string}>(`/evm/${networkId}/query`,{operation:'balance',input:{tenantId:account.tenant_id,accountId:account.id,assetId:asset.id}}),refetchInterval:15000,retry:false});
+  const balance=useQuery({queryKey:['evm',networkId,account.tenant_id,'balance',account.id,asset.id],queryFn:()=>api.post<{amount:string;symbol:string}>(`${networkApi(networkId)}/query`,{operation:'balance',input:{tenantId:account.tenant_id,accountId:account.id,assetId:asset.id}}),refetchInterval:15000,retry:false});
   return <span className="mono whitespace-nowrap text-slate-300">{balance.isLoading?'...':balance.error?'Unavailable':`${balance.data?.amount??'--'} ${balance.data?.symbol??asset.symbol}`}</span>;
 }
 
@@ -35,7 +36,7 @@ function ServiceRow({icon:Icon,label,status,detail}:{icon:typeof Server;label:st
 }
 
 function useRecent(props:Props,enabled:boolean) {
-  const query=(resource:string)=>api.post<{items:EvmRow[]}>(`/evm/${props.networkId}/query`,{operation:'list',input:{tenantId:props.tenantId||null,resource}});
+  const query=(resource:string)=>api.post<{items:EvmRow[]}>(`${networkApi(props.networkId)}/query`,{operation:'list',input:{tenantId:props.tenantId||null,resource}});
   const transactions=useQuery({queryKey:['evm',props.networkId,props.tenantId,'overview-transactions'],queryFn:()=>query('transactions'),enabled,refetchInterval:15000});
   const withdrawals=useQuery({queryKey:['evm',props.networkId,props.tenantId,'overview-withdrawals'],queryFn:()=>query('withdrawals'),enabled,refetchInterval:15000});
   return {transactions,withdrawals};
@@ -44,7 +45,7 @@ function useRecent(props:Props,enabled:boolean) {
 function Overview(props:Props&{range:string}) {
   const {t}=useI18n();
   const {transactions,withdrawals}=useRecent(props,props.health?.ready===true);
-  const endpoint=useQuery({queryKey:['evm',props.networkId,props.tenantId,'overview-webhooks'],queryFn:()=>api.post<{items:EvmRow[]}>(`/evm/${props.networkId}/query`,{operation:'webhooks',input:{tenantId:props.tenantId}}),enabled:!!props.tenantId&&props.health?.ready===true,refetchInterval:15000});
+  const endpoint=useQuery({queryKey:['evm',props.networkId,props.tenantId,'overview-webhooks'],queryFn:()=>api.post<{items:EvmRow[]}>(`${networkApi(props.networkId)}/query`,{operation:'webhooks',input:{tenantId:props.tenantId}}),enabled:!!props.tenantId&&props.health?.ready===true,refetchInterval:15000});
   const windowMs=props.range==='24h'?86400000:props.range==='7d'?7*86400000:30*86400000;
   const stamp=Date.now(),since=stamp-windowMs;
   const date=(row:EvmRow)=>String(row.created_at??row.createdAt??'');
@@ -127,7 +128,7 @@ export function EvmOperations(props:Props) {
     {key:'address',header:t('common.address'),render:address},
     {key:'parent',header:t('child.parent'),render:row=><span className="inline-block max-w-[180px] truncate align-middle text-slate-400" title={rootName(row.root_id)}>{rootName(row.root_id)}</span>},
     {key:'index',header:t('child.index'),render:row=><span className="mono whitespace-nowrap text-slate-300">Child {row.account_index}</span>},
-    {key:'path',header:t('child.path'),render:row=><span className="mono whitespace-nowrap text-[11px] text-slate-500">{`m/44'/60'/0'/0/${row.account_index}`}</span>},
+    {key:'path',header:t('child.path'),render:row=><span className="mono whitespace-nowrap text-[11px] text-slate-500">{accountPath(props.networkId,row.account_index)}</span>},
     {key:'tenant',header:t('common.tenant'),render:row=>tenant(row.tenant_id)},
     {key:'network',header:t('common.network'),render:network},
     {key:'status',header:t('common.status'),render:row=><StatusBadge status={row.status}/>},

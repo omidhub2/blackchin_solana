@@ -17,17 +17,17 @@ test('Security renders shared section order and EVM network-specific fields with
  client.clear();
 });
 
-test('Ethereum and BSC render every shared Operations, Chain and Platform route with their own network data',()=>{
+test('Ethereum, BSC and TRON render every shared Operations, Chain and Platform route with their own network data',()=>{
  let activePath='/';const originalLoad=Module._load;
  Module._load=function(name,...args){if(name==='next/navigation')return {usePathname:()=>activePath};return originalLoad.call(this,name,...args);};
  const {EvmDashboard}=require('../components/evm-dashboard.tsx'),{evmNavigation}=require('../components/evm-presentation.tsx');
  Module._load=originalLoad;
  const paths=evmNavigation.flatMap(group=>group.items.map(([href])=>href));assert.equal(paths.length,16);
- for(const network of [{id:'ethereum-mainnet',name:'Ethereum',symbol:'ETH',chainId:'1'},{id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'}]){
+ for(const network of [{id:'tron-mainnet',name:'TRON',symbol:'TRX',chainId:'Mainnet'},{id:'ethereum-mainnet',name:'Ethereum',symbol:'ETH',chainId:'1'},{id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'}]){
   const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
   client.setQueryData(['evm-tenants'],{items:[]});client.setQueryData(['tenants'],{items:[]});client.setQueryData(['security'],{credentials:[]});
   client.setQueryData(['evm',network.id,'health'],{ready:true,executionReady:true,withdrawalsEnabled:true,policyMode:'network-usd',workers:[]});
-  client.setQueryData(['evm',network.id,'assets'],{items:[{id:network.id+':native',symbol:network.symbol,kind:'native',decimals:18,enabled:true,contract_address:null}]});
+  client.setQueryData(['evm',network.id,'assets'],{items:[{id:network.id+':native',symbol:network.symbol,kind:'native',decimals:network.id==='tron-mainnet'?6:18,enabled:true,contract_address:null}]});
   for(const name of ['roots','accounts','deposits','withdrawals','transactions','activity','policies','destinations','security-history'])client.setQueryData(['evm',network.id,'',name],{items:[]});
   client.setQueryData(['evm',network.id,'reviews'],{items:[],canApprove:true});
   for(const path of paths){activePath=path;
@@ -37,8 +37,22 @@ test('Ethereum and BSC render every shared Operations, Chain and Platform route 
    if(path==='/api-credentials'||path==='/settings')assert.ok(html.includes('Shared platform page'));
   }
   const usd=renderToStaticMarkup(React.createElement(QueryClientProvider,{client},React.createElement(I18nProvider,null,React.createElement(EvmSecurity,{networkId:network.id,networkName:network.name,symbol:network.symbol,tenantId:'1',onTenant(){},assets:[],policies:[],destinations:[],roots:[],accounts:[],reviews:[],canApprove:true,canWrite:true,loading:false,onRefresh(){},policyMode:'network-usd'}))));
-  assert.ok(usd.includes('Maximum gas fee ('+network.symbol+')'));assert.ok(usd.includes('One policy covers '+network.symbol+' and all supported tokens.'));
+  assert.ok(usd.includes((network.id==='tron-mainnet'?'Maximum network fee (':'Maximum gas fee (')+network.symbol+')'));assert.ok(usd.includes('One policy covers '+network.symbol+' and all supported tokens.'));
   if(network.symbol==='ETH')assert.ok(!usd.includes('BNB'));
   client.clear();
  }
+});
+
+
+test('protocol presentation keeps TRON case, 195 paths, SUN precision and independent routes',()=>{
+ const p=require('../components/network-protocol.ts');
+ assert.equal(p.networkApi('tron-mainnet'),'/tron/tron-mainnet');assert.equal(p.networkApi('tron-mainnet',true),'/tron-review/tron-mainnet');
+ for(const id of ['bsc-mainnet','ethereum-mainnet']){assert.equal(p.networkApi(id),'/evm/'+id);assert.equal(p.networkApi(id,true),'/evm-review/'+id);}
+ assert.equal(p.accountPath('tron-mainnet','2'),"m/44'/195'/0'/0/2");assert.equal(p.nativeDecimals('tron-mainnet'),6);
+ const address='TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7';assert.equal(p.addressShape('tron-mainnet',address),true);assert.equal(p.sameAddress('tron-mainnet',address,address.toLowerCase()),false);
+ assert.equal(p.transactionUrl('tron-mainnet','a'.repeat(64)),'https://tronscan.org/#/transaction/'+'a'.repeat(64));
+ assert.equal(p.transactionUrl('tron-mainnet','0x'+'a'.repeat(64)),null);
+ const {EstimateSummary}=require('../components/evm-presentation.tsx');
+ const html=renderToStaticMarkup(React.createElement(EstimateSummary,{networkId:'tron-mainnet',symbol:'TRX',value:{maxFeeAtomic:'1100000',energyRequired:'100',bandwidthBytes:'280'}}));
+ assert.ok(html.includes('1.1 TRX'));assert.ok(html.includes('Energy estimate'));assert.ok(html.includes('Bandwidth estimate'));assert.ok(!html.includes('Gas limit'));
 });
