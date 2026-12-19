@@ -130,3 +130,13 @@ test('TRON webhook delivery retries the same event, signs its HTTPS body and iso
   assert.equal((await hooks.list('2')).items.length,0);await assert.rejects(hooks.disable('2',endpoint.id));
  }finally{await db.close();}
 });
+test('TRON readiness reports stale scanner backlog instead of advertising execution as ready',async()=>{
+ const db=await database('business');try{
+  await db.query('INSERT INTO tron_instance(network_id,chain_id,genesis_hash) VALUES($1,$2,$3)',[networkId,chainId,GENESIS]);
+  for(const name of ['custody','scanner','withdrawals','webhooks'])await db.query("INSERT INTO tron_worker_health(name,status,last_success) VALUES($1,'ok',now())",[name]);
+  await db.query('INSERT INTO tron_scanner_cursor(network_id,height,block_hash) VALUES($1,100,$2)',[networkId,'a'.repeat(64)]);
+  const engine=createTronEngine({db,networkId,executionEnabled:true,rpc:{verifyNetworkIdentity:async()=>true,finalizedHeight:async()=>201n}});
+  assert.equal((await engine.health()).executionReady,false);
+  await db.query('UPDATE tron_scanner_cursor SET height=201');assert.equal((await engine.health()).executionReady,true);
+ }finally{await db.close();}
+});
