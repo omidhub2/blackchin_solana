@@ -6,7 +6,7 @@ import { createTronScanner } from './scanner.mjs';
 import { createTronWebhooks } from './webhooks.mjs';
 import { createCipher, createEnvKeyProvider } from '../../src/infrastructure/security/hd-envelope.js';
 const config = loadConfig(), db = pool(config.database,roleFor(config.networkId,'worker')), rpc = rpcFor(config);
-const scannerBatchSize = config.scannerBatchSize ?? 1;
+const scannerBatchSize = config.scannerBatchSize ?? 10;
 if (!Number.isSafeInteger(scannerBatchSize) || scannerBatchSize < 1 || scannerBatchSize > 500) throw Error('Scanner batch size must be between 1 and 500');
 await assertDatabase(db,'business',config); await rpc.verifyNetworkIdentity();
 const signerCall = privateClient({networkId:config.networkId,key:secret(config.signerKeyFile),audience:'signer',url:config.signerUrl});

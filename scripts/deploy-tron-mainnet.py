@@ -174,9 +174,14 @@ def main(args):
  private=run('openssl','genpkey','-algorithm','ED25519',capture_output=True).stdout;public=run('openssl','pkey','-pubout',input=private,capture_output=True).stdout
  save(FOLDER/'review/authority-private.pem',private,'blackchin-authority-review');save(FOLDER/'signer/authority-public.pem',public,'tron_mainnet_signer');private=None
  def database(kind):return {'host':'/var/run/postgresql','database':'blackchin_tron_mainnet'+('_'+kind if kind in ('signer','authority') else ''),'user':'tron_mainnet_'+kind}
+ # Wallet tables are still empty; choose the initial cursor after interactive
+ # provisioning so waiting for administrator input cannot create a large backlog.
+ if sql('SELECT (SELECT count(*) FROM tron_accounts)+(SELECT count(*) FROM tron_roots)+(SELECT count(*) FROM tron_withdrawals);')!='0':raise RuntimeError('Initial TRON wallet tables are unexpectedly populated; preserved.')
+ fresh="import{readFileSync}from'node:fs';import{createTronReader}from'"+str(runtime/'services/tron/rpc.mjs')+"';const r=createTronReader({url:'https://api.trongrid.io/',genesisBlockId:'"+GENESIS+"',apiKey:readFileSync('"+str(bootstrap)+"','utf8').trim()});console.log(JSON.stringify({height:await r.finalizedHeight()}));"
+ verified['height']=node(runtime,fresh)['height']
  common={'networkId':NETWORK,'rpcUrl':'https://api.trongrid.io/','genesisHash':GENESIS,'scannerStartHeight':verified['height'],'nativeTraceMode':'direct-only','policyMode':'network-usd','withdrawalsEnabled':True}
  api={**common,'port':3400,'database':database('api'),'executionEnabled':True,'autoTenantSetup':True,'setupProofKeyFile':str(FOLDER/'api/setup-proof.key'),'bridgeKeyFile':str(FOLDER/'api/bridge.key'),'webhookKeyFile':str(FOLDER/'api/webhook.key'),'rpcKeyFile':str(FOLDER/'api/rpc.key')}
- worker={**common,'port':3401,'database':database('worker'),'scannerBatchSize':1,'signerUrl':'http://127.0.0.1:3402/','authorityUrl':'http://127.0.0.1:3403/','coreUrl':'http://127.0.0.1:3000/','rpcKeyFile':str(FOLDER/'worker/rpc.key')}
+ worker={**common,'port':3401,'database':database('worker'),'scannerBatchSize':10,'signerUrl':'http://127.0.0.1:3402/','authorityUrl':'http://127.0.0.1:3403/','coreUrl':'http://127.0.0.1:3000/','rpcKeyFile':str(FOLDER/'worker/rpc.key')}
  for name in ('signer','authority','authorization','webhook'):worker[name+'KeyFile']=str(FOLDER/'worker'/(name+'.key'))
  signer={**common,'port':3402,'database':database('signer'),'vaultAddress':'http://127.0.0.1:8200','vaultKeyName':'blackchin-tron-mainnet','vaultTokenFile':'/run/blackchin-tron-mainnet/vault-token','authorityPublicKeyFile':str(FOLDER/'signer/authority-public.pem'),'transportKeyFile':str(FOLDER/'signer/transport.key')}
  review={**common,'port':3403,'database':database('authority'),'businessDatabase':database('reviewer'),'privateKeyFile':str(FOLDER/'review/authority-private.pem'),'transportKeyFile':str(FOLDER/'review/transport.key'),'rpcKeyFile':str(FOLDER/'review/rpc.key'),'autoTenantSetup':True,'setupProofKeyFile':str(FOLDER/'review/setup-proof.key'),'authorizationKeyFile':str(FOLDER/'review/authorization.key')}
