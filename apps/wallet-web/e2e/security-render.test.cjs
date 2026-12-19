@@ -30,11 +30,19 @@ test('Ethereum, BSC and TRON render every shared Operations, Chain and Platform 
   client.setQueryData(['evm',network.id,'assets'],{items:[{id:network.id+':native',symbol:network.symbol,kind:'native',decimals:network.id==='tron-mainnet'?6:18,enabled:true,contract_address:null}]});
   for(const name of ['roots','accounts','deposits','withdrawals','transactions','activity','policies','destinations','security-history'])client.setQueryData(['evm',network.id,'',name],{items:[]});
   client.setQueryData(['evm',network.id,'reviews'],{items:[],canApprove:true});
+  if(network.id==='tron-mainnet'){
+   const root={id:'root-tron',tenant_id:'1',label:'TRON Root',kind:'hd',status:'active',next_index:'3'};
+   const addresses=['TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7','TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t','T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb'];
+   const accounts=addresses.map((address,index)=>({id:'child-'+index,tenant_id:'1',root_id:root.id,account_index:String(index),address,status:'active',is_hot:false}));
+   client.setQueryData(['evm',network.id,'','roots'],{items:[root]});client.setQueryData(['evm',network.id,'','accounts'],{items:accounts});
+   for(const account of accounts)client.setQueryData(['evm',network.id,'1','balance',account.id,network.id+':native'],{amount:'0',symbol:'TRX',activated:false});
+  }
   for(const path of paths){activePath=path;
    const html=renderToStaticMarkup(React.createElement(QueryClientProvider,{client},React.createElement(I18nProvider,null,React.createElement(EvmDashboard,{networkId:network.id,onNetworkChange(){throw Error('unexpected network mutation');},session:{user:{role:'admin',displayName:'Reviewer'}},onLogout(){throw Error('unexpected logout');}},React.createElement('span',null,'Shared platform page')))));
    assert.ok(html.includes(network.name),network.id+path);assert.ok(html.includes('Network navigation'));assert.ok(html.includes('aria-current="page"'),path);
    assert.ok(!html.includes('EVM_NETWORK_NOT_CONFIGURED'));assert.ok(!html.includes('Solana public key'));
    if(path==='/api-credentials'||path==='/settings')assert.ok(html.includes('Shared platform page'));
+   if(network.id==='tron-mainnet'&&path==='/child-wallets'){for(const index of [0,1,2])assert.ok(html.includes('Child '+index));assert.ok(html.includes('Not activated on chain'));assert.ok(html.includes('195'));}
   }
   const usd=renderToStaticMarkup(React.createElement(QueryClientProvider,{client},React.createElement(I18nProvider,null,React.createElement(EvmSecurity,{networkId:network.id,networkName:network.name,symbol:network.symbol,tenantId:'1',onTenant(){},assets:[],policies:[],destinations:[],roots:[],accounts:[],reviews:[],canApprove:true,canWrite:true,loading:false,onRefresh(){},policyMode:'network-usd'}))));
   assert.ok(usd.includes((network.id==='tron-mainnet'?'Maximum network fee (':'Maximum gas fee (')+network.symbol+')'));assert.ok(usd.includes('One policy covers '+network.symbol+' and all supported tokens.'));
@@ -53,6 +61,6 @@ test('protocol presentation keeps TRON case, 195 paths, SUN precision and indepe
  assert.equal(p.transactionUrl('tron-mainnet','a'.repeat(64)),'https://tronscan.org/#/transaction/'+'a'.repeat(64));
  assert.equal(p.transactionUrl('tron-mainnet','0x'+'a'.repeat(64)),null);
  const {EstimateSummary}=require('../components/evm-presentation.tsx');
- const html=renderToStaticMarkup(React.createElement(EstimateSummary,{networkId:'tron-mainnet',symbol:'TRX',value:{maxFeeAtomic:'1100000',energyRequired:'100',bandwidthBytes:'280'}}));
- assert.ok(html.includes('1.1 TRX'));assert.ok(html.includes('Energy estimate'));assert.ok(html.includes('Bandwidth estimate'));assert.ok(!html.includes('Gas limit'));
+ const html=renderToStaticMarkup(React.createElement(EstimateSummary,{networkId:'tron-mainnet',symbol:'TRX',value:{maxFeeAtomic:'1100000',energyRequired:'100',bandwidthBytes:'280',recipientActivated:false,resourceBudget:{activationFeeSun:'1000000'}}}));
+ assert.ok(html.includes('1.1 TRX'));assert.ok(html.includes('Energy estimate'));assert.ok(html.includes('Bandwidth estimate'));assert.ok(!html.includes('Gas limit'));assert.ok(html.includes('Account activation fee'));assert.ok(html.includes('1 TRX'));assert.ok(html.includes('Recipient activated'));
 });

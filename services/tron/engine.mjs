@@ -82,8 +82,9 @@ export function createTronEngine({ db, networkId, rpc, executionEnabled = false,
     async balance(tenantId, accountId, assetKey) {
       const owned = await account(tenantId, accountId), selected = await asset(assetKey);
       await rpc.verifyNetworkIdentity();
-      const atomic = await rpc.getBalance(owned.address, selected);
-      return { networkId, accountId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals, amountAtomic: atomic, amount: formatAtomic(atomic, selected.decimals) };
+      const info=rpc.getBalanceInfo?await rpc.getBalanceInfo(owned.address,selected):{amountAtomic:await rpc.getBalance(owned.address,selected)};
+      const atomic=info.amountAtomic;
+      return { networkId, accountId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals, amountAtomic: atomic, amount: formatAtomic(atomic, selected.decimals),...(typeof info.activated==='boolean'?{activated:info.activated}:{}) };
     },
     async estimate(tenantId, input) {
       const owned = await account(tenantId, input.accountId), selected = await asset(input.assetId);
@@ -217,9 +218,16 @@ export function createTronWorker({ db, engine, signer, authority, authorize = as
               await client.query('SELECT pg_advisory_lock(hashtext($1)::bigint)',[networkId+':network-usd-quota:'+live.tenant_id]);budgetLocked=true;
               if(!engine.networkPolicy||!await engine.networkPolicy.authorize(client,live))continue;
               if(!await authorize(context))throw fail('REQUESTER_AUTHORIZATION_REVOKED');
-              await rpc.preflight(context);
-              await client.query("UPDATE tron_withdrawals SET status='signing',updated_at=now() WHERE network_id=$1 AND tenant_id=$2 AND id=$3",[networkId,live.tenant_id,live.id]);
-              saved={status:'completed',result:await signer.execute(context,grant.capability)};
+              try{await rpc.preflight(context);}catch(error){
+                if(!['INSUFFICIENT_BALANCE','NETWORK_FEE_LIMIT_EXCEEDED','TOKEN_IDENTITY_CHANGED','TRON_TRANSACTION_EXPIRED'].includes(error.code))throw error;
+                saved=await signer.lookup(context,true,error.code);
+                if(saved.status==='cancelled'){await transaction(db,c=>finishUnsigned(c,live,'failed',error.code));continue;}
+                if(saved.status!=='completed')throw error;
+              }
+              if(saved.status!=='completed'){
+                await client.query("UPDATE tron_withdrawals SET status='signing',updated_at=now() WHERE network_id=$1 AND tenant_id=$2 AND id=$3",[networkId,live.tenant_id,live.id]);
+                saved={status:'completed',result:await signer.execute(context,grant.capability)};
+              }
             }
             const signed=assertSignedIntent(saved.result.signedTransaction,context);if(!signed.isSigned())throw fail('TRON_SIGNATURE_REQUIRED');
             await client.query("UPDATE tron_withdrawals SET signed_tx=$4,tx_hash=$5,status='signed',updated_at=now() WHERE network_id=$1 AND tenant_id=$2 AND id=$3",[networkId,live.tenant_id,live.id,signed.serialized,signed.hash]);

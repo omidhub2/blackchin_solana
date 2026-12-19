@@ -12,7 +12,7 @@ await assertDatabase(db,'business',config); await rpc.verifyNetworkIdentity();
 const signerCall = privateClient({networkId:config.networkId,key:secret(config.signerKeyFile),audience:'signer',url:config.signerUrl});
 const authorityCall = privateClient({networkId:config.networkId,key:secret(config.authorityKeyFile),audience:'authority',url:config.authorityUrl});
 const authorizationCall = privateClient({networkId:config.networkId,key:secret(config.authorizationKeyFile),audience:'authorization',url:config.coreUrl});
-const signer = { lookup:(context,cancelExpired=false)=>signerCall('/lookup',{context,cancelExpired}),execute:(context,capability)=>signerCall('/execute',{context,capability}) };
+const signer = { lookup:(context,cancelExpired=false,cancellationReason=null)=>signerCall('/lookup',{context,cancelExpired,cancellationReason}),execute:(context,capability)=>signerCall('/execute',{context,capability}) };
 const authority = { enqueue:context=>authorityCall('/enqueue',{context}),grant:context=>authorityCall('/grant',{context}) };
 const engine = createTronEngine({db,networkId:config.networkId,rpc,networkPolicy:config.policyMode==='network-usd'?createNetworkPolicy({db,networkId:config.networkId}):null}), worker = createTronWorker({db,engine,signer,authority,authorize:async context=>(await authorizationCall('/api/v1/internal/tron/'+config.networkId+'/authorize',{requester:context.requester,tenantId:context.tenantId,operation:context.operation})).allowed===true});
 const scanner = createTronScanner({db,networkId:config.networkId,rpc,startHeight:config.scannerStartHeight,nativeTraceMode:config.nativeTraceMode});

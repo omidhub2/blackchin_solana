@@ -26,7 +26,7 @@ async function health(){
  await vaultProbe;return result;
 }
 const app = createPrivateServer({db,networkId:config.networkId,key:secret(config.transportKeyFile),audience:'signer',methods:{
-  '/lookup': body=>signer.lookup(body.context,body.cancelExpired===true),
+  '/lookup': body=>signer.lookup(body.context,body.cancelExpired===true,body.cancellationReason??null),
   '/execute': body=>signer.execute(body.context,body.capability),
   '/health': health
 }});

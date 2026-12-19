@@ -64,6 +64,12 @@ test('TRON durable custody creates three children; approval continues automatica
   final=true;await worker.withdrawals();saved=(await db.query('SELECT * FROM tron_withdrawals')).rows[0];assert.equal(saved.status,'completed');
   assert.ok((await db.query('SELECT released_at FROM tron_nonce_reservations')).rows[0].released_at);
   assert.equal(String((await db.query('SELECT fee_atomic FROM tron_receipts')).rows[0].fee_atomic),'3000');
+  final=false;rpc.preflight=async()=>{throw Object.assign(Error('Insufficient funds'),{code:'INSUFFICIENT_BALANCE'});};
+  const second=await engine.submit('1','tron-payment-two',input,actor);await worker.withdrawals();
+  await authority.review({id:second.id,tenantId:'1',action:'approve',reviewer:'second-admin',expiresAt:new Date(Date.now()+890000).toISOString()});
+  await worker.withdrawals();assert.equal((await engine.withdrawal('1','tron-payment-two')).status,'failed');
+  assert.equal((await custody.query('SELECT status FROM tron_signer_intents WHERE id=$1',[second.id])).rows[0].status,'cancelled');
+  assert.equal(broadcasts.length,2,'A failed unsigned preflight must not broadcast another payment');
   await assert.rejects(db.query("UPDATE tron_withdrawals SET signed_tx='{}'"),/Immutable signed/);
   await assert.rejects(db.query("DELETE FROM tron_receipts"),/Append-only/);
  }finally{await db.close();await custody.close();await review.close();}

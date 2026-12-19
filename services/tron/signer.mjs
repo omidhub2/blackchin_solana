@@ -31,16 +31,18 @@ export function createTronSigner({ db, networkId, authorityPublicKey, cipher, no
       if (!row) throw fail('SIGNER_ROOT_NOT_FOUND');
       return row.first_address;
     },
-    async lookup(context, cancelExpired = false) {
+    async lookup(context, cancelExpired = false, cancellationReason = null) {
       validate(context);
+      const terminal=new Set(['INSUFFICIENT_BALANCE','NETWORK_FEE_LIMIT_EXCEEDED','TOKEN_IDENTITY_CHANGED','TRON_TRANSACTION_EXPIRED']);
+      if(cancellationReason!==null&&(!cancelExpired||context.operation!=='sign'||!terminal.has(cancellationReason)))throw fail('INVALID_UNSIGNED_CANCELLATION');
       const client = await db.connect();
       try {
         await client.query('BEGIN'); await lock(client, context);
         const row = await previous(client, context);
         if (row) { await client.query('COMMIT'); return { status: row.status, result: row.result }; }
         if (cancelExpired) {
-          if (!Number.isSafeInteger(context.expiresAt) || now() <= context.expiresAt + 120000) throw fail('UNSIGNED_CANCELLATION_TOO_EARLY');
-          await client.query("INSERT INTO tron_signer_intents(network_id,tenant_id,id,context_hash,status,result) VALUES($1,$2,$3,$4,'cancelled','{}')", [networkId, context.tenantId, context.id, digest(context)]);
+          if (!Number.isSafeInteger(context.expiresAt) || !cancellationReason&&now() <= context.expiresAt + 120000) throw fail('UNSIGNED_CANCELLATION_TOO_EARLY');
+          await client.query("INSERT INTO tron_signer_intents(network_id,tenant_id,id,context_hash,status,result) VALUES($1,$2,$3,$4,'cancelled',$5::jsonb)", [networkId, context.tenantId, context.id, digest(context),JSON.stringify({reason:cancellationReason??'UNSIGNED_AUTHORITY_EXPIRED'})]);
         }
         await client.query('COMMIT');
         return { status: cancelExpired ? 'cancelled' : 'not_found' };

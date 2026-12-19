@@ -44,7 +44,7 @@ export function createTronRpc({url,genesisBlockId,apiKey=null,fetchImpl=fetch,ma
   const tx=buildTransfer({from,to,asset,amountAtomic,block,expiresAt:transactionExpiresAt,feeLimitSun:energyFeeLimitSun,now:now()});
   const budget=feeBudget({tx,energyRequired,prices,recipientActivated:asset.kind==='trc20'||recipient.activated,maxFeeSun});
   if(BigInt(native)<BigInt(budget.maxFeeSun)+(asset.kind==='native'?BigInt(amountAtomic):0n))throw fail('INSUFFICIENT_BALANCE','Insufficient TRX for amount, resources or account activation.',400);
-  return {unsigned:JSON.stringify(tx),unsignedHash:tx.txID,nonce:0,transactionExpiresAt,energyFeeLimitSun,energyRequired,bandwidthBytes:tx.raw_data_hex.length/2+96,maxFeeAtomic:budget.maxFeeSun,availableAtomic:available,nativeAvailableAtomic:native,resourceBudget:budget};
+  return {unsigned:JSON.stringify(tx),unsignedHash:tx.txID,nonce:0,transactionExpiresAt,energyFeeLimitSun,energyRequired,bandwidthBytes:tx.raw_data_hex.length/2+96,maxFeeAtomic:budget.maxFeeSun,availableAtomic:available,nativeAvailableAtomic:native,recipientActivated:recipient.activated,resourceBudget:budget};
  }
  async function receipt(hash,context){
   await reader.ensureNetworkIdentity();
@@ -62,7 +62,7 @@ export function createTronRpc({url,genesisBlockId,apiKey=null,fetchImpl=fetch,ma
   }
   return {completed,feeSun:sun(info.fee??0),blockNumber:String(info.blockNumber),blockId:block.blockID,transaction:tx,info};
  }
- return {...reader,getBalance,verifyToken,inspectToken,estimate,receipt,
+ return {...reader,getBalance,getBalanceInfo:(owner,asset)=>reader.balance(owner,asset,false),verifyToken,inspectToken,estimate,receipt,
   async probeTokenLogs(){await reader.ensureNetworkIdentity();const height=await reader.finalizedHeight();const info=await reader.call('/walletsolidity/gettransactioninfobyblocknum',{num:Number(height)});if(!Array.isArray(info))throw fail('TOKEN_LOG_SUPPORT_REQUIRED');return true;},
   async preflight(context){
    validateTransaction(JSON.parse(context.unsigned),context,{now:now()});

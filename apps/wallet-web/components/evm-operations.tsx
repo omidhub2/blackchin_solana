@@ -1,5 +1,5 @@
 'use client';
-import {networkApi,accountPath} from './network-protocol';
+import {networkApi,accountPath,isTron} from './network-protocol';
 
 import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -27,8 +27,8 @@ const operationPaths=['/','/wallets','/hd-wallets','/child-wallets','/hot-wallet
 export const isEvmOperations=(path:string)=>operationPaths.includes(path);
 
 function Balance({networkId,account,asset}:{networkId:string;account:Account;asset:EvmAsset}) {
-  const balance=useQuery({queryKey:['evm',networkId,account.tenant_id,'balance',account.id,asset.id],queryFn:()=>api.post<{amount:string;symbol:string}>(`${networkApi(networkId)}/query`,{operation:'balance',input:{tenantId:account.tenant_id,accountId:account.id,assetId:asset.id}}),refetchInterval:15000,retry:false});
-  return <span className="mono whitespace-nowrap text-slate-300">{balance.isLoading?'...':balance.error?'Unavailable':`${balance.data?.amount??'--'} ${balance.data?.symbol??asset.symbol}`}</span>;
+  const balance=useQuery({queryKey:['evm',networkId,account.tenant_id,'balance',account.id,asset.id],queryFn:()=>api.post<{amount:string;symbol:string;activated?:boolean}>(`${networkApi(networkId)}/query`,{operation:'balance',input:{tenantId:account.tenant_id,accountId:account.id,assetId:asset.id}}),refetchInterval:15000,retry:false});
+  return <span className="mono whitespace-nowrap text-slate-300">{balance.isLoading?'...':balance.error?'Unavailable':`${balance.data?.amount??'--'} ${balance.data?.symbol??asset.symbol}`}{isTron(networkId)&&balance.data?.activated===false&&<span className="mt-1 block font-sans text-xs text-amber-300">Not activated on chain</span>}</span>;
 }
 
 function ServiceRow({icon:Icon,label,status,detail}:{icon:typeof Server;label:string;status:string;detail?:string}) {
