@@ -13,7 +13,7 @@ export function createTronReader({url,genesisBlockId,apiKey=null,fetchImpl=fetch
  }
  async function call(path,body={}){
   if(!/^\/(wallet|walletsolidity)\/[a-z]+$/.test(path))throw fail('INVALID_TRON_READ_PATH');
-  const allowed=new Set(['/wallet/getcontract','/wallet/getblockbynum','/wallet/getnowblock','/wallet/getchainparameters','/wallet/getaccountresource','/wallet/getaccount','/wallet/triggerconstantcontract','/walletsolidity/getblockbynum','/walletsolidity/gettransactioninfobyblocknum','/walletsolidity/getnowblock','/walletsolidity/getaccount','/walletsolidity/gettransactioninfobyid','/walletsolidity/gettransactionbyid','/walletsolidity/triggerconstantcontract']);
+  const allowed=new Set(['/wallet/getcontract','/wallet/getcontractinfo','/wallet/getblockbynum','/wallet/getnowblock','/wallet/getchainparameters','/wallet/getaccountresource','/wallet/getaccount','/wallet/triggerconstantcontract','/walletsolidity/getblockbynum','/walletsolidity/gettransactioninfobyblocknum','/walletsolidity/getnowblock','/walletsolidity/getaccount','/walletsolidity/gettransactioninfobyid','/walletsolidity/gettransactionbyid','/walletsolidity/triggerconstantcontract']);
   if(!allowed.has(path))throw fail('TRON_READ_OPERATION_REQUIRED');
   let response,result;
   try{

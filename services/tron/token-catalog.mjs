@@ -60,6 +60,7 @@ export const TRON_TOKENS=Object.freeze([
   },
   {
     "symbol": "ETHB",
+    "onChainSymbol": "ETH",
     "contract": "TRFe3hT5oYhjSZ6f3ji5FJ7YCfrkWnHRvh",
     "decimals": 18,
     "source": "https://docs.justlend.org/developers/contracts.json"
@@ -132,7 +133,7 @@ export async function verifyTronTokens(rpc,{onVerified=()=>{}}={}){
  const verified=[];
  for(const expected of TRON_TOKENS){
   address(expected.contract);const actual=await rpc.inspectToken(expected.contract);
-  if(actual.networkId!=='tron-mainnet'||actual.contract!==expected.contract||actual.symbol!==expected.symbol||actual.decimals!==expected.decimals||!/^0x[a-f0-9]{64}$/.test(actual.codeHash))throw fail('TRC20_CATALOG_IDENTITY_MISMATCH','TRON token identity differs: '+expected.symbol,409);
+  if(actual.networkId!=='tron-mainnet'||actual.contract!==expected.contract||actual.symbol!==(expected.onChainSymbol??expected.symbol)||actual.decimals!==expected.decimals||!/^0x[a-f0-9]{64}$/.test(actual.codeHash))throw fail('TRC20_CATALOG_IDENTITY_MISMATCH','TRON token identity differs: '+expected.symbol,409);
   const token={...expected,id:assetId('tron-mainnet',expected.contract),codeHash:actual.codeHash};
   verified.push(token);await onVerified(token);
  }
@@ -160,7 +161,7 @@ export async function configureTronTokens(db,verified,actor,{restore=null}={}){
     ON CONFLICT(network_id,id) DO UPDATE SET enabled=EXCLUDED.enabled,symbol=EXCLUDED.symbol`,['tron-mainnet',token.id,restore?previous.symbol:token.symbol,token.decimals,token.contract,token.codeHash,enabled]);
   }
   const cursor=(await client.query("SELECT height FROM tron_scanner_cursor WHERE network_id='tron-mainnet'")).rows[0];
-  await client.query('INSERT INTO tron_audit(network_id,tenant_id,actor,event,details) VALUES($1,NULL,$2,$3,$4::jsonb)',['tron-mainnet',actor,restore?'assets.catalog_restored':'assets.catalog_enabled',JSON.stringify({scannerCursor:cursor?.height??null,historicalBackfill:false,tokens:verified.map(({id,symbol,contract,decimals,codeHash,source})=>({id,symbol,contract,decimals,codeHash,source}))})]);
+  await client.query('INSERT INTO tron_audit(network_id,tenant_id,actor,event,details) VALUES($1,NULL,$2,$3,$4::jsonb)',['tron-mainnet',actor,restore?'assets.catalog_restored':'assets.catalog_enabled',JSON.stringify({scannerCursor:cursor?.height??null,historicalBackfill:false,tokens:verified.map(({id,symbol,onChainSymbol,contract,decimals,codeHash,source})=>({id,symbol,onChainSymbol,contract,decimals,codeHash,source}))})]);
   return before;
  });
 }

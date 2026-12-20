@@ -15,9 +15,18 @@ export function createTronRpc({url,genesisBlockId,apiKey=null,fetchImpl=fetch,ma
  async function verifyToken(contract,decimals){
   address(contract);await reader.ensureNetworkIdentity();
   const meta=await reader.call('/wallet/getcontract',{value:contract,visible:true});
-  if(typeof meta.bytecode!=='string'||! /^(?:[a-f0-9]{2})+$/i.test(meta.bytecode))throw fail('TOKEN_CONTRACT_NOT_FOUND');
+  if(meta.contract_address!==undefined&&meta.contract_address!==contract)throw fail('TOKEN_CONTRACT_ADDRESS_MISMATCH');
+  let code=meta.bytecode;
+  if(code===undefined||code===''){
+   // CREATE/CREATE2 contracts do not retain deployment bytecode. Bind their
+   // real runtime code and address without changing existing token hashes.
+   const info=await reader.call('/wallet/getcontractinfo',{value:contract,visible:true});
+   if(info.smart_contract?.contract_address!==contract)throw fail('TOKEN_CONTRACT_ADDRESS_MISMATCH');
+   code=info.runtimecode;
+  }
+  if(typeof code!=='string'||! /^(?:[a-f0-9]{2})+$/i.test(code))throw fail('TOKEN_CONTRACT_NOT_FOUND');
   if(await reader.tokenDecimals(contract)!==decimals)throw fail('TOKEN_DECIMALS_MISMATCH');
-  return {contract,decimals,codeHash:keccak256('0x'+meta.bytecode)};
+  return {contract,decimals,codeHash:keccak256('0x'+code)};
  }
  async function getBalance(owner,asset){return (await reader.balance(owner,asset,false)).amountAtomic;}
  async function inspectToken(contract){

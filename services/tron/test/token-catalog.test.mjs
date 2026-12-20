@@ -6,7 +6,7 @@ import {TRON_TOKENS,verifyTronTokens,configureTronTokens} from '../token-catalog
 import {assetId,address} from '../domain.mjs';
 const codeHash='0x'+'a'.repeat(64),networkId='tron-mainnet';
 const verified=TRON_TOKENS.map(row=>({...row,id:assetId(networkId,row.contract),codeHash}));
-const rpc={networkId,verifyNetworkIdentity:async()=>true,probeTokenLogs:async()=>true,inspectToken:async contract=>({...TRON_TOKENS.find(row=>row.contract===contract),networkId,codeHash})};
+const rpc={networkId,verifyNetworkIdentity:async()=>true,probeTokenLogs:async()=>true,inspectToken:async contract=>({...TRON_TOKENS.find(row=>row.contract===contract),symbol:TRON_TOKENS.find(row=>row.contract===contract).onChainSymbol??TRON_TOKENS.find(row=>row.contract===contract).symbol,networkId,codeHash})};
 async function database(){
  const pg=new PGlite();await pg.exec(await readFile(new URL('../sql/business.sql',import.meta.url),'utf8'));
  await pg.query('INSERT INTO tron_instance(network_id,chain_id,genesis_hash) VALUES($1,$1,$2)',[networkId,'a'.repeat(64)]);

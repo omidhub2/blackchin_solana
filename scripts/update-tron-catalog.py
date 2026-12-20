@@ -39,14 +39,13 @@ try{
   const verified=await verifyTronTokens(rpc,{onVerified:row=>console.error('Verified TRC20: '+row.symbol)});
   const rows=(await db.query("SELECT * FROM tron_assets WHERE network_id='tron-mainnet' AND kind='trc20'")).rows;
   for(const token of verified){const old=rows.find(row=>row.id===token.id);if(old&&(old.decimals!==token.decimals||old.code_hash!==token.codeHash||old.contract_address!==token.contract))throw Error('TOKEN_IDENTITY_CHANGED');}
-  console.log(JSON.stringify({verified,schema:(await db.query('SELECT version,checksum FROM tron_schema_migrations ORDER BY version')).rows}));
+  console.log(JSON.stringify({verified}));
  }else if(input.mode==='configure'){
   const snapshot=await configureTronTokens(db,input.verified,'deployment:tron_mainnet_catalog');
   console.log(JSON.stringify({snapshot}));
  }else{
   const assets=(await db.query("SELECT id,symbol,enabled FROM tron_assets WHERE network_id='tron-mainnet'")).rows;
-  const schema=(await db.query('SELECT version,checksum FROM tron_schema_migrations ORDER BY version')).rows;
-  console.log(JSON.stringify({assets,schema}));
+  console.log(JSON.stringify({assets}));
  }
 }catch(error){console.log(JSON.stringify({error:error.code??'TRON_CATALOG_CHECK_FAILED'}));process.exitCode=1;}
 finally{await db.end();}
@@ -57,6 +56,13 @@ def run(*args,**kwargs):return subprocess.run(args,cwd='/',check=True,**kwargs)
 
 
 def cwd(unit):return Path(run('systemctl','show',unit,'-p','WorkingDirectory','--value',text=True,capture_output=True).stdout.strip()).resolve(strict=True)
+
+
+def migration_metadata():
+    # Migration history is intentionally not granted to the runtime reviewer.
+    query='SELECT json_agg(migration) FROM (SELECT version,checksum FROM tron_schema_migrations ORDER BY version) migration'
+    result=run('runuser','-u','postgres','--','psql','-X','-w','-At','-h','/var/run/postgresql','-v','ON_ERROR_STOP=1','-d','blackchin_tron_mainnet','-c',query,capture_output=True,text=True)
+    return json.loads(result.stdout)
 
 
 def node(runtime,mode,**extra):
@@ -78,11 +84,21 @@ def strip_health(text):
     return text[:start]+'HEALTH_REPLACEMENT\n'+text[end:]
 
 
+def strip_token_verification(text):
+    start=text.index(' async function verifyToken(');end=text.index(' async function getBalance(',start)
+    return text[:start]+'TOKEN_VERIFICATION_REPLACEMENT\n'+text[end:]
+
+
 def verify_runtime(old,new):
     for path in (old/'services/tron').glob('*.mjs'):
         current=new/'services/tron'/path.name
         if path.name=='engine.mjs':
             if strip_health(path.read_text())!=strip_health(current.read_text()):raise RuntimeError('Unexpected TRON transfer/approval logic change.')
+        elif path.name=='execution-rpc.mjs':
+            if strip_token_verification(path.read_text())!=strip_token_verification(current.read_text()):raise RuntimeError('Unexpected TRON fee, broadcast or transaction verification change.')
+        elif path.name=='rpc.mjs':
+            normalized=current.read_text().replace("'/wallet/getcontract','/wallet/getcontractinfo'","'/wallet/getcontract'")
+            if normalized!=path.read_text():raise RuntimeError('Unexpected TRON RPC operation change.')
         elif path.read_bytes()!=current.read_bytes():raise RuntimeError('Unexpected TRON runtime change: '+path.name)
     for name in ('services/tron/package.json','services/tron/package-lock.json','src/core/networks/canonical.js',
                  'src/core/networks/amounts.js','src/infrastructure/security/hd-envelope.js'):
@@ -118,7 +134,7 @@ def main(args):
     drops={unit:Path('/etc/systemd/system')/(unit+'.d/zz-tron-catalog.conf') for unit in UNITS}
     if any(path.exists() or path.is_symlink() for path in drops.values()):raise RuntimeError('Existing TRON catalog override preserved; inspect before upgrading.')
     print('Verifying 20 TRC20 contracts against TRON Mainnet before any service or catalog change.',flush=True)
-    checked=node(runtime,'probe')
+    checked=node(runtime,'probe');schema=migration_metadata()
     backup_root=Path('/var/backups/blackchin');backup_root.mkdir(mode=0o700,parents=True,exist_ok=True)
     if backup_root.is_symlink() or backup_root.stat().st_uid!=0:raise RuntimeError('Unsafe backup root.')
     backup=Path(tempfile.mkdtemp(prefix='tron-catalog-',dir=backup_root));backup.chmod(0o700)
@@ -140,7 +156,7 @@ def main(args):
             time.sleep(3)
         else:raise RuntimeError('TRON readiness deadline exceeded.')
         actual=node(runtime,'state')
-        if actual['schema']!=checked['schema'] or any(not any(asset['id']==token['id'] for asset in actual['assets']) for token in checked['verified']):raise RuntimeError('TRON catalog or migration verification failed.')
+        if migration_metadata()!=schema or any(not any(asset['id']==token['id'] for asset in actual['assets']) for token in checked['verified']):raise RuntimeError('TRON catalog or migration verification failed.')
         if any(cwd(unit)!=old for unit,old in others.items()):raise RuntimeError('An unrelated runtime changed during TRON update.')
         helpers['wait_http_ready']('http://127.0.0.1:3000/health/ready',require_ready=True)
         helpers['wait_http_ready']('https://91.239.211.189/login')
