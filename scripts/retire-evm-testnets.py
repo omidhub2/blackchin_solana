@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import socket
 import stat
 import subprocess
 import tarfile
@@ -239,6 +240,10 @@ def main(args):
             else: raise RuntimeError('Mainnet health did not recover: '+network)
         run('python3',str(HERE/'deploy-dashboard-ui.py'),str(artifact),args.commit,args.ui_sha,'--activate')
         ready('https://91.239.211.189/login')
+        for port in (3200,3202,3203,3210,3212,3213):
+            with socket.socket() as connection:
+                connection.settimeout(1)
+                if connection.connect_ex(('127.0.0.1',port)) == 0: raise RuntimeError('A retired testnet listener is still active; no database deleted.')
     except BaseException:
         for path,data,metadata,replacement in registries: write(path,data,metadata)
         for path in drops.values(): path.unlink(missing_ok=True)
@@ -260,7 +265,7 @@ def main(args):
             request=urllib.request.Request('http://127.0.0.1:8200/v1/auth/token/revoke-self',data=b'{}',headers={'X-Vault-Token':token},method='POST')
             try:
                 with urllib.request.urlopen(request,timeout=10): pass
-            except Exception: print('Agent token already unavailable or expired: '+network)
+            except Exception: print('Agent token revocation could not be confirmed; Agent remains stopped: '+network)
             token=None
         for kind in KINDS:
             path=Path('/etc/systemd/system')/(f'blackchin-evm-{kind}@{suffix}.service.d')
