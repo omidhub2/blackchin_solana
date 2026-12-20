@@ -26,7 +26,7 @@ export const evmNetworks = [
   {id:'bsc-testnet',name:'BNB Smart Chain Testnet',symbol:'tBNB',chainId:'97'}
 ];
 export function NetworkPicker({value,onChange}:{value:string;onChange:(value:string)=>void}) {
-  return <select aria-label="Active network" className="input max-w-[230px] !py-2" value={value} onChange={event=>onChange(event.target.value)}>
+  return <select aria-label="Active network" className="input !h-11 !w-[min(15rem,65vw)] !max-w-none shrink-0 !py-2" value={value} onChange={event=>onChange(event.target.value)}>
     <option value="solana">Solana (current cluster)</option>
     {evmNetworks.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
   </select>;

@@ -155,15 +155,15 @@ function Topbar({ onOpenMenu, user, onLogout, onNetworkChange }: {
   return (
     <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#1f2125]">
       <div className="flex min-h-16 flex-wrap items-center justify-between gap-3 px-4 py-2 md:px-6">
-        <div className="flex items-center gap-3">
-          <button type="button" onClick={onOpenMenu} className="btn-ghost !p-2 lg:hidden" aria-label="Menu">
+        <div className="flex min-w-0 items-center gap-3">
+          <button type="button" onClick={onOpenMenu} className="btn-ghost !h-11 !w-11 shrink-0 !p-3 lg:hidden" aria-label="Menu">
             <Menu size={18} />
           </button>
-          <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 sm:flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          <NetworkPicker value="solana" onChange={onNetworkChange}/>
+          <div className="hidden h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400 sm:flex">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
             {t('network.cluster')}: <span className="text-slate-200">{network.data?.network ?? '...'}</span>
           </div>
-          <NetworkPicker value="solana" onChange={onNetworkChange}/>
         </div>
 
         <div className="flex items-center gap-2">
