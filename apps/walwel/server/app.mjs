@@ -46,13 +46,14 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
             // Explicit selections are never silently routed to Solana.
             const queryId = req.query?.networkId;
             const bodyId = req.body?.networkId;
+            if(queryId!==undefined&&bodyId!==undefined&&queryId!==bodyId)throw fail('Select one network for this request.','NETWORK_MISMATCH',409);
             if (queryId !== undefined || bodyId !== undefined) await session(req);
             if (queryId !== undefined) wallets.assertNetworkSelection(queryId);
             if (bodyId !== undefined) wallets.assertNetworkSelection(bodyId);
         }
         return handler(req, reply);
     } });
-    route('GET', '/health', async () => { await db.query('SELECT 1'); return { ok: true, service: 'walwel' }; });
+    route('GET', '/health', async () => { await db.query('SELECT 1'); return { ok: true, service: 'walwel',multichainEnabled:typeof wallets.accountAssets==='function' }; });
     route('GET', '/auth/session', async (req) => {
         const user = await auth.authenticate(token(req));
         if (!user)
@@ -70,15 +71,18 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
     route('POST', '/auth/mfa/setup', async (req) => auth.setupMfa(await session(req, false)));
     route('POST', '/auth/mfa/verify', async (req, reply) => { const user = await session(req, false); await rate('enroll:' + user.id, 8); return loginResult(reply, await auth.verifyEnrollment(user, req.body?.totp)); });
     route('POST', '/auth/logout', async (req, reply) => { await session(req, false); await auth.logout(token(req)); reply.header('Set-Cookie', `${cookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${development ? '' : '; Secure'}`); return { ok: true }; });
-    route('GET', '/wallets', async (req) => wallets.overview(await session(req)));
+    route('GET', '/wallets', async (req) => wallets.overview(await session(req),req.query?.networkId));
     route('GET', '/networks', async (req) => { await session(req); return wallets.networkCatalog(); });
+    route('GET', '/assets', async req=>{const user=await session(req);if(!wallets.assets)throw fail('Asset selection is not activated.','NETWORK_EXECUTION_UNAVAILABLE',409);return wallets.assets(user,req.query?.networkId);});
+    route('POST', '/assets/visibility', async req=>{const user=await session(req);if(!wallets.setAssetVisibility)throw fail('Asset selection is not activated.','NETWORK_EXECUTION_UNAVAILABLE',409);return wallets.setAssetVisibility(user,req.body??{});});
+    route('GET', '/accounts/:id/assets', async req=>{const user=await session(req);if(!wallets.accountAssets)throw fail('Asset selection is not activated.','NETWORK_EXECUTION_UNAVAILABLE',409);return wallets.accountAssets(user,req.params.id,req.query?.networkId);});
     route('POST', '/wallets', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.createRoot(user, req.body ?? {}); });
     route('POST', '/wallets/:id/accounts', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.createAccount(user, req.params.id, req.body ?? {}); });
-    route('GET', '/accounts/:id/activity', async (req) => wallets.activity(await session(req), req.params.id));
+    route('GET', '/accounts/:id/activity', async (req) => wallets.activity(await session(req), req.params.id,req.query?.networkId));
     route('POST', '/transfers/prepare', async (req) => wallets.prepare(await session(req), req.body ?? {}));
-    route('POST', '/transfers/:id/confirm', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.confirm(user, req.params.id, req.body?.totp); });
-    route('GET', '/actions/:id', async (req) => wallets.action(await session(req), req.params.id));
-    route('POST', '/actions/:id/resume-setup', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.resumeSetup(user, req.params.id, req.body?.totp); });
-    route('GET', '/actions', async (req) => { const user = await session(req); return { items: (await db.query("SELECT id,kind,state,result,created_at FROM walwel_actions WHERE user_id=$1 AND state<>'prepared' ORDER BY created_at DESC LIMIT 30", [user.id])).rows }; });
+    route('POST', '/transfers/:id/confirm', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.confirm(user, req.params.id, req.body?.totp,req.body?.networkId); });
+    route('GET', '/actions/:id', async (req) => wallets.action(await session(req), req.params.id,req.query?.networkId));
+    route('POST', '/actions/:id/resume-setup', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.resumeSetup(user, req.params.id, req.body?.totp,req.body?.networkId); });
+    route('GET', '/actions', async (req) => { const user = await session(req); const rows=(await db.query("SELECT id,kind,state,result,created_at,COALESCE(request->>'networkId','solana-mainnet') AS network_id FROM walwel_actions WHERE user_id=$1 AND state<>'prepared' AND ($2::text IS NULL OR COALESCE(request->>'networkId','solana-mainnet')=$2) ORDER BY created_at DESC LIMIT 30", [user.id,req.query?.networkId??null])).rows;return {items:rows}; });
     return app;
 }

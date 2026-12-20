@@ -1,0 +1,25 @@
+{
+  "blackchin-api": {
+    "src/api/routes/evm.routes.js": "8b9edc47736bdc9336821e02fcb325e6f4f65e880e14d25c11be1c7845b50f96",
+    "src/infrastructure/security/evm-bridge.js": "0f5502faae6e9f3691946e052ffa93595429cec732551569b0395d3d4ff33e90",
+    "src/infrastructure/security/tron-bridge.js": "f0d990ba2c7b83ae780734e7fd0a634077242d5dc31051aed31585046d127522"
+  },
+  "blackchin-dashboard-authority-review": {
+    "services/evm/authority.mjs": "5c11ac6dacc09d064838fb131e12dcc90ed043db8d10e4d33b22733ff75ad25b",
+    "services/evm/review.mjs": "965c15798e9f676de611d331f2549a5c53048f4c839cc717d3b8e030825fbc64",
+    "services/tron/authority.mjs": "dbba3dfd0974e6a945e718f6546092c92a713dbfededdbf848babc5f8d24b3b2",
+    "services/tron/review.mjs": "2cbeaaa2b65ea5a468e9bae2c222e60f8ab807409b8d1f327bcd765425730090"
+  },
+  "blackchin-evm-api@bsc_mainnet": {
+    "services/evm/engine.mjs": "b642766e2231ba3baba1a68cb2003cc38dc98b5dfa599a8dc48e585d119401f7"
+  },
+  "blackchin-evm-api@ethereum_mainnet": {
+    "services/evm/engine.mjs": "c7f9ec048d61ae2b02dabcdc3e65a2356d1c3bfda6001552e6c748b49fafc7c8"
+  },
+  "blackchin-evm-api@polygon_mainnet": {
+    "services/evm/engine.mjs": "c7f9ec048d61ae2b02dabcdc3e65a2356d1c3bfda6001552e6c748b49fafc7c8"
+  },
+  "blackchin-tron-api": {
+    "services/tron/engine.mjs": "ce21025a51e4ae8793a6d963b9c0825c11feb719fd3222a107e81bb38ff3eaa2"
+  }
+}

@@ -1,0 +1,53 @@
+// Deterministic browser fixtures. No live credentials, RPC calls or transfers.
+import {chromium} from '@playwright/test';
+import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
+import {walletNetworks} from '../shared/networks.mjs';
+const origin=process.env.WALWEL_UI_ORIGIN??'http://127.0.0.1:3103';
+const output=new URL('../../../build/walwel-multichain-ui/',import.meta.url);await mkdir(output,{recursive:true});
+const browser=await chromium.launch({headless:true,channel:process.env.WALWEL_BROWSER_CHANNEL??'msedge'});
+try{
+ const page=await browser.newPage({viewport:{width:1440,height:1100}});let signedIn=false;const writes=[],errors=[],preferences=new Map();let confirmationPolls=0;
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/api/walwel/**',async route=>{
+  const req=route.request(),url=new URL(req.url()),path=url.pathname.slice('/api/walwel'.length),method=req.method();let body=req.postDataJSON(),result={};
+  if(method==='POST')writes.push({path,body});
+  const n=walletNetworks.find(n=>n.id===(url.searchParams.get('networkId')??body?.networkId))??walletNetworks[0],rootId='root-'+n.id;
+  const address=n.family==='solana'?'E65AeeGhoAuyPnSD1Sz5tjWT89XKTm48EH7LRbo1kSv6':n.family==='tron'?'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7':'0x60e03bb594f081bb827b5704d99a6575ecc35430';
+  const accountId='child-0-'+n.id;const nativeAtomic=(125n*10n**BigInt(n.decimals-2)).toString();
+  const tokens=[{id:n.id+':native',symbol:n.symbol,name:n.name,kind:'native',decimals:n.decimals,contract:null,visible:true,transferSupported:true,amount:'1.25',amountAtomic:nativeAtomic},...(n.family==='solana'?[]:[{id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:n.family==='tron'?'trc20':'erc20',decimals:6,contract:n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'b'.repeat(40),visible:true,transferSupported:true,amount:'25.5',amountAtomic:'25500000'},{id:n.id+':usdc',symbol:'USDC',name:'USD Coin',kind:'erc20',decimals:6,contract:'0x'+'c'.repeat(40),visible:preferences.get(n.id+':usdc')??false,transferSupported:true,amount:'0',amountAtomic:'0'}])];
+  if(path==='/auth/session')result={user:signedIn?{id:'fixture-user',name:'Omid',email:'fixture@example.com',status:'active',mfaEnabled:true}:null,csrf:'fixture-only',signupEnabled:true};
+  else if(path==='/networks')result={currentNetworkId:'solana-mainnet',items:walletNetworks.map(r=>({...r,runtimeAvailable:true,withdrawalsEnabled:true}))};
+  else if(path==='/wallets')result={networkId:n.id,executionEnabled:true,roots:[{id:rootId,label:'Everyday wallet',state:'active'},{id:'savings-'+n.id,label:'Savings',state:'active'}],accounts:[0,1].map(index=>({id:'child-'+index+'-'+n.id,rootId,label:'Everyday wallet',networkId:n.id,network:n.family==='solana'?'mainnet-beta':n.id,chain:n.family,address,index,kind:'hd_child',balanceAtomic:nativeAtomic,error:null}))};
+  else if(path==='/assets')result={networkId:n.id,items:tokens};
+  else if(path.endsWith('/assets')){if(n.id==='ethereum-mainnet')await new Promise(r=>setTimeout(r,150));result={networkId:n.id,accountId:path.split('/')[2],items:tokens};}
+  else if(path.endsWith('/activity'))result={items:[{networkId:n.id,direction:'deposit',symbol:n.symbol,amount:'1.2345',hash:'0x'+'a'.repeat(64),explorerUrl:null,status:'confirmed',counterparty:address,createdAt:'2026-12-21T08:30:00Z'}]};
+  else if(path==='/actions')result={items:[]};
+  else if(path==='/assets/visibility'){preferences.set(body.assetId,body.visible);result={ok:true};}
+  else if(path==='/transfers/prepare')result={id:'fixture-transfer',networkId:body.networkId,state:'prepared',estimate:{networkId:body.networkId,from:address,to:body.to,amount:body.amount,symbol:'USDT',feeAmount:'0.000021',nativeSymbol:n.symbol}};
+  else if(path.endsWith('/confirm'))result={id:'fixture-transfer',state:'under_review',status:'awaiting_authority'};
+  else if(path.startsWith('/actions/')){confirmationPolls++;result={id:'fixture-transfer',state:confirmationPolls>1?'completed':'under_review',result:{networkId:n.id,status:confirmationPolls>1?'completed':'awaiting_authority',hash:'0x'+'a'.repeat(64)}};}
+  else if(path==='/auth/logout'){signedIn=false;result={ok:true};}
+  else throw Error('Unhandled fixture request '+method+' '+path);
+  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(result)});
+ });
+ await page.emulateMedia({colorScheme:'light'});
+ const response=await page.goto(origin);await page.getByRole('heading',{name:'Welcome back.'}).waitFor();
+ assert.match(response.headers()['content-security-policy'],/nonce-/);assert.doesNotMatch(response.headers()['content-security-policy'],/script-src[^;]*unsafe-inline/);
+ signedIn=true;await page.reload();await page.getByRole('heading',{name:'Welcome back, Omid.'}).waitFor();
+ await page.getByRole('button',{name:'Manage tokens',exact:true}).waitFor();
+ for(const n of walletNetworks){await page.getByRole('button',{name:n.name,exact:true}).click();await page.locator('.mw-network-switch').filter({hasText:n.name}).waitFor();await page.locator('.mw-asset-row').filter({hasText:n.symbol}).first().waitFor();await page.getByRole('button',{name:'My wallets',exact:true}).first().click();assert.match(await page.locator('.mw-wallet-group').first().innerText(),/Child 0[\s\S]*Child 1/);await page.getByRole('button',{name:'Overview',exact:true}).first().click();}
+ await page.getByRole('button',{name:'Polygon',exact:true}).click();await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('all');await page.waitForFunction(()=>document.querySelector('.mw-main-amount')?.textContent?.includes('2.5'));assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-0-polygon-mainnet');await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();await page.waitForTimeout(300);
+ await page.screenshot({path:new URL('desktop-light.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
+ await page.getByLabel('Color theme',{exact:true}).selectOption('dark');await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+ await page.screenshot({path:new URL('desktop-dark.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
+ await page.getByRole('button',{name:'Manage tokens',exact:true}).click();await page.getByLabel('Search tokens').fill('USDC');
+ await page.getByRole('switch',{name:'Show USDC on Polygon'}).check();await page.getByRole('button',{name:'Close dialog',exact:true}).click();assert.equal(preferences.get('polygon-mainnet:usdc'),true);
+ await page.getByRole('button',{name:'Send',exact:true}).click();await page.getByLabel('Recipient address',{exact:true}).fill('0x'+'3'.repeat(40));await page.getByLabel(/^Amount in /).fill('0.000001');await page.getByRole('button',{name:'Review transfer',exact:true}).click();
+ await page.getByLabel('Authenticator code',{exact:true}).fill('123456');await page.getByRole('button',{name:'Confirm transfer',exact:true}).click();await page.getByRole('heading',{name:'Authorizing your transfer.'}).waitFor();
+ const prepared=writes.find(r=>r.path==='/transfers/prepare');assert.equal(prepared.body.networkId,'polygon-mainnet');assert.equal(prepared.body.assetId,'polygon-mainnet:usdt');assert.equal(prepared.body.amount,'0.000001');
+ await page.getByRole('button',{name:'Close dialog',exact:true}).click();await page.getByRole('button',{name:'Receive',exact:true}).click();await page.getByText('Token contract',{exact:false}).waitFor();assert.match(await page.locator('dialog').innerText(),/Polygon/);await page.getByRole('button',{name:'Close dialog',exact:true}).click();
+ await page.setViewportSize({width:390,height:844});await page.waitForTimeout(200);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile horizontal overflow');await page.screenshot({path:new URL('mobile-dark.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
+ await page.getByLabel('Color theme',{exact:true}).selectOption('light');await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await page.screenshot({path:new URL('mobile-light.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
+ assert.deepEqual(errors,[]);assert.equal(writes.filter(r=>r.path.endsWith('/confirm')).length,1);console.log('Walwel browser checks passed: five network scopes, Child labels, tokens, exact transfer review, automatic authorization, receive QR, dark/light and mobile. No real request submitted.');
+}finally{await browser.close();}

@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,generateKeyPairSync} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {PGlite} from '@electric-sql/pglite';
+import {createWalwelTransferProof,walwelTransferFeeCeiling} from '../src/infrastructure/security/walwel-transfer-proof.js';
+import {createEvmAuthority} from '../services/evm/authority.mjs';
+import {createTronAuthority} from '../services/tron/authority.mjs';
+import {verifyCapability} from '../services/evm/security.mjs';
+
+for(const [networkId,chainId] of [['bsc-mainnet','56'],['ethereum-mainnet','1'],['polygon-mainnet','137'],['tron-mainnet','tron-mainnet']])test(networkId+': user MFA authorizes only the persisted exact transfer; corporate requests retain manual review',async t=>{
+ let clock=1800000000000,allowed=true;
+ const codec=createWalwelTransferProof({key:Buffer.alloc(32,8),tenantId:'2',now:()=>clock});
+ const intent={userId:randomUUID(),actionId:randomUUID(),authVersion:'1',mfaStep:60000000,networkId,rootId:randomUUID(),accountId:randomUUID(),accountIndex:0,from:'source',to:'recipient',assetId:networkId+':native',amountAtomic:'100',feeLimitAtomic:'10'};
+ intent.idempotencyKey='walwel:'+intent.actionId;
+ const proof=codec.issue(intent),context={id:randomUUID(),operation:'sign',tenantId:'2',networkId,chainId,rootId:intent.rootId,accountId:intent.accountId,accountIndex:0,from:intent.from,to:intent.to,asset:{id:intent.assetId},amountAtomic:'100',idempotencyKey:intent.idempotencyKey,maxFeeAtomic:'10',...(networkId==='tron-mainnet'?{maxFeeSun:'10'}:{}),expiresAt:clock+900000,requester:{kind:'tenant',purpose:'walwel',tenantId:'2',credentialId:'1',scopes:['withdrawals:submit'],walwelProof:proof}};
+ assert.equal(walwelTransferFeeCeiling(proof),'10');assert.equal(codec.verify(proof,context).userId,intent.userId);
+ for(const [field,value] of Object.entries({networkId:'other',chainId:'999',tenantId:'1',rootId:randomUUID(),accountId:randomUUID(),accountIndex:1,from:'other',to:'other',amountAtomic:'101',idempotencyKey:'other',maxFeeAtomic:'11'}))assert.throws(()=>codec.verify(proof,{...context,[field]:value}),{code:'WALWEL_TRANSFER_PROOF_REJECTED'});
+ assert.throws(()=>codec.verify(proof,{...context,asset:{id:'another'}}));
+ assert.throws(()=>codec.verify(proof.slice(0,-1)+'!',context));
+ const family=networkId==='tron-mainnet'?'tron':'evm',pg=new PGlite();t.after(()=>pg.close());
+ await pg.exec(await readFile(new URL('../services/'+family+'/sql/authority.sql',import.meta.url),'utf8'));
+ await pg.query('INSERT INTO '+family+'_authority_instance(network_id,chain_id) VALUES($1,$2)',[networkId,chainId]);
+ const db={query:(...args)=>pg.query(...args),connect:async()=>({query:(...args)=>pg.query(...args),release(){}})};
+ let saved=context;const business={query:async()=>({rows:[{signing_context:saved,status:'awaiting_authority'}]})};
+ const keys=generateKeyPairSync('ed25519'),factory=family==='tron'?createTronAuthority:createEvmAuthority;
+ const authority=factory({db,business,networkId,privateKey:keys.privateKey,rpc:{verifyNetworkIdentity:async()=>true},authorizeSetup:async()=>allowed,walwelTransferCodec:codec,now:()=>clock});
+ await authority.enqueue(context);allowed=false;await assert.rejects(authority.grant(context),{code:'REQUESTER_AUTHORIZATION_REVOKED'});allowed=true;
+ saved={...context,amountAtomic:'102'};await assert.rejects(authority.grant(context),{code:'WALWEL_TRANSFER_PROOF_REJECTED'});saved=context;
+ const grant=await authority.grant(context);assert.equal(grant.status,'approved');assert.equal(grant.walwelAuthorized,true);assert.equal(verifyCapability(keys.publicKey,grant.capability,context,clock).tenantId,'2');
+ clock+=91000;assert.throws(()=>codec.verify(proof,context));assert.equal((await authority.grant(context)).status,'approved','already audited intent may resume after short proof expiry');
+ const audit=(await pg.query('SELECT action,reviewer FROM '+family+'_authority_audit')).rows;assert.equal(audit.length,1);assert.equal(audit[0].action,'walwel_user_mfa');
+ const corporate={...context,id:randomUUID(),tenantId:'1',requester:{kind:'tenant',tenantId:'1',credentialId:'2',scopes:['withdrawals:submit']}};await authority.enqueue(corporate);assert.equal((await authority.grant(corporate)).status,'pending');
+ const expired={...context,id:randomUUID()};await authority.enqueue(expired);await assert.rejects(authority.grant(expired),{code:'WALWEL_TRANSFER_PROOF_REJECTED'});
+ const unsigned={...context,id:randomUUID(),requester:{...context.requester,walwelProof:null}};await authority.enqueue(unsigned);await assert.rejects(authority.grant(unsigned),{code:'WALWEL_TRANSFER_PROOF_REJECTED'});
+});

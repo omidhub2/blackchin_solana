@@ -1,3 +1,4 @@
+import {createWalwelTransferProof} from '../../src/infrastructure/security/walwel-transfer-proof.js';
 import { createTronAuthority } from './authority.mjs';
 import { createNetworkPolicy } from './network-policy.mjs';
 import { createTronSettings } from './settings.mjs';
@@ -19,7 +20,8 @@ export async function loadTronReview(path) {
       const authorizeCall=config.autoTenantSetup===true?privateClient({networkId:config.networkId,key:secret(config.authorizationKeyFile),audience:'authorization',url:'http://127.0.0.1:3000/'}):null;
       const authorizeSetup=authorizeCall?async context=>(await authorizeCall('/api/v1/internal/tron/'+config.networkId+'/authorize',{requester:context.requester,tenantId:context.tenantId,operation:context.operation})).allowed===true:null;
       const verifySetup=authorizeCall?createWalletSetupProof(secret(config.setupProofKeyFile)).verify:null;
-      const authority=createTronAuthority({db,networkId:config.networkId,privateKey:secret(config.privateKeyFile),rpc,business,authorizeSetup,verifySetup});
+      const walwelTransferCodec=config.walwelTransferTenantId&&config.walwelTransferProofKeyFile?createWalwelTransferProof({key:Buffer.from(secret(config.walwelTransferProofKeyFile),'hex'),tenantId:String(config.walwelTransferTenantId)}):null;
+      const authority=createTronAuthority({db,networkId:config.networkId,privateKey:secret(config.privateKeyFile),rpc,business,authorizeSetup,verifySetup,walwelTransferCodec});
       const settings=createTronSettings({db:business,networkId:config.networkId,rpc,networkPolicy:config.policyMode==='network-usd'?createNetworkPolicy({db:business,networkId:config.networkId}):null});
       const internal=createPrivateServer({db,networkId:config.networkId,key:secret(config.transportKeyFile),audience:'authority',methods:{
         '/enqueue':body=>authority.enqueue(body.context),'/grant':body=>authority.grant(body.context),'/health':()=>authority.health()

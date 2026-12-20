@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {generateKeyPairSync,randomUUID} from 'node:crypto';
+import {PGlite} from '@electric-sql/pglite';
+import {Wallet,Transaction} from 'ethers';
+import {createEvmEngine,createEvmWorker} from '../engine.mjs';
+import {createEvmAuthority} from '../authority.mjs';
+import {verifyCapability} from '../security.mjs';
+import {createWalwelTransferProof} from '../../../src/infrastructure/security/walwel-transfer-proof.js';
+
+test('Walwel customer proof continues through private approval, signing and receipt without destination/admin enrollment',async t=>{
+ const make=async kind=>{const pg=new PGlite();t.after(()=>pg.close());await pg.exec(await readFile(new URL('../sql/'+kind+'.sql',import.meta.url),'utf8'));const query=(sql,args)=>/SELECT pg_(advisory|try_advisory)/.test(sql)?Promise.resolve({rows:sql.includes('try_')?[{locked:true}]:[]}):/SELECT pg_advisory_unlock/.test(sql)?Promise.resolve({rows:[]}):pg.query(sql,args);return {query,connect:async()=>({query,release(){}})};};
+ const db=await make('business'),privateDb=await make('authority'),networkId='bsc-mainnet',chainId='56',genesis='0x'+'a'.repeat(64),native=networkId+':native',rootId=randomUUID(),accountId=randomUUID(),wallet=Wallet.createRandom(),to=Wallet.createRandom().address.toLowerCase();
+ await db.query('INSERT INTO evm_instance(network_id,chain_id,genesis_hash) VALUES($1,$2,$3)',[networkId,chainId,genesis]);
+ await privateDb.query('INSERT INTO evm_authority_instance(network_id,chain_id) VALUES($1,$2)',[networkId,chainId]);
+ await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,enabled) VALUES($1,$2,'native','BNB',18,true)",[networkId,native]);
+ await db.query("INSERT INTO evm_roots(network_id,tenant_id,id,label,status) VALUES($1,'2',$2,'Customer','active')",[networkId,rootId]);
+ await db.query("INSERT INTO evm_accounts(network_id,tenant_id,id,root_id,account_index,address) VALUES($1,'2',$2,$3,0,$4)",[networkId,accountId,rootId,wallet.address.toLowerCase()]);
+ await db.query("INSERT INTO evm_policies(network_id,tenant_id,asset_id,enabled,frozen,max_amount,daily_limit,max_fee) VALUES($1,'2',$2,true,false,1000000000000000000,3000000000000000000,1000000000000000)",[networkId,native]);
+ let final=false,broadcasts=0;
+ const rpc={verifyNetworkIdentity:async()=>true,estimate:async({amountAtomic})=>{const tx=Transaction.from({to,value:BigInt(amountAtomic),chainId:56n,nonce:0,gasLimit:21000n,gasPrice:1000000000n,type:0});return {unsigned:tx.unsignedSerialized,unsignedHash:tx.unsignedHash,nonce:0,maxFeeAtomic:'21000000000000'};},receipt:async hash=>final?{transactionHash:hash,blockNumber:'0x10',blockHash:genesis,status:'0x1',gasUsed:'0x5208',effectiveGasPrice:'0x3b9aca00'}:null,finalizedHeight:async()=>100n,call:async()=>({hash:genesis}),broadcast:async raw=>{broadcasts++;assert.equal((await db.query('SELECT signed_tx FROM evm_withdrawals')).rows[0].signed_tx,raw);return Transaction.from(raw).hash;}};
+ const codec=createWalwelTransferProof({key:Buffer.alloc(32,9),tenantId:'2'}),keys=generateKeyPairSync('ed25519'),authority=createEvmAuthority({db:privateDb,business:db,networkId,privateKey:keys.privateKey,rpc,authorizeSetup:async()=>true,walwelTransferCodec:codec});
+ const saved=new Map(),signer={lookup:async ctx=>saved.has(ctx.id)?{status:'completed',result:saved.get(ctx.id)}:{status:'not_found'},execute:async(ctx,cap)=>{verifyCapability(keys.publicKey,cap,ctx);assert.equal(ctx.maxFeeAtomic,'21000000000000');const raw=await wallet.signTransaction(Transaction.from(ctx.unsigned).toJSON());const result={signedTransaction:raw,hash:Transaction.from(raw).hash};saved.set(ctx.id,result);return result;}};
+ const engine=createEvmEngine({db,networkId,rpc,executionEnabled:true}),worker=createEvmWorker({db,engine,signer,authority,authorize:async()=>true}),actionId=randomUUID(),key='walwel:'+actionId;
+ const intent={networkId,userId:randomUUID(),actionId,authVersion:'1',mfaStep:60000000,rootId,accountId,accountIndex:0,from:wallet.address.toLowerCase(),to,assetId:native,amountAtomic:'1000000000000000',feeLimitAtomic:'21000000000000',idempotencyKey:key};
+ const actor={kind:'tenant',purpose:'walwel',tenantId:'2',credentialId:'1',scopes:['withdrawals:submit'],walwelProof:codec.issue(intent)},input={accountId,assetId:native,to,amount:'0.001'};
+ await assert.rejects(engine.submit('2',key,input,{...actor,walwelProof:codec.issue({...intent,feeLimitAtomic:'1'})}),{code:'WALWEL_FEE_REVIEW_REQUIRED'});
+ const response=await engine.submit('2',key,input,actor);assert.equal(response.status,'awaiting_authority');assert.equal(response.requiresAuthorityApproval,false);await worker.withdrawals();assert.equal(broadcasts,1);assert.equal(saved.size,1);
+ assert.equal((await engine.submit('2',key,input,actor)).replayed,true);final=true;await worker.withdrawals();assert.equal((await engine.withdrawal('2',key)).status,'completed');assert.equal(broadcasts,1);assert.ok((await db.query('SELECT released_at FROM evm_nonce_reservations')).rows[0].released_at);
+ assert.equal((await privateDb.query('SELECT action FROM evm_authority_audit')).rows[0].action,'walwel_user_mfa');
+});

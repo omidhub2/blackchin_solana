@@ -1,3 +1,4 @@
+import {walwelTransferFeeCeiling} from '../../src/infrastructure/security/walwel-transfer-proof.js';
 import { amount, address, assetId, digest, fail, formatAtomic, id, network, parseAtomic, randomUUID, assertSignedIntent } from './domain.mjs';
 import {scannerReadiness} from './scanner-health.mjs';
 
@@ -114,7 +115,7 @@ export function createTronEngine({ db, networkId, rpc, executionEnabled = false,
         if (!policy?.enabled || policy.frozen) throw fail('WITHDRAWALS_FROZEN');
         if (BigInt(atomic) > BigInt(policy.max_amount)) throw fail('WITHDRAWAL_LIMIT_EXCEEDED');
         const destination = (await client.query("SELECT address FROM tron_destinations WHERE network_id=$1 AND tenant_id=$2 AND address=$3 AND status='active'", [networkId, tenantId, to])).rows[0];
-        if (!destination) throw fail('DESTINATION_NOT_APPROVED');
+        if (!destination && requester?.purpose!=='walwel') throw fail('DESTINATION_NOT_APPROVED');
         const usage = (await client.query(QUOTA_SQL, [networkId, tenantId, selected.id])).rows[0];
         if (BigInt(usage.used) + BigInt(atomic) > BigInt(policy.daily_limit)) throw fail('DAILY_LIMIT_EXCEEDED');
         }
@@ -122,16 +123,22 @@ export function createTronEngine({ db, networkId, rpc, executionEnabled = false,
         if (pending.length) throw fail('WALLET_WITHDRAWAL_IN_PROGRESS');
         const estimate = await rpc.estimate({ from: owned.address, to, asset: selected, amountAtomic: atomic });
         if (BigInt(estimate.maxFeeAtomic) > BigInt(policy.max_fee)) throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
+        if(requester?.purpose==='walwel') {
+          const ceiling=walwelTransferFeeCeiling(requester.walwelProof);
+          if(BigInt(estimate.maxFeeAtomic)>BigInt(ceiling))throw fail('WALWEL_FEE_REVIEW_REQUIRED');
+          policy={...policy,max_fee:(BigInt(policy.max_fee)<BigInt(ceiling)?String(policy.max_fee):ceiling)};
+        }
         const withdrawalId = randomUUID(), expiresAt = now() + 900000;
         const context = { id: withdrawalId, operation: 'sign', networkId, chainId: config.chainId, tenantId, rootId: owned.root_id,
           accountIndex: Number(owned.account_index), from: owned.address, to, asset: selected, amountAtomic: atomic,
+          ...(requester?.purpose==='walwel'?{accountId:owned.id,idempotencyKey:key}:{}),
           ...(networkPolicy?{usdQuote:policy.usdQuote}:{}), genesisBlockId:config.genesisBlockId,txId:estimate.unsignedHash,transactionExpiresAt:estimate.transactionExpiresAt,energyFeeLimitSun:estimate.energyFeeLimitSun,maxFeeSun:String(policy.max_fee), unsigned: estimate.unsigned, unsignedHash: estimate.unsignedHash, maxFeeAtomic: String(policy.max_fee), requester, expiresAt };
         const row = (await client.query(`INSERT INTO tron_withdrawals(network_id,tenant_id,id,idempotency_key,request_hash,account_id,asset_id,destination,amount_atomic,nonce,unsigned_tx,unsigned_hash,max_fee_atomic,expires_at,signing_context)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb) RETURNING *`, [networkId, tenantId, withdrawalId, key, requestHash, owned.id, selected.id, to, atomic, estimate.nonce, estimate.unsigned, estimate.unsignedHash, policy.max_fee, new Date(expiresAt), JSON.stringify(context)])).rows[0];
         if(networkPolicy)await networkPolicy.record(client,tenantId,withdrawalId,policy.usdQuote);
         await client.query('INSERT INTO tron_nonce_reservations(network_id,tenant_id,account_id,nonce,withdrawal_id) VALUES($1,$2,$3,$4,$5)', [networkId, tenantId, owned.id, estimate.nonce, withdrawalId]);
         await emit(client, networkId, tenantId, 'withdrawal.awaiting_authority', { ...publicWithdrawal(row), context });
-        return { ...publicWithdrawal(row), requiresAuthorityApproval: true };
+        return { ...publicWithdrawal(row), requiresAuthorityApproval: requester?.purpose!=='walwel' };
       });
     },
     async withdrawal(tenantId, key) { const row = (await query('SELECT * FROM tron_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND idempotency_key=$3', [tenant(tenantId), id(key)])).rows[0]; if (!row) throw fail('WITHDRAWAL_NOT_FOUND', 'Withdrawal not found', 404); return publicWithdrawal(row); },

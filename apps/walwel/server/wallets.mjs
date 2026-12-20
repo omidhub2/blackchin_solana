@@ -2,10 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { fail } from './auth.mjs';
 import { solana } from './core.mjs';
 import { assertLegacyNetworkSelection, networkCatalog } from '../../../src/core/networks/catalog.js';
-export function createWalwelWallets({ db, core, auth, proofCodec, tenantId, network, executionEnabled = false }) {
+import { createMultichainWallets } from './multichain.mjs';
+export function createWalwelWallets(options) {
+    const legacy=createLegacyWalwelWallets(options);
+    return options.multiNetworkEnabled?createMultichainWallets({...options,legacy}):legacy;
+}
+function createLegacyWalwelWallets({ db, core, auth, proofCodec, tenantId, network, executionEnabled = false }) {
     const ready = () => { if (!executionEnabled)
         throw fail('Wallet execution is not activated on this server yet.', 'EXECUTION_DISABLED', 503); };
-    async function account(user, id) { const result = await db.query('SELECT a.*,r.core_hd_id,r.label AS root_label FROM walwel_accounts a JOIN walwel_roots r ON r.id=a.root_id WHERE a.id=$1 AND a.user_id=$2', [id, user.id]); if (!result.rows[0])
+    async function account(user, id) { const result = await db.query("SELECT a.*,r.core_hd_id,r.label AS root_label FROM walwel_accounts a JOIN walwel_roots r ON r.id=a.root_id WHERE a.id=$1 AND a.user_id=$2 AND a.chain='solana' AND a.network=$3", [id, user.id,network]); if (!result.rows[0])
         throw fail('Wallet not found.', 'NOT_FOUND', 404); return result.rows[0]; }
     function proof(user, action, context, reference) { return proofCodec.issue({ ...context, tenantId, network }, { userId: user.id, actionId: action.id, reference }); }
     async function freshAction(user, code, kind, request) {
@@ -66,8 +71,8 @@ export function createWalwelWallets({ db, core, auth, proofCodec, tenantId, netw
         networkCatalog() { return networkCatalog(network); },
         assertNetworkSelection(id) { return assertLegacyNetworkSelection(id, network); },
         async overview(user) {
-            const roots = (await db.query('SELECT id,label,chain,network,state,created_at FROM walwel_roots WHERE user_id=$1 ORDER BY created_at', [user.id])).rows;
-            const rows = (await db.query('SELECT a.*,r.label AS root_label FROM walwel_accounts a JOIN walwel_roots r ON r.id=a.root_id WHERE a.user_id=$1 ORDER BY a.created_at', [user.id])).rows;
+            const roots = (await db.query("SELECT id,label,chain,network,state,created_at FROM walwel_roots WHERE user_id=$1 AND chain='solana' AND network=$2 ORDER BY created_at", [user.id,network])).rows;
+            const rows = (await db.query("SELECT a.*,r.label AS root_label FROM walwel_accounts a JOIN walwel_roots r ON r.id=a.root_id WHERE a.user_id=$1 AND a.chain='solana' AND a.network=$2 ORDER BY a.created_at", [user.id,network])).rows;
             const accounts = new Array(rows.length), deadline = Date.now() + 8000;
             let cursor = 0;
             await Promise.all(Array.from({ length: Math.min(4, rows.length) }, async () => {
@@ -93,7 +98,7 @@ export function createWalwelWallets({ db, core, auth, proofCodec, tenantId, netw
         async createRoot(user, { label, totp, kind = 'hd_child' }) {
             if (typeof label !== 'string' || !label.trim() || label.length > 40 || !['hd_child', 'hot'].includes(kind))
                 throw fail('Enter a wallet name of up to 40 characters.');
-            const count = await db.query('SELECT count(*)::int AS n FROM walwel_roots WHERE user_id=$1', [user.id]);
+            const count = await db.query("SELECT count(*)::int AS n FROM walwel_roots WHERE user_id=$1 AND chain='solana' AND network=$2", [user.id,network]);
             if (count.rows[0].n >= 5)
                 throw fail('This account has reached its HD wallet limit.', 'WALLET_LIMIT', 409);
             const action = await freshAction(user, totp, 'create_wallet', { label: label.trim(), kind });
@@ -122,7 +127,7 @@ export function createWalwelWallets({ db, core, auth, proofCodec, tenantId, netw
         async createAccount(user, rootId, { totp, kind = 'hd_child' }) {
             if (!['hd_child', 'hot'].includes(kind))
                 throw fail('Unsupported account kind.');
-            const root = (await db.query("SELECT * FROM walwel_roots WHERE id=$1 AND user_id=$2 AND state='active'", [rootId, user.id])).rows[0];
+            const root = (await db.query("SELECT * FROM walwel_roots WHERE id=$1 AND user_id=$2 AND state='active' AND chain='solana' AND network=$3", [rootId, user.id,network])).rows[0];
             if (!root)
                 throw fail('Active HD wallet not found.', 'NOT_FOUND', 404);
             const hot = await db.query("SELECT id FROM walwel_accounts WHERE root_id=$1 AND user_id=$2 AND kind='hot' AND account_index=0", [rootId, user.id]);

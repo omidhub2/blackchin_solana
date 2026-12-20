@@ -16,7 +16,7 @@ export function registerDashboardEvmRoutes(app,{auth,operator,limiter}) {
   });
 }
 export function registerTenantEvmRoutes(app,{scope,limiter}) {
-  const actor=request=>({kind:'tenant',tenantId:String(request.tenant.id),credentialId:String(request.tenant.credentialId),scopes:[...request.tenant.scopes]});
+  const actor=request=>({kind:'tenant',tenantId:String(request.tenant.id),credentialId:String(request.tenant.credentialId),scopes:[...request.tenant.scopes],...(request.tenant.purpose==='walwel'?{purpose:'walwel',walwelProof:request.headers['x-walwel-proof']??null}: {})});
   const call=(request,operation,input={})=>(request.params.networkId==='tron-mainnet'?tronBridge:evmBridge)(request.params.networkId,actor(request),operation,input);
   const base='/networks/:networkId';
   for(const [path,operation,permission]of [['assets','assets','wallets:read'],['hd-wallets','roots','wallets:read'],['accounts','accounts','wallets:read'],['health','health','wallets:read'],['webhooks','webhooks','webhooks:read']]) {

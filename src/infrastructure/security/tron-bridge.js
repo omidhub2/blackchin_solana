@@ -38,8 +38,8 @@ export function registerTronAuthorization(app) {
     await codec.verify(request.headers['x-tron-proof'],request.method,request.url,request.body,async()=>{});
     const {requester,tenantId,operation}=request.body??{},db=app.services?.deps?.db;
     if(!db||!requester||!['create','derive','sign'].includes(operation))return {allowed:false};
-    const tenant=(await db.query("SELECT id FROM tenants WHERE id=$1 AND status='active'",[tenantId])).rows;
-    if(!tenant.length)return {allowed:false};
+    const tenant=(await db.query("SELECT id,metadata FROM tenants WHERE id=$1 AND status='active'",[tenantId])).rows;
+    if(!tenant.length||(requester.purpose==='walwel'&&tenant[0].metadata?.application!=='walwel'))return {allowed:false};
     if(requester.kind==='tenant') {
       if(String(requester.tenantId)!==String(tenantId))return {allowed:false};
       const row=(await db.query("SELECT id FROM tenant_api_credentials WHERE id=$1 AND tenant_id=$2 AND status='active' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) AND $3=ANY(scopes)",[requester.credentialId,tenantId,operation==='sign'?'withdrawals:submit':'wallets:write'])).rows;

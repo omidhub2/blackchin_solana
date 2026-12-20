@@ -1,13 +1,14 @@
+import {authorizeWalwelTransfer} from '../../src/infrastructure/security/walwel-transfer-proof.js';
 import { digest, fail, network } from './domain.mjs';
 import { issueCapability } from './security.mjs';
 
-export function createTronAuthority({ db, networkId, privateKey, rpc, business = null, authorizeSetup = null, verifySetup = null, now = () => Date.now() }) {
+export function createTronAuthority({ db, networkId, privateKey, rpc, business = null, authorizeSetup = null, verifySetup = null, walwelTransferCodec = null, now = () => Date.now() }) {
   const config = network(networkId);
   return {
     async health() {
       const rows = (await db.query('SELECT network_id,chain_id FROM tron_authority_instance')).rows;
       if (rows.length !== 1 || rows[0].network_id !== networkId || rows[0].chain_id !== config.chainId) throw fail('AUTHORITY_DATABASE_MISMATCH');
-      return { ready: true };
+      return { ready: true, walwelUserMfa:!!walwelTransferCodec };
     },
     async enqueue(context) {
       if (context.networkId !== networkId || context.chainId !== config.chainId || !Number.isSafeInteger(context.expiresAt) ||
@@ -38,6 +39,8 @@ export function createTronAuthority({ db, networkId, privateKey, rpc, business =
       } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
     },
     async grant(context) {
+      const walwelTransfer=context.operation==='sign'&&context.requester?.purpose==='walwel';
+      if(walwelTransfer)await authorizeWalwelTransfer({db,business,context,codec:walwelTransferCodec,authorize:authorizeSetup,prefix:'tron',now});
       // Automatic authorization is restricted to persisted tenant wallet setup.
       // Transfers and dashboard requests retain independent human approval.
       if (business && authorizeSetup && verifySetup && context.setupProof && ['create','derive'].includes(context.operation) && context.requester?.kind === 'tenant') {
@@ -66,7 +69,7 @@ export function createTronAuthority({ db, networkId, privateKey, rpc, business =
       if (row.status !== 'approved' || new Date(row.expires_at).getTime() <= now()) return { status: row.status === 'rejected' ? 'rejected' : 'pending' };
       await rpc.verifyNetworkIdentity();
       const expiresAt = Math.min(now() + 60000, new Date(row.expires_at).getTime());
-      return { status: 'approved', capability: issueCapability(privateKey, context, expiresAt, now()) };
+      return { status: 'approved', ...(walwelTransfer?{walwelAuthorized:true}:{}), capability: issueCapability(privateKey, context, expiresAt, now()) };
     }
   };
 }
