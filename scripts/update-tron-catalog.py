@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Update only TRON API/worker readiness and the pinned TRC20 catalog."""
 import argparse
+from datetime import datetime
 import fcntl
 import hashlib
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
 import tempfile
 import time
@@ -17,6 +19,7 @@ HERE=Path(__file__).resolve().parent
 BASE=Path('/etc/blackchin-tron')
 API='blackchin-tron-api.service'
 WORKER='blackchin-tron-worker.service'
+PRIVATE='blackchin-dashboard-authority-review.service'
 UNITS=(API,WORKER)
 OTHER_UNITS=('blackchin-api.service','blackchin-web.service','blackchin-dashboard-authority-review.service',
              'blackchin-tron-signer.service','blackchin-tron-mainnet-vault-agent.service',
@@ -107,6 +110,23 @@ def verify_runtime(old,new):
         if path.read_bytes()!=(new/'services/tron/sql'/path.name).read_bytes():raise RuntimeError('Existing TRON migration changed.')
 
 
+def private_runtime(old,runtime,commit,helpers):
+    # Keep the existing Solana/EVM identity and review implementation byte for
+    # byte; only the two TRON contract-read adapters gain factory support.
+    if old.parent!=Path('/opt/blackchin-production/releases') or old.is_symlink() or old.stat().st_uid!=0 or old.stat().st_mode&0o022:raise RuntimeError('Unexpected private review runtime.')
+    verify_runtime(old,runtime)
+    target=old.parent/(commit+'-tron-catalog-private')
+    if target.exists() or target.is_symlink():raise RuntimeError('Existing private catalog runtime preserved.')
+    with tempfile.TemporaryDirectory(prefix='.tron-catalog-private-',dir=old.parent) as folder:
+        stage=Path(folder)/'release';shutil.copytree(old,stage,copy_function=os.link,symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
+        for name in ('rpc.mjs','execution-rpc.mjs'):
+            path=stage/'services/tron'/name
+            data,metadata=helpers['public_file'](path)
+            helpers['replace'](path,(runtime/'services/tron'/name).read_bytes(),metadata)
+        stage.chmod(0o755);stage.rename(target)
+    return target
+
+
 def health(core):
     code="import{tronBridge}from'"+str(core/'src/infrastructure/security/tron-bridge.js')+"';console.log(JSON.stringify(await tronBridge('tron-mainnet',{kind:'dashboard',role:'admin',userId:'preflight'},'health',{})));"
     result=run('runuser','-u','blackchin','--','env','TRON_BRIDGE_CONFIG_FILE='+str(BASE/'bridge.json'),'/usr/bin/node','--input-type=module','-e',code,text=True,capture_output=True,timeout=40)
@@ -131,10 +151,11 @@ def main(args):
     helpers=runpy.run_path(str(HERE/'deploy-tron-mainnet.py'))
     runtime=helpers['install'](artifact,args.commit,args.sha256)
     for old in set(previous.values()):verify_runtime(old,runtime)
-    drops={unit:Path('/etc/systemd/system')/(unit+'.d/zz-tron-catalog.conf') for unit in UNITS}
+    drops={unit:Path('/etc/systemd/system')/(unit+'.d/zz-tron-catalog.conf') for unit in (*UNITS,PRIVATE)}
     if any(path.exists() or path.is_symlink() for path in drops.values()):raise RuntimeError('Existing TRON catalog override preserved; inspect before upgrading.')
     print('Verifying 20 TRC20 contracts against TRON Mainnet before any service or catalog change.',flush=True)
     checked=node(runtime,'probe');schema=migration_metadata()
+    private=private_runtime(others[PRIVATE],runtime,args.commit,helpers)
     backup_root=Path('/var/backups/blackchin');backup_root.mkdir(mode=0o700,parents=True,exist_ok=True)
     if backup_root.is_symlink() or backup_root.stat().st_uid!=0:raise RuntimeError('Unsafe backup root.')
     backup=Path(tempfile.mkdtemp(prefix='tron-catalog-',dir=backup_root));backup.chmod(0o700)
@@ -143,21 +164,22 @@ def main(args):
         run('systemctl','stop',WORKER,timeout=60)
         configured=node(runtime,'configure',verified=checked['verified']);snapshot=configured['snapshot']
         helpers['save'](backup/'catalog-snapshot.json',json.dumps({'verified':checked['verified'],'snapshot':snapshot})+'\n',mode=0o600)
-        for path in drops.values():helpers['save'](path,'[Service]\nWorkingDirectory='+str(runtime)+'\n',mode=0o644)
-        run('systemctl','daemon-reload');run('systemctl','restart',*UNITS,timeout=60)
+        for unit,path in drops.items():helpers['save'](path,'[Service]\nWorkingDirectory='+str(private if unit==PRIVATE else runtime)+'\n',mode=0o644)
+        restart_at=time.time()-1
+        run('systemctl','daemon-reload');run('systemctl','restart',*UNITS,PRIVATE,timeout=60)
         if any(cwd(unit)!=runtime for unit in UNITS):raise RuntimeError('TRON runtime overrides did not apply.')
         deadline=time.monotonic()+600
         while time.monotonic()<deadline:
             try:
                 result=health(others['blackchin-api.service'])
-                if result.get('executionReady') is True and result.get('scannerStatus') in ('caught_up','caught_up_verified') and all(row['status']=='ok' for row in result['workers']):break
+                if result.get('executionReady') is True and result.get('scannerStatus') in ('caught_up','caught_up_verified') and all(row['status']=='ok' and datetime.fromisoformat(row['last_success'].replace('Z','+00:00')).timestamp()>=restart_at for row in result['workers']):break
                 print('Waiting for TRON readiness: '+str(result.get('scannerStatus'))+', lag='+str(result.get('scannerLagBlocks')),flush=True)
             except Exception:print('Waiting for authenticated TRON readiness.',flush=True)
             time.sleep(3)
         else:raise RuntimeError('TRON readiness deadline exceeded.')
         actual=node(runtime,'state')
         if migration_metadata()!=schema or any(not any(asset['id']==token['id'] for asset in actual['assets']) for token in checked['verified']):raise RuntimeError('TRON catalog or migration verification failed.')
-        if any(cwd(unit)!=old for unit,old in others.items()):raise RuntimeError('An unrelated runtime changed during TRON update.')
+        if cwd(PRIVATE)!=private or any(cwd(unit)!=old for unit,old in others.items() if unit!=PRIVATE):raise RuntimeError('An unrelated runtime changed during TRON update.')
         helpers['wait_http_ready']('http://127.0.0.1:3000/health/ready',require_ready=True)
         helpers['wait_http_ready']('https://91.239.211.189/login')
     except BaseException:
@@ -166,10 +188,10 @@ def main(args):
             try:node(runtime,'restore',verified=checked['verified'],snapshot=snapshot)
             except Exception:print('Catalog restoration requires inspection of the private snapshot: '+str(backup),flush=True)
         for path in drops.values():path.unlink(missing_ok=True)
-        subprocess.run(['systemctl','daemon-reload'],cwd='/');subprocess.run(['systemctl','restart',*UNITS],cwd='/',timeout=60)
+        subprocess.run(['systemctl','daemon-reload'],cwd='/');subprocess.run(['systemctl','restart',*UNITS,PRIVATE],cwd='/',timeout=60)
         print('Previous TRON runtime restored. Keys, policies and transaction evidence preserved. Snapshot: '+str(backup),flush=True)
         raise
-    helpers['save'](BASE/'catalog-deployment.json',json.dumps({'commit':args.commit,'runtime':str(runtime),'snapshot':str(backup),'tokens':20})+'\n',mode=0o600)
+    helpers['save'](BASE/'catalog-deployment.json',json.dumps({'commit':args.commit,'runtime':str(runtime),'privateRuntime':str(private),'snapshot':str(backup),'tokens':20})+'\n',mode=0o600)
     print('TRON verified: 20 TRC20 contracts plus native TRX are registered. Existing operator disable decisions were preserved.')
     print('Canonical scanner readiness verified; cached head disagreement requires a matching fresh solidity anchor. No cursor reset or history skipped.')
     print('Refresh TRON > Network. Other networks, custody keys, withdrawal policies and migration history were preserved. No payment submitted.')
