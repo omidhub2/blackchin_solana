@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+from polygon_activation_checks import bridge_probe_code, validate_cursor, readiness_status
 
 NETWORK='polygon-mainnet'
 DB='blackchin_evm_polygon_mainnet'
@@ -50,7 +51,7 @@ def probe(runtime,audience=None,folder=FOLDER):
     if audience:
         code="import{readFileSync}from'node:fs';import{privateClient}from'"+str(runtime/'services/evm/transport.mjs')+"';const c=JSON.parse(readFileSync(process.env.EVM_CONFIG_FILE));const f=privateClient({networkId:c.networkId,key:readFileSync(c."+audience+"KeyFile,'utf8').trim(),audience:'"+audience+"',url:c."+audience+"Url});console.log(JSON.stringify(await f('/health')));"
     else:
-        code="import{evmBridge}from'"+str(runtime/'src/infrastructure/security/evm-bridge.js')+"';console.log(JSON.stringify(await evmBridge('polygon-mainnet',{kind:'dashboard',role:'admin',userId:'preflight'},'health',{})));"
+        code=bridge_probe_code(cwd(CORE))
     user='evm_'+folder.name+'_worker' if audience else 'blackchin'
     return node(runtime,code,user=user,folder=folder)
 
@@ -116,7 +117,7 @@ def activate(args):
     for config,kind in ((api,'api'),(worker,'worker')):
         if config['networkId']!=NETWORK or config.get('withdrawalsEnabled') is not False or config['rpcUrl']!=RPC or config['genesisHash']!=GENESIS or config['database']!={'host':'/var/run/postgresql','database':DB,'user':'evm_polygon_mainnet_'+kind}:raise RuntimeError('Unexpected staged Polygon configuration.')
     if api['executionEnabled'] is not False:raise RuntimeError('Expected execution-disabled staged API.')
-    tables=('evm_roots','evm_accounts','evm_operations','evm_withdrawals','evm_chain_events','evm_scanner_cursor')
+    tables=('evm_roots','evm_accounts','evm_operations','evm_withdrawals','evm_chain_events')
     if sql('SELECT '+'+'.join('(SELECT count(*) FROM '+table+')' for table in tables))!='0':raise RuntimeError('Initial activation requires empty Polygon wallet/evidence tables. Data preserved.')
     if sql("SELECT network_id||':'||chain_id||':'||genesis_hash FROM evm_instance;")!=NETWORK+':137:'+GENESIS:raise RuntimeError('Polygon database identity mismatch.')
     for unit in UNITS:
@@ -142,6 +143,16 @@ def activate(args):
     print('Verifying Polygon Mainnet contracts, metadata, finalized logs and gas RPC before activation.',flush=True)
     verified=node(runtime,verification)
     print('Polygon: 20 ERC20 contracts and canonical log support verified.',flush=True)
+    cursor_text=sql('SELECT row_to_json(c)::text FROM (SELECT network_id,height::text AS height,block_hash,status FROM evm_scanner_cursor) c;')
+    if cursor_text:
+        prepared=json.loads(protected(FOLDER.parent/'polygon-mainnet-preparation.json')[0])
+        if prepared.get('commit')!=args.commit or prepared.get('phase')!='signer':raise RuntimeError('Only the same stopped deployment can resume an existing scanner cursor.')
+        cursor=json.loads(cursor_text)
+        if cursor.get('network_id')!=NETWORK or not re.fullmatch('0|[1-9][0-9]*',str(cursor.get('height',''))):raise RuntimeError('Unexpected scanner identity; cursor preserved.')
+        tag=hex(int(cursor['height']))
+        anchor_code="import{readFileSync}from'node:fs';import{rpcFor}from'"+str(runtime/'services/evm/config.mjs')+"';const r=rpcFor(JSON.parse(readFileSync(process.env.EVM_CONFIG_FILE)));await r.verifyNetworkIdentity();console.log(JSON.stringify(await r.call('eth_getBlockByNumber',["+json.dumps(tag)+",false])));"
+        validate_cursor(cursor,node(runtime,anchor_code),verified['height'])
+        print('Existing scanner cursor verified against finalized Polygon history. Resuming without resetting or skipping blocks.',flush=True)
     signer=probe(runtime,'signer')
     if signer.get('ready') is not True or signer.get('networkId')!=NETWORK:raise RuntimeError('Existing Polygon signer unavailable.')
     existing_ready=[]
@@ -214,9 +225,15 @@ def activate(args):
             if attempt%5==0:print('Waiting for authenticated Polygon custody, scanner and execution readiness.',flush=True)
             try:
                 health=probe(runtime)
-                workers={row['name']:row['status'] for row in health.get('workers',[])}
-                if health.get('networkId')==NETWORK and health.get('chainId')=='137' and health.get('policyMode')=='network-usd' and health.get('executionReady') is True and health.get('withdrawalsEnabled') is True and all(workers.get(name)=='ok' for name in ('custody','scanner','withdrawals','webhooks')) and probe(runtime,'authority').get('ready') is True:break
-            except Exception:pass
+                authority=None
+                if health.get('ready') is True:
+                    try:authority=probe(runtime,'authority')
+                    except (subprocess.CalledProcessError,subprocess.TimeoutExpired):authority={}
+                ready,diagnostic=readiness_status(health,authority)
+                if ready:break
+                if attempt%5==0:print(json.dumps(diagnostic),flush=True)
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+                if attempt%5==0:print('Readiness subprocess failed; no private process output printed.',flush=True)
             time.sleep(2)
         else:raise RuntimeError('Polygon API/worker/Authority readiness failed.')
         for unit,expected in [*zip(UNITS,(runtime,runtime)),(PRIVATE,target),(CORE,core_target)]:

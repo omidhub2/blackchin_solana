@@ -68,6 +68,14 @@ After activation, select **Polygon** in the top network selector. Configure the
 tenant's USD policy and approved destinations in **Security**, using the existing
 second administrator. Create a fresh Polygon HD root/Child before receiving.
 
+If the initial `917ffc7` activation rolled back despite healthy workers, update
+the deployment scripts and run `sudo python3 scripts/resume-polygon-mainnet.py
+--activate`. This fixes the readiness probe's core-module path and reuses the
+original artifacts and completed signer preparation; it never provisions keys
+or requests a Vault token. Any existing scanner cursor must match its exact
+canonical finalized block. The cursor is retained, and scanning continues from
+the next block. Wallet/transaction evidence prevents this empty-network resume.
+
 Tenant requests use the established interface:
 
 ```text

@@ -68,12 +68,16 @@ def main(args):
         state = {**identity, 'phase': 'new'}
     if (BASE / 'activated.json').exists():
         raise RuntimeError('Polygon already activated. This command never reprovisions or replaces an active network.')
+    if getattr(args, 'resume_only', False) and state.get('phase') != 'signer':
+        raise RuntimeError('Resume requires completed signer preparation; no provisioning is allowed.')
     # Verify live public source before creating keys or stopping any service.
     for unit, names in ((activation['PRIVATE'], tuple('services/evm/' + name for name in activation['FILES'])),
                         (activation['CORE'], activation['CORE_FILES'])):
         activation['check_previous'](activation['cwd'](unit), names)
     runtime = Path('/opt/blackchin-evm/releases') / args.commit
     if not runtime.exists():
+        if getattr(args, 'resume_only', False):
+            raise RuntimeError('Prepared runtime missing. Resume never installs or reprovisions custody.')
         runtime = helpers['install'](artifacts[0], args.commit, args.runtime_sha)
     elif runtime.is_symlink() or runtime.stat().st_uid != 0 or runtime.stat().st_mode & 0o022 or (runtime / 'DEPLOYED_COMMIT').read_text().strip() != args.commit:
         raise RuntimeError('Unexpected installed runtime.')
