@@ -155,7 +155,7 @@ function Topbar({ onOpenMenu, user, onLogout, onNetworkChange }: {
   return (
     <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#1f2125]">
       <div className="flex min-h-16 flex-wrap items-center justify-between gap-3 px-4 py-2 md:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 self-start items-center gap-3">
           <button type="button" onClick={onOpenMenu} className="btn-ghost !h-11 !w-11 shrink-0 !p-3 lg:hidden" aria-label="Menu">
             <Menu size={18} />
           </button>
