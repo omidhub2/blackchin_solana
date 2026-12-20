@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import urllib.error
 
 NETWORK='tron-mainnet'
 GENESIS='00000000000000001ebf88508a03865c71d452e25f4d51194196a1d22b6653dc'
@@ -137,6 +138,61 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 [Install]
 WantedBy=multi-user.target
 '''
+
+def wait_http_ready(url,require_ready=False,timeout=180):
+ deadline=time.monotonic()+timeout
+ last='not reachable'
+ while time.monotonic()<deadline:
+  try:
+   with urllib.request.urlopen(url,timeout=10) as response:
+    if response.status==200 and (not require_ready or json.load(response).get('ready') is True):return
+    last='not ready'
+  except urllib.error.HTTPError as error:
+   if error.code not in (429,500,502,503,504):raise RuntimeError('Readiness returned HTTP '+str(error.code)) from None
+   last='HTTP '+str(error.code)
+  except (urllib.error.URLError,TimeoutError,ConnectionError):last='not reachable'
+  print('Waiting for '+('core readiness' if require_ready else 'HTTPS dashboard')+' ('+last+').',flush=True)
+  time.sleep(3)
+ raise RuntimeError('Readiness deadline exceeded: '+last)
+
+def resume_prepared(args,artifact,ui):
+ # Resume only the completed preparation left by activation rollback. Never
+ # provision databases, rotate keys, seed assets or advance scanner evidence.
+ if BASE.is_symlink() or BASE.stat().st_uid!=0 or BASE.stat().st_mode&0o022:raise RuntimeError('Unsafe TRON configuration directory.')
+ runtime=Path('/opt/blackchin-tron/releases')/args.commit
+ if not runtime.is_dir():raise RuntimeError('Prepared TRON runtime is missing.')
+ runtime=install(artifact,args.commit,args.runtime_sha)
+ for unit in ('blackchin-api','blackchin-web',PRIVATE,'vault','blackchin-tron-mainnet-vault-agent'):
+  run('systemctl','is-active','--quiet',unit)
+ for unit in UNITS:
+  state=run('systemctl','show',unit,'-p','ActiveState','--value',text=True,capture_output=True).stdout.strip()
+  if state not in ('inactive','failed'):raise RuntimeError('Resume requires stopped TRON services.')
+ key=read_trongrid_env(BASE/'trongrid.env')
+ if protected(BASE/'bootstrap-rpc.key')[0].decode().strip()!=key:raise RuntimeError('TronGrid credential mismatch; preserved.')
+ for kind,port in (('api',3400),('worker',3401),('signer',3402)):
+  path=FOLDER/(kind+'.json');config=json.loads(public_file(path)[0])
+  expected={'host':'/var/run/postgresql','database':'blackchin_tron_mainnet'+('_signer' if kind=='signer' else ''),'user':'tron_mainnet_'+kind}
+  if config.get('networkId')!=NETWORK or config.get('genesisHash')!=GENESIS or config.get('port')!=port or config.get('database')!=expected:raise RuntimeError('Unexpected prepared TRON configuration: '+kind)
+  if kind!='signer' and protected(FOLDER/kind/'rpc.key')[0].decode().strip()!=key:raise RuntimeError('Prepared RPC credential mismatch; preserved.')
+  unit=Path('/etc/systemd/system')/('blackchin-tron-'+kind+'.service')
+  if public_file(unit)[0].decode()!=service(runtime,kind):raise RuntimeError('Unexpected prepared TRON unit: '+kind)
+ key=None
+ registry=json.loads(protected(BRIDGE)[0]).get('networks',[])
+ reviews=json.loads(protected(REVIEW)[0]).get('networks',[])
+ if len(registry)!=1 or registry[0].get('networkId')!=NETWORK or registry[0].get('url')!='http://127.0.0.1:3400/' or len(reviews)!=1 or reviews[0].get('networkId')!=NETWORK or reviews[0].get('port')!=3403:raise RuntimeError('Unexpected prepared TRON registries.')
+ for version,name in ((1,'business.sql'),(2,'002_network_usd_policy.sql')):
+  if sql('SELECT checksum FROM tron_schema_migrations WHERE version='+str(version)+';')!=hashlib.sha256((runtime/'services/tron/sql'/name).read_bytes()).hexdigest():raise RuntimeError('Prepared TRON migration checksum mismatch.')
+ previous_api=cwd('blackchin-api');previous_private=cwd(PRIVATE)
+ verify_existing_sources(previous_api,runtime);verify_existing_sources(previous_private,runtime,private=True)
+ target_api=previous_api.parent/(args.commit+'-tron-api');target_private=previous_private.parent/(args.commit+'-tron-private')
+ for previous,target,files in ((previous_api,target_api,API_FILES),(previous_private,target_private,('scripts/dashboard-authority-review-server.mjs',))):
+  if target.is_symlink() or not target.is_dir() or target.stat().st_uid!=0 or target.stat().st_mode&0o022:raise RuntimeError('Unsafe prepared integration release.')
+  if (target/'package-lock.json').read_bytes()!=(previous/'package-lock.json').read_bytes():raise RuntimeError('Prepared integration dependencies changed.')
+  for name in files:
+   if public_file(target/name)[0]!=(runtime/name).read_bytes():raise RuntimeError('Prepared integration source mismatch: '+name)
+  if (target/'services/tron').is_symlink() or not(target/'services/tron').is_dir():raise RuntimeError('Prepared TRON modules missing.')
+ print('Prepared TRON identities, credentials, migrations and integration verified. Resuming activation without provisioning.',flush=True)
+ activate_prepared(args,runtime,ui,previous_api,previous_private,target_api,target_private)
 def main(args):
  if not args.activate:
   print('Plan: isolated TRON databases, dedicated Vault identity, TRX/USDT, private second-admin review, USD policy, scanner, webhooks and shared UI. Existing TronGrid API key and a Vault administrator token are entered only on the VPS. No wallet/payment is created.');return
@@ -150,6 +206,7 @@ def main(args):
   with path.open('rb') as stream:
    if hashlib.file_digest(stream,'sha256').hexdigest()!=sha:raise RuntimeError('Artifact checksum mismatch.')
  if (BASE/'deployment.json').exists():raise RuntimeError('TRON has already been deployed. Existing identities are preserved; use a reviewed upgrade path.')
+ if args.resume:return resume_prepared(args,artifact,ui)
  for path in (BRIDGE,REVIEW,FOLDER/'api.json',FOLDER/'worker.json',FOLDER/'signer.json',*[Path('/etc/systemd/system')/u for u in UNITS]):
   if path.exists() or path.is_symlink():raise RuntimeError('Existing TRON configuration preserved: '+str(path))
  for unit in ('blackchin-api','blackchin-web',PRIVATE,'vault'):run('systemctl','is-active','--quiet',unit)
@@ -221,30 +278,38 @@ def main(args):
  verify_existing_sources(previous_api,runtime);verify_existing_sources(previous_private,runtime,private=True)
  target_api=previous_api.parent/(args.commit+'-tron-api');target_private=previous_private.parent/(args.commit+'-tron-private')
  clone(previous_api,target_api,runtime,API_FILES);clone(previous_private,target_private,runtime,('scripts/dashboard-authority-review-server.mjs',))
+ activate_prepared(args,runtime,ui,previous_api,previous_private,target_api,target_private)
+
+def activate_prepared(args,runtime,ui,previous_api,previous_private,target_api,target_private):
  drops=[Path('/etc/systemd/system/blackchin-api.service.d/99-tron.conf'),Path('/etc/systemd/system')/(PRIVATE+'.d/99-tron.conf')]
  if any(path.exists() for path in drops):raise RuntimeError('Existing TRON integration override preserved.')
  nginx=public_file(SITE);needle=b'    location ^~ /api/v1/ {'
  if nginx[0].count(needle)!=1 or b'/api/v1/dashboard/tron-review/' in nginx[0]:raise RuntimeError('Unexpected nginx routing; preserved.')
  backup=Path('/var/backups/blackchin')/('tron-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime()));backup.mkdir(mode=0o700,parents=True);save(backup/'nginx-site',nginx[0],mode=0o600)
  try:
-  for kind,unit in zip(('api','worker','signer'),UNITS):save(Path('/etc/systemd/system')/unit,service(runtime,kind),mode=0o644)
+  for kind,unit in zip(('api','worker','signer'),UNITS):
+   path=Path('/etc/systemd/system')/unit;content=service(runtime,kind)
+   if path.exists() or path.is_symlink():
+    if public_file(path)[0].decode()!=content:raise RuntimeError('Existing TRON service differs; preserved.')
+   else:save(path,content,mode=0o644)
   save(drops[0],'[Service]\nWorkingDirectory='+str(target_api)+'\nEnvironment=TRON_BRIDGE_CONFIG_FILE='+str(BRIDGE)+'\n',mode=0o644)
   save(drops[1],'[Service]\nWorkingDirectory='+str(target_private)+'\nEnvironment=TRON_REVIEW_CONFIG_FILE='+str(REVIEW)+'\n',mode=0o644)
   snippet=b'    location ^~ /api/v1/dashboard/tron-review/ {\n        proxy_pass http://127.0.0.1:3002;\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Forwarded-Proto https;\n        proxy_set_header X-Forwarded-For $remote_addr;\n        proxy_set_header Connection "";\n        proxy_cache off;\n    }\n'
   replace(SITE,nginx[0].replace(needle,snippet+needle),nginx[1]);run('nginx','-t');run('systemctl','daemon-reload');run('systemctl','restart','blackchin-api',PRIVATE,timeout=60);run('systemctl','start',*UNITS,timeout=60)
   if cwd('blackchin-api')!=target_api or cwd(PRIVATE)!=target_private:raise RuntimeError('TRON integration overrides did not apply.')
   probe="import{tronBridge}from'"+str(target_api/'src/infrastructure/security/tron-bridge.js')+"';console.log(JSON.stringify(await tronBridge('tron-mainnet',{kind:'dashboard',role:'admin',userId:'preflight'},'health',{})));"
-  for _ in range(30):
+  deadline=time.monotonic()+600
+  while time.monotonic()<deadline:
    try:
     result=json.loads(run('runuser','-u','blackchin','--','env','TRON_BRIDGE_CONFIG_FILE='+str(BRIDGE),'/usr/bin/node','--input-type=module','-e',probe,capture_output=True,text=True,timeout=45).stdout)
     if result.get('executionReady') is True and result.get('policyMode')=='network-usd' and all(row['status']=='ok' for row in result['workers']):break
    except Exception:pass
-   time.sleep(2)
+   print('Waiting for TRON custody, scanner and execution readiness.',flush=True)
+   time.sleep(3)
   else:raise RuntimeError('TRON services did not become ready.')
   run('systemctl','reload','nginx');run('systemctl','enable',*UNITS)
-  for url in ('http://127.0.0.1:3000/health/ready','https://91.239.211.189/login'):
-   with urllib.request.urlopen(url,timeout=15) as response:
-    if response.status!=200:raise RuntimeError('Existing core readiness failed.')
+  wait_http_ready('http://127.0.0.1:3000/health/ready',require_ready=True)
+  wait_http_ready('https://91.239.211.189/login')
  except BaseException:
   subprocess.run(['systemctl','stop',*UNITS],cwd='/',timeout=60)
   for path in drops:path.unlink(missing_ok=True)
@@ -255,7 +320,7 @@ def main(args):
  print('TRON Mainnet API, private custody/review, scanner, USD policy, webhooks and shared dashboard are active. No HD root or payment created. Configure the tenant policy and approved destinations in TRON Security before sending.')
 
 if __name__=='__main__':
- parser=argparse.ArgumentParser();parser.add_argument('commit');parser.add_argument('runtime_sha');parser.add_argument('ui_sha');parser.add_argument('--activate',action='store_true')
+ parser=argparse.ArgumentParser();parser.add_argument('commit');parser.add_argument('runtime_sha');parser.add_argument('ui_sha');parser.add_argument('--activate',action='store_true');parser.add_argument('--resume',action='store_true')
  try:main(parser.parse_args())
  except subprocess.CalledProcessError:raise SystemExit('TRON deployment stopped by a validation/service check. No secrets printed.') from None
  except Exception as error:raise SystemExit('TRON deployment stopped: '+str(error)) from None
