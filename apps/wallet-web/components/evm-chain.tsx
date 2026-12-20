@@ -18,7 +18,7 @@ export const isEvmChain=(path:string)=>['/deposits','/withdrawals','/independent
 const text=(value:unknown)=>typeof value==='string'||typeof value==='number'?String(value):'';
 const localDate=(date:Date)=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,19);
 const contextOf=(row:EvmRow)=>(row.context&&typeof row.context==='object'?row.context:{}) as EvmRow;
-const explorers:Record<string,string>={'bsc-mainnet':'https://bscscan.com','ethereum-mainnet':'https://etherscan.io'};
+const explorers:Record<string,string>={'polygon-mainnet':'https://polygonscan.com','bsc-mainnet':'https://bscscan.com','ethereum-mainnet':'https://etherscan.io'};
 
 function HashCell({value,networkId}:{value:unknown;networkId:string}) {
   const hash=text(value),url=transactionUrl(networkId,hash);

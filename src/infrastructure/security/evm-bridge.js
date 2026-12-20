@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { createBridgeCodec } from '../../../services/evm/security.mjs';
 import { AppError } from '../../core/errors.js';
 
-const IDS = new Set(['ethereum-mainnet','bsc-mainnet']);
+const IDS = new Set(['ethereum-mainnet','bsc-mainnet','polygon-mainnet']);
 export function evmBridgeCatalog() {
   if (!process.env.EVM_BRIDGE_CONFIG_FILE) return [];
   const stat=statSync(process.env.EVM_BRIDGE_CONFIG_FILE);

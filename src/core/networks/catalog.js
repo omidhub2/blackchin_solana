@@ -12,6 +12,7 @@ export const NETWORKS = freeze([
   { id: 'solana-devnet', name: 'Solana Devnet', family: 'solana', environment: 'testnet', symbol: 'SOL', decimals: 9, legacyNetwork: 'devnet', identity: { genesisHash: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' }, implementation: 'legacy-solana' },
   { id: 'solana-testnet', name: 'Solana Testnet', family: 'solana', environment: 'testnet', symbol: 'SOL', decimals: 9, legacyNetwork: 'testnet', identity: null, implementation: 'legacy-solana' },
   { id: 'bsc-mainnet', name: 'BNB Smart Chain', family: 'evm', environment: 'mainnet', symbol: 'BNB', decimals: 18, identity: { chainId: '56' }, implementation: 'planned' },
+  { id: 'polygon-mainnet', name: 'Polygon', family: 'evm', environment: 'mainnet', symbol: 'POL', decimals: 18, identity: { chainId: '137' }, implementation: 'planned' },
   { id: 'ethereum-mainnet', name: 'Ethereum', family: 'evm', environment: 'mainnet', symbol: 'ETH', decimals: 18, identity: { chainId: '1' }, implementation: 'planned' },
   { id: 'bitcoin-mainnet', name: 'Bitcoin', family: 'bitcoin', environment: 'mainnet', symbol: 'BTC', decimals: 8, identity: null, implementation: 'planned' },
   { id: 'dogecoin-mainnet', name: 'Dogecoin', family: 'dogecoin', environment: 'mainnet', symbol: 'DOGE', decimals: 8, identity: null, implementation: 'planned' },

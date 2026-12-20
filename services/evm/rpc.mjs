@@ -3,15 +3,17 @@ import { keccak256, decodeBytes32String } from 'ethers';
 
 function integer(value) { if (typeof value !== 'string' || !/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value)) throw fail('INVALID_RPC_INTEGER'); return BigInt(value); }
 const hex = value => '0x' + BigInt(value).toString(16);
-export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000 }) {
+export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000, minRequestIntervalMs = 0 }) {
   const config = network(networkId), endpoint = new URL(url);
   const logsEndpoint = tokenLogsUrl ? new URL(tokenLogsUrl) : null;
   if (logsEndpoint && (logsEndpoint.protocol !== 'https:' || logsEndpoint.username || logsEndpoint.password || logsEndpoint.hash)) throw Error('Verified HTTPS token log RPC required');
   if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.hash || !/^0x[0-9a-f]{64}$/i.test(expectedGenesisHash) ||
       !Number.isSafeInteger(confirmations) || confirmations < 1) throw Error('Verified HTTPS EVM RPC configuration required');
-  let sequence = 0;
+  if (!Number.isSafeInteger(minRequestIntervalMs) || minRequestIntervalMs < 0 || minRequestIntervalMs > 5000) throw Error('Invalid RPC request interval');
+  let sequence = 0, nextRequestAt = 0;
   async function request(target, method, params = []) {
     const requestId = ++sequence;
+    if(minRequestIntervalMs){const now=Date.now(),wait=Math.max(0,nextRequestAt-now);nextRequestAt=Math.max(now,nextRequestAt)+minRequestIntervalMs;if(wait)await new Promise(resolve=>setTimeout(resolve,wait));}
     let response, body;
     try { response = await fetchImpl(target, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) }); body = await response.json(); }
@@ -86,7 +88,7 @@ export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash
   async function finalizedHeight() {
     const head = integer(await call('eth_blockNumber'));
     const depth = head >= BigInt(confirmations) ? head - BigInt(confirmations) : 0n;
-    if (config.chainId === '1' || config.chainId === '11155111') {
+    if (config.chainId === '1' || config.chainId === '137') {
       const finalized = await call('eth_getBlockByNumber', ['finalized', false]);
       const height = integer(finalized?.number);
       return height < depth ? height : depth;

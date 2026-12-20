@@ -23,9 +23,10 @@ import Fastify from 'fastify';
 
 const networkId = 'bsc-mainnet', chainId = '56', genesis = '0x' + 'a'.repeat(64);
 
-test('only Ethereum and BSC Mainnet are accepted; retired testnets cannot fall back',()=>{
+test('only supported EVM Mainnets are accepted; retired testnets cannot fall back',()=>{
   assert.equal(network('bsc-mainnet').chainId,'56');
   assert.equal(network('ethereum-mainnet').chainId,'1');
+  assert.equal(network('polygon-mainnet').chainId,'137');
   for(const id of ['bsc-testnet','ethereum-sepolia'])assert.throws(()=>network(id),error=>error.code==='EVM_NETWORK_NOT_SUPPORTED');
 });
 test('receive-only mode rejects withdrawals before any database, signer or network access',async()=>{

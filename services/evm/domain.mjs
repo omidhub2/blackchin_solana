@@ -10,6 +10,7 @@ export const ERC20 = new Interface(['function transfer(address to,uint256 amount
   'function name() view returns (string)', 'function symbol() view returns (string)',
   'event Transfer(address indexed from,address indexed to,uint256 value)']);
 export const EVM_NETWORKS = Object.freeze({ 'ethereum-mainnet': { chainId: '1', symbol: 'ETH', feeMode: 'eip1559' },
+  'polygon-mainnet': { chainId: '137', symbol: 'POL', feeMode: 'eip1559' },
   'bsc-mainnet': { chainId: '56', symbol: 'BNB', feeMode: 'legacy' } });
 export function address(value) {
   try { const result = getAddress(value); if (result === ZeroAddress) throw Error(); return result.toLowerCase(); }

@@ -8,7 +8,7 @@ import {createEvmEngine} from '../engine.mjs';
 const socket=process.env.EVM_POLICY_TEST_SOCKET;
 const selected=process.env.EVM_POLICY_TEST_NETWORK??'bsc-mainnet';
 test('real PostgreSQL serializes simultaneous native/USDT USD reservations and enforces split database grants',{skip:!socket},async()=>{
- if(!['bsc-mainnet','ethereum-mainnet'].includes(selected))throw Error('Explicit supported test network required');
+ if(!['bsc-mainnet','ethereum-mainnet','polygon-mainnet'].includes(selected))throw Error('Explicit supported test network required');
  if(!socket.startsWith('/tmp/blackchin-usd-policy-test-'))throw Error('Private temporary test cluster required');
  const info=await stat(socket);if(info.uid!==process.getuid()||(info.mode&0o077))throw Error('Private owned socket required');
  const db=new pg.Pool({host:socket,port:33461,database:'evm_policy_test',user:process.env.USER,max:5,statement_timeout:10000});
@@ -17,14 +17,14 @@ test('real PostgreSQL serializes simultaneous native/USDT USD reservations and e
   assert.equal((await db.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public'")).rows[0].n,0,'Never overwrite an existing database');
   await db.query(await readFile(new URL('../sql/business.sql',import.meta.url),'utf8'));
   await db.query(await readFile(new URL('../sql/002_network_usd_policy.sql',import.meta.url),'utf8'));
-  const prefix=selected==='ethereum-mainnet'?'evm_ethereum_mainnet':'evm_bsc_mainnet';
+  const prefix='evm_'+selected.replaceAll('-','_');
   await db.query('CREATE ROLE '+prefix+'_api; CREATE ROLE '+prefix+'_worker; CREATE ROLE '+prefix+'_reviewer;');
-  await db.query(await readFile(new URL('../sql/'+(selected==='ethereum-mainnet'?'002_network_usd_ethereum_grants.sql':'002_network_usd_grants.sql'),import.meta.url),'utf8'));
+  await db.query(await readFile(new URL('../sql/'+({'polygon-mainnet':'002_network_usd_polygon_grants.sql','ethereum-mainnet':'002_network_usd_ethereum_grants.sql','bsc-mainnet':'002_network_usd_grants.sql'}[selected]),import.meta.url),'utf8'));
   const permissions=(await db.query("SELECT has_table_privilege('"+prefix+"_api','evm_network_policies','UPDATE') AS update_policy,has_table_privilege('"+prefix+"_api','evm_usd_reservations','INSERT') AS reserve,has_table_privilege('"+prefix+"_api','evm_usd_reservations','UPDATE') AS rewrite,has_table_privilege('"+prefix+"_reviewer','evm_network_policies','UPDATE') AS review")).rows[0];
   assert.deepEqual(permissions,{update_policy:false,reserve:true,rewrite:false,review:true});
   const networkId=selected,native=networkId+':native',contract='0x'+'b'.repeat(40),token=networkId+':erc20:'+contract,genesis='0x'+'a'.repeat(64),root=randomUUID(),accounts=[randomUUID(),randomUUID()],to='0x'+'c'.repeat(40);
-  await db.query('INSERT INTO evm_instance(network_id,chain_id,genesis_hash) VALUES($1,$2,$3)',[networkId,selected==='ethereum-mainnet'?'1':'56',genesis]);
-  await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,enabled) VALUES($1,$2,'native',$3,18,true)",[networkId,native,selected==='ethereum-mainnet'?'ETH':'BNB']);
+  await db.query('INSERT INTO evm_instance(network_id,chain_id,genesis_hash) VALUES($1,$2,$3)',[networkId,selected==='polygon-mainnet'?'137':selected==='ethereum-mainnet'?'1':'56',genesis]);
+  await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,enabled) VALUES($1,$2,'native',$3,18,true)",[networkId,native,selected==='polygon-mainnet'?'POL':selected==='ethereum-mainnet'?'ETH':'BNB']);
   await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,contract_address,code_hash,enabled) VALUES($1,$2,'erc20','USDT',6,$3,$4,true)",[networkId,token,contract,genesis]);
   await db.query("INSERT INTO evm_roots(network_id,tenant_id,id,label,status) VALUES($1,'1',$2,'test','active')",[networkId,root]);
   for(let i=0;i<2;i++)await db.query("INSERT INTO evm_accounts(network_id,tenant_id,id,root_id,account_index,address) VALUES($1,'1',$2,$3,$4,$5)",[networkId,accounts[i],root,i,'0x'+String(i+1).repeat(40)]);

@@ -19,6 +19,7 @@ import { EvmTokenImport } from './evm-tokens';
 import { EvmShell, EvmRecords, evmNavigation, OperationResult, EstimateSummary } from './evm-presentation';
 
 export const evmNetworks = [
+  {id:'polygon-mainnet',name:'Polygon',symbol:'POL',chainId:'137'},
   {id:'tron-mainnet',name:'TRON',symbol:'TRX',chainId:'Mainnet'},
   {id:'ethereum-mainnet',name:'Ethereum',symbol:'ETH',chainId:'1'},
   {id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'}

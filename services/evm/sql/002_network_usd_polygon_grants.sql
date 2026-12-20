@@ -1,0 +1,4 @@
+REVOKE ALL ON evm_network_policies,evm_usd_reservations FROM evm_polygon_mainnet_api,evm_polygon_mainnet_worker,evm_polygon_mainnet_reviewer;
+GRANT SELECT ON evm_network_policies,evm_usd_reservations TO evm_polygon_mainnet_api,evm_polygon_mainnet_worker,evm_polygon_mainnet_reviewer;
+GRANT INSERT ON evm_usd_reservations TO evm_polygon_mainnet_api;
+GRANT INSERT,UPDATE ON evm_network_policies TO evm_polygon_mainnet_reviewer;

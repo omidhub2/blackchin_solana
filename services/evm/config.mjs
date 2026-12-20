@@ -28,7 +28,7 @@ export function loadConfig(path = process.env.EVM_CONFIG_FILE) {
   if (!/^(0|[1-9]\d*)$/.test(config.scannerStartHeight) || !['parity', 'direct-only'].includes(config.nativeTraceMode)) throw Error('Explicit scanner configuration required');
   return { ...config, chainId: selected.chainId };
 }
-export function rpcFor(config) { return createEvmRpc({ networkId: config.networkId, url: config.rpcUrl, tokenLogsUrl: config.tokenLogsUrl, expectedGenesisHash: config.genesisHash, confirmations: config.confirmations }); }
+export function rpcFor(config) { return createEvmRpc({ networkId: config.networkId, url: config.rpcUrl, tokenLogsUrl: config.tokenLogsUrl, expectedGenesisHash: config.genesisHash, confirmations: config.confirmations, minRequestIntervalMs: config.rpcMinIntervalMs ?? 0 }); }
 export function roleFor(networkId, kind) { return 'evm_' + networkId.replaceAll('-', '_') + '_' + kind; }
 export async function assertDatabase(db, kind, config) {
   const table = { business: 'evm_instance', signer: 'evm_signer_instance', authority: 'evm_authority_instance' }[kind];

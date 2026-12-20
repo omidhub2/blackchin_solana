@@ -17,14 +17,14 @@ test('Security renders shared section order and EVM network-specific fields with
  client.clear();
 });
 
-test('Ethereum, BSC and TRON render every shared Operations, Chain and Platform route with their own network data',()=>{
+test('Polygon, Ethereum, BSC and TRON render every shared Operations, Chain and Platform route with their own network data',()=>{
  let activePath='/';const originalLoad=Module._load;
  Module._load=function(name,...args){if(name==='next/navigation')return {usePathname:()=>activePath};return originalLoad.call(this,name,...args);};
  const {EvmDashboard,evmNetworks}=require('../components/evm-dashboard.tsx'),{evmNavigation}=require('../components/evm-presentation.tsx');
  Module._load=originalLoad;
- assert.deepEqual(evmNetworks.map(row=>row.id),['tron-mainnet','ethereum-mainnet','bsc-mainnet']);
+ assert.deepEqual(evmNetworks.map(row=>row.id),['polygon-mainnet','tron-mainnet','ethereum-mainnet','bsc-mainnet']);
  const paths=evmNavigation.flatMap(group=>group.items.map(([href])=>href));assert.equal(paths.length,16);
- for(const network of [{id:'tron-mainnet',name:'TRON',symbol:'TRX',chainId:'Mainnet'},{id:'ethereum-mainnet',name:'Ethereum',symbol:'ETH',chainId:'1'},{id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'}]){
+ for(const network of [{id:'polygon-mainnet',name:'Polygon',symbol:'POL',chainId:'137'},{id:'tron-mainnet',name:'TRON',symbol:'TRX',chainId:'Mainnet'},{id:'ethereum-mainnet',name:'Ethereum',symbol:'ETH',chainId:'1'},{id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'}]){
   const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
   client.setQueryData(['evm-tenants'],{items:[]});client.setQueryData(['tenants'],{items:[]});client.setQueryData(['security'],{credentials:[]});
   client.setQueryData(['evm',network.id,'health'],{ready:true,executionReady:true,withdrawalsEnabled:true,policyMode:'network-usd',workers:[]});
@@ -47,7 +47,7 @@ test('Ethereum, BSC and TRON render every shared Operations, Chain and Platform 
   }
   const usd=renderToStaticMarkup(React.createElement(QueryClientProvider,{client},React.createElement(I18nProvider,null,React.createElement(EvmSecurity,{networkId:network.id,networkName:network.name,symbol:network.symbol,tenantId:'1',onTenant(){},assets:[],policies:[],destinations:[],roots:[],accounts:[],reviews:[],canApprove:true,canWrite:true,loading:false,onRefresh(){},policyMode:'network-usd'}))));
   assert.ok(usd.includes((network.id==='tron-mainnet'?'Maximum network fee (':'Maximum gas fee (')+network.symbol+')'));assert.ok(usd.includes('One policy covers '+network.symbol+' and all supported tokens.'));
-  if(network.symbol==='ETH')assert.ok(!usd.includes('BNB'));
+  if(['ETH','POL'].includes(network.symbol))assert.ok(!usd.includes('BNB'));
   client.clear();
  }
 });
@@ -56,7 +56,7 @@ test('Ethereum, BSC and TRON render every shared Operations, Chain and Platform 
 test('protocol presentation keeps TRON case, 195 paths, SUN precision and independent routes',()=>{
  const p=require('../components/network-protocol.ts');
  assert.equal(p.networkApi('tron-mainnet'),'/tron/tron-mainnet');assert.equal(p.networkApi('tron-mainnet',true),'/tron-review/tron-mainnet');
- for(const id of ['bsc-mainnet','ethereum-mainnet']){assert.equal(p.networkApi(id),'/evm/'+id);assert.equal(p.networkApi(id,true),'/evm-review/'+id);}
+ for(const id of ['bsc-mainnet','ethereum-mainnet','polygon-mainnet']){assert.equal(p.networkApi(id),'/evm/'+id);assert.equal(p.networkApi(id,true),'/evm-review/'+id);}
  assert.equal(p.accountPath('tron-mainnet','2'),"m/44'/195'/0'/0/2");assert.equal(p.nativeDecimals('tron-mainnet'),6);
  const address='TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7';assert.equal(p.addressShape('tron-mainnet',address),true);assert.equal(p.sameAddress('tron-mainnet',address,address.toLowerCase()),false);
  assert.equal(p.transactionUrl('tron-mainnet','a'.repeat(64)),'https://tronscan.org/#/transaction/'+'a'.repeat(64));
