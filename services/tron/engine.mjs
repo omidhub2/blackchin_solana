@@ -1,4 +1,5 @@
 import { amount, address, assetId, digest, fail, formatAtomic, id, network, parseAtomic, randomUUID, assertSignedIntent } from './domain.mjs';
+import {scannerReadiness} from './scanner-health.mjs';
 
 export async function transaction(db, fn) {
   const client = await db.connect();
@@ -37,10 +38,9 @@ export function createTronEngine({ db, networkId, rpc, executionEnabled = false,
       const required = withdrawalsEnabled ? ['custody', 'scanner', 'withdrawals'] : ['custody', 'scanner'];
       const executionReady = executionEnabled && required.every(name => workers.some(row => row.name === name && row.status === 'ok' && now() - new Date(row.last_success).getTime() < 60000));
       const quarantined = (await db.query("SELECT network_id FROM tron_scanner_cursor WHERE status='quarantined'")).rows.length > 0;
-      const cursor=(await db.query('SELECT height FROM tron_scanner_cursor WHERE network_id=$1',[networkId])).rows[0];
-      const lag=cursor?BigInt(await rpc.finalizedHeight())-BigInt(cursor.height):null;
-      const caughtUp=lag!==null&&lag>=0n&&lag<=100n;
-      return { ready: true, networkId, chainId: config.chainId, symbol: config.symbol, policyMode:networkPolicy?.mode??'per-asset', withdrawalsEnabled, executionReady: executionReady && !quarantined && caughtUp, scannerLagBlocks:lag===null?null:lag.toString(), workers };
+      const cursor=(await db.query('SELECT height,block_hash FROM tron_scanner_cursor WHERE network_id=$1',[networkId])).rows[0];
+      const {caughtUp,...scanner}=await scannerReadiness({cursor,head:await rpc.finalizedHeight(),quarantined,rpc,now:now()});
+      return { ready: true, networkId, chainId: config.chainId, symbol: config.symbol, policyMode:networkPolicy?.mode??'per-asset', withdrawalsEnabled, executionReady: executionReady && caughtUp, ...scanner, workers };
     },
     async assets() { return { items: (await query('SELECT * FROM tron_assets WHERE network_id=$1 ORDER BY kind,id')).rows }; },
     async roots(tenantId) { return { items: (await query('SELECT * FROM tron_roots WHERE network_id=$1 AND ($2::text IS NULL OR tenant_id=$2) ORDER BY created_at DESC LIMIT 200', [tenantId ?? null])).rows }; },
