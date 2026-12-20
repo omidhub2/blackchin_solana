@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 
 NETWORKS = ('tron-mainnet',)
-ISOLATION_NETWORKS = ('bsc-testnet', 'ethereum-sepolia', 'bsc-mainnet', 'ethereum-mainnet')
+ISOLATION_NETWORKS = ('bsc-mainnet', 'ethereum-mainnet')
 ORIGIN = 'http://127.0.0.1:8200/v1/'
 
 

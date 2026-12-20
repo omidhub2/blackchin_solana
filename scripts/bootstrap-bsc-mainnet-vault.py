@@ -17,7 +17,7 @@ if __name__ == '__main__':
     else:
         if os.geteuid() != 0:
             raise SystemExit('Run --prepare with sudo.')
-        helper = runpy.run_path(str(Path(__file__).with_name('bootstrap-evm-testnet-vault.py')))
+        helper = runpy.run_path(str(Path(__file__).with_name('bootstrap-evm-mainnet-vault.py')))
         bootstrap = helper['bootstrap']
         bootstrap.__globals__['NETWORKS'] = ('bsc-mainnet',)
         token = getpass.getpass('Vault administrator token (hidden): ')

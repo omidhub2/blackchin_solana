@@ -125,25 +125,25 @@ The status API remains available independently of webhook delivery.
 Use the existing tenant `X-API-Key`, explicit network path and existing scopes:
 
 ```
-GET  /api/v1/tenant/networks/bsc-testnet/assets
-GET  /api/v1/tenant/networks/bsc-testnet/hd-wallets
-POST /api/v1/tenant/networks/bsc-testnet/hd-wallets
-POST /api/v1/tenant/networks/bsc-testnet/hd-wallets/{rootId}/accounts
-GET  /api/v1/tenant/networks/bsc-testnet/accounts
-GET  /api/v1/tenant/networks/bsc-testnet/accounts/{id}/balance?assetId=...
-POST /api/v1/tenant/networks/bsc-testnet/withdrawals/estimate
-POST /api/v1/tenant/networks/bsc-testnet/withdrawals
-GET  /api/v1/tenant/networks/bsc-testnet/withdrawals/{idempotencyKey}
-GET  /api/v1/tenant/networks/bsc-testnet/deposits
-GET  /api/v1/tenant/networks/bsc-testnet/transactions
-GET  /api/v1/tenant/networks/bsc-testnet/operations
-GET  /api/v1/tenant/networks/bsc-testnet/webhooks
-POST /api/v1/tenant/networks/bsc-testnet/webhooks
+GET  /api/v1/tenant/networks/bsc-mainnet/assets
+GET  /api/v1/tenant/networks/bsc-mainnet/hd-wallets
+POST /api/v1/tenant/networks/bsc-mainnet/hd-wallets
+POST /api/v1/tenant/networks/bsc-mainnet/hd-wallets/{rootId}/accounts
+GET  /api/v1/tenant/networks/bsc-mainnet/accounts
+GET  /api/v1/tenant/networks/bsc-mainnet/accounts/{id}/balance?assetId=...
+POST /api/v1/tenant/networks/bsc-mainnet/withdrawals/estimate
+POST /api/v1/tenant/networks/bsc-mainnet/withdrawals
+GET  /api/v1/tenant/networks/bsc-mainnet/withdrawals/{idempotencyKey}
+GET  /api/v1/tenant/networks/bsc-mainnet/deposits
+GET  /api/v1/tenant/networks/bsc-mainnet/transactions
+GET  /api/v1/tenant/networks/bsc-mainnet/operations
+GET  /api/v1/tenant/networks/bsc-mainnet/webhooks
+POST /api/v1/tenant/networks/bsc-mainnet/webhooks
 ```
 
 Create body: `{"label":"Treasury","kind":"hd"}`. Derive body: `{"count":3}`.
 Estimate/withdrawal body:
-`{"accountId":"UUID","assetId":"bsc-testnet:native","to":"0x...","amount":"0.001"}`.
+`{"accountId":"UUID","assetId":"bsc-mainnet:native","to":"0x...","amount":"0.001"}`.
 For submit, add `Idempotency-Key` and preserve it with the exact request. Never
 generate a new key just because an HTTP response was lost. Tenant identity is
 taken from the authenticated credential; a supplied `tenantId` is ignored.
@@ -166,7 +166,7 @@ security maintenance and regression-tested upgrades.
    source changes. `build-production-release.sh` includes the isolated package
    for optional private-review imports. The old foundation-only deploy helper
    is not an EVM deployer.
-2. Use `node services/evm/provision.mjs --plan bsc-testnet` to REVIEW role/database
+2. Use `node services/evm/provision.mjs --plan bsc-mainnet` to REVIEW role/database
    SQL, then create the explicit new OS identities, PostgreSQL roles and DBs.
    Plan roles have no passwords: use correctly scoped local peer mappings.
 3. Configure the root-only `migrator.json` template. Run `--install PATH` under

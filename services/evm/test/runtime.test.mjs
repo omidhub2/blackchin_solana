@@ -8,7 +8,7 @@ import { createEvmSigner } from '../signer.mjs';
 import { createEvmAuthority } from '../authority.mjs';
 import { createEvmEngine, createEvmWorker } from '../engine.mjs';
 import { issueCapability, verifyCapability, createBridgeCodec, createWalletSetupProof } from '../security.mjs';
-import { assetId, assertSignedIntent } from '../domain.mjs';
+import { assetId, assertSignedIntent, network } from '../domain.mjs';
 import { createEvmScanner } from '../scanner.mjs';
 import { createEvmRpc } from '../rpc.mjs';
 import { createEvmApi } from '../server.mjs';
@@ -21,7 +21,13 @@ import { verifySignature } from '../../../src/infrastructure/webhooks/webhook-si
 import { registerEvmReviewRoutes } from '../review.mjs';
 import Fastify from 'fastify';
 
-const networkId = 'bsc-testnet', chainId = '97', genesis = '0x' + 'a'.repeat(64);
+const networkId = 'bsc-mainnet', chainId = '56', genesis = '0x' + 'a'.repeat(64);
+
+test('only Ethereum and BSC Mainnet are accepted; retired testnets cannot fall back',()=>{
+  assert.equal(network('bsc-mainnet').chainId,'56');
+  assert.equal(network('ethereum-mainnet').chainId,'1');
+  for(const id of ['bsc-testnet','ethereum-sepolia'])assert.throws(()=>network(id),error=>error.code==='EVM_NETWORK_NOT_SUPPORTED');
+});
 test('receive-only mode rejects withdrawals before any database, signer or network access',async()=>{
   const forbidden=()=>{throw Error('must not be called');};
   const engine=createEvmEngine({db:{query:forbidden},networkId:'bsc-mainnet',rpc:{call:forbidden},executionEnabled:true,withdrawalsEnabled:false});
@@ -112,14 +118,14 @@ test('authenticated bridge ignores supplied tenant and enforces existing credent
 
 test('fresh per-network grants keep API out of policy, asset and signing updates',async t=>{
   const db=await database('business');t.after(()=>db.close());
-  for(const kind of ['api','worker','reviewer'])await db.query(`CREATE ROLE evm_bsc_testnet_${kind}`);
-  await db.query('CREATE DATABASE blackchin_evm_bsc_testnet');
+  for(const kind of ['api','worker','reviewer'])await db.query(`CREATE ROLE evm_bsc_mainnet_${kind}`);
+  await db.query('CREATE DATABASE blackchin_evm_bsc_mainnet');
   // Database-level grant names are distinct from the in-memory test database.
   await db.exec(grants(networkId,'business'));
-  const row=(await db.query("SELECT has_table_privilege('evm_bsc_testnet_api','evm_policies','UPDATE') AS policy,has_table_privilege('evm_bsc_testnet_api','evm_assets','INSERT') AS asset,has_column_privilege('evm_bsc_testnet_api','evm_withdrawals','signed_tx','UPDATE') AS signing,has_table_privilege('evm_bsc_testnet_worker','evm_withdrawals','UPDATE') AS worker")).rows[0];
+  const row=(await db.query("SELECT has_table_privilege('evm_bsc_mainnet_api','evm_policies','UPDATE') AS policy,has_table_privilege('evm_bsc_mainnet_api','evm_assets','INSERT') AS asset,has_column_privilege('evm_bsc_mainnet_api','evm_withdrawals','signed_tx','UPDATE') AS signing,has_table_privilege('evm_bsc_mainnet_worker','evm_withdrawals','UPDATE') AS worker")).rows[0];
   assert.deepEqual(row,{policy:false,asset:false,signing:false,worker:true});
   assert.ok(!bootstrapPlan(networkId).includes('blackchin_mainnet_v2'));
-  await db.query('SET ROLE evm_bsc_testnet_api');
+  await db.query('SET ROLE evm_bsc_mainnet_api');
   await assert.rejects(db.query("UPDATE evm_policies SET frozen=false"));
   await db.query('RESET ROLE');
 });
@@ -174,13 +180,13 @@ test('private signer persists root/child and native/token signatures; replay and
     const to = Wallet.createRandom().address.toLowerCase();
     const { transferCall } = await import('../domain.mjs');
     const call = transferCall(asset, to, '100');
-    const tx = Transaction.from({ ...call, chainId: 97n, nonce: 0, gasLimit: 70000n, gasPrice: 1000000000n, type: 0 });
+    const tx = Transaction.from({ ...call, chainId: 56n, nonce: 0, gasLimit: 70000n, gasPrice: 1000000000n, type: 0 });
     const context = { ...base, id: randomUUID(), operation: 'sign', accountIndex: 0, from: child.address, to, asset, amountAtomic: '100', unsigned: tx.unsignedSerialized, unsignedHash: tx.unsignedHash, maxFeeAtomic: '70000000000000' };
     const signed = await execute(context);
     assert.equal(assertSignedIntent(signed.signedTransaction, context).from.toLowerCase(), child.address);
     assert.deepEqual(await execute(context), signed);
     await assert.rejects(execute({ ...context, amountAtomic: '101' }));
-    assert.throws(() => assertSignedIntent(signed.signedTransaction, { ...context, chainId: '56' }));
+    assert.throws(() => assertSignedIntent(signed.signedTransaction, { ...context, chainId: '1' }));
   }
   const cancelled = { ...base, id: randomUUID(), operation: 'derive', accountIndex: 1 };
   await assert.rejects(signer.lookup(cancelled, true));
@@ -203,7 +209,7 @@ test('approval continues automatically, saves signed bytes before broadcast and 
   await db.query("INSERT INTO evm_destinations(network_id,tenant_id,address,label,status,created_by,approved_by) VALUES($1,'1',$2,'Test','active','admin1','admin2')", [networkId,to]);
   let receipt = null, broadcasts = 0;
   const rpc = { verifyNetworkIdentity: async () => true, estimate: async ({ asset, amountAtomic }) => {
-    const tx = Transaction.from({ to, value: BigInt(amountAtomic), chainId: 97n, nonce: 0, gasLimit: 21000n, gasPrice: 1000000000n, type: 0 });
+    const tx = Transaction.from({ to, value: BigInt(amountAtomic), chainId: 56n, nonce: 0, gasLimit: 21000n, gasPrice: 1000000000n, type: 0 });
     return { unsigned: tx.unsignedSerialized, unsignedHash: tx.unsignedHash, nonce: 0, maxFeeAtomic: '21000000000000' };
   }, receipt: async () => receipt, finalizedHeight: async () => 100n,
   call: async () => ({ hash: genesis }), broadcast: async raw => {
@@ -219,16 +225,16 @@ test('approval continues automatically, saves signed bytes before broadcast and 
     const result = { signedTransaction: raw, hash: Transaction.from(raw).hash }; results.set(ctx.id,result); return result;
   } };
   const engine = createEvmEngine({ db, networkId, rpc, executionEnabled: true }), worker = createEvmWorker({ db, engine, signer, authority, authorize:async()=>true });
-  for(const kind of ['api','worker','reviewer'])await db.query(`CREATE ROLE evm_bsc_testnet_${kind}`);
-  await db.query('CREATE DATABASE blackchin_evm_bsc_testnet');
+  for(const kind of ['api','worker','reviewer'])await db.query(`CREATE ROLE evm_bsc_mainnet_${kind}`);
+  await db.query('CREATE DATABASE blackchin_evm_bsc_mainnet');
   await db.exec(grants(networkId,'business'));
-  await db.query('SET ROLE evm_bsc_testnet_api');
+  await db.query('SET ROLE evm_bsc_mainnet_api');
   const input = { accountId, assetId:native, to, amount:'0.001' };
   const pending = await engine.submit('1','test-001',input);
   assert.equal((await engine.submit('1','test-001',input)).replayed,true);
   await assert.rejects(engine.submit('1','test-001',{ ...input,amount:'0.002' }));
   await assert.rejects(engine.submit('2','test-001',input));
-  await db.query('RESET ROLE');await db.query('SET ROLE evm_bsc_testnet_worker');
+  await db.query('RESET ROLE');await db.query('SET ROLE evm_bsc_mainnet_worker');
   await worker.withdrawals(); assert.equal(broadcasts,0);
   const queued = (await authority.list()).items[0];
   await authority.review({ id:queued.id,tenantId:'1',action:'approve',reviewer:'admin2',expiresAt:new Date(Date.now()+300000).toISOString() });

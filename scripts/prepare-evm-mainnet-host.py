@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare NEW local EVM testnet databases only. Never starts services."""
+"""Prepare NEW local EVM Mainnet databases only. Never starts services."""
 import argparse
 import json
 import os
@@ -11,8 +11,8 @@ from pathlib import Path
 COMMIT = 'a9883e58ef818b53d7c7d6ccc3358d208c9d4242'
 RELEASE = Path('/opt/blackchin-evm/releases') / COMMIT
 NETWORKS = {
-    'bsc-testnet': '0x6d3c66c5357ec91d5c43af47e234a939b22557cbb552dc45bebbceeed90fbe34',
-    'ethereum-sepolia': '0x25a5cc106eea7138acab33231d7160d69cb777ee0c2c553fcddf5138993e6dd9',
+    'bsc-mainnet': '0x0d21840abff46b96c84b2ac9e10e4f5cdaeb5693cb665db62a2f3b02d2d57b5b',
+    'ethereum-mainnet': '0xd4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3',
 }
 KINDS = ('migrator', 'api', 'worker', 'reviewer', 'signer', 'authority')
 
@@ -94,7 +94,7 @@ def prepare(resume_empty=False):
         roles, databases = identifiers(network)
         if (base / network.replace('-', '_')).exists():
             if not resume_empty:
-                raise SystemExit('Existing testnet configuration preserved: ' + network)
+                raise SystemExit('Existing Mainnet configuration preserved: ' + network)
             validate_empty_resume(network, base)
             resumed.add(network)
             continue

@@ -1,9 +1,9 @@
 {
-  "networkId": "bsc-testnet",
+  "networkId": "bsc-mainnet",
   "genesisHash": "REPLACE_WITH_PINNED_GENESIS_HASH",
   "databases": {
-    "business": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet","user":"evm_bsc_testnet_migrator"},
-    "signer": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet_signer","user":"evm_bsc_testnet_migrator"},
-    "authority": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet_authority","user":"evm_bsc_testnet_migrator"}
+    "business": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_mainnet","user":"evm_bsc_mainnet_migrator"},
+    "signer": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_mainnet_signer","user":"evm_bsc_mainnet_migrator"},
+    "authority": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_mainnet_authority","user":"evm_bsc_mainnet_migrator"}
   }
 }

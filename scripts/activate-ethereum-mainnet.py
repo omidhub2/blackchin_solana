@@ -106,13 +106,13 @@ def activate(args):
     if signer.get('ready') is not True or signer.get('networkId')!=NETWORK:raise RuntimeError('Existing Ethereum signer unavailable.')
     existing_ready=[]
     for row in registries[REVIEW]['networks']:
-        if row['networkId'] in ('bsc-mainnet','bsc-testnet','ethereum-sepolia'):
+        if row['networkId'] in ('bsc-mainnet',):
             folder=FOLDER.parent/row['networkId'].replace('-','_')
             try:healthy=probe(runtime,'authority',folder).get('ready') is True
             except Exception:healthy=False
             if healthy:existing_ready.append(folder)
     # Add only the two exact peer mappings; never give the reviewer signer DB access.
-    mapping=runpy.run_path(str(scripts/'connect-evm-testnet-review.py'))
+    mapping=runpy.run_path(str(scripts/'connect-evm-mainnet-review.py'))
     mapping['prepare'].__globals__.update(NETWORKS=('ethereum_mainnet',),MAP='blackchin_ethereum_mainnet_review',MARKER='# BLACKCHIN ETHEREUM MAINNET REVIEW',BACKUP_SUFFIX='.before-ethereum-mainnet-review')
     hba,ident=[Path(mapping['sql']('SHOW '+kind)) for kind in ('hba_file','ident_file')]
     blocks=mapping['prepare'].__globals__['blocks']()

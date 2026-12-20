@@ -17,13 +17,13 @@ def load(name):
 
 
 def databases():
-    prepare=load('prepare-evm-testnet-host.py')['prepare']
+    prepare=load('prepare-evm-mainnet-host.py')['prepare']
     prepare.__globals__['NETWORKS']={NETWORK:GENESIS}
     prepare()
 
 
 def vault(token):
-    bootstrap=load('bootstrap-evm-testnet-vault.py')['bootstrap']
+    bootstrap=load('bootstrap-evm-mainnet-vault.py')['bootstrap']
     bootstrap.__globals__['NETWORKS']=(NETWORK,)
     bootstrap(token)
 
@@ -51,9 +51,9 @@ if __name__=='__main__':
             if args.prepare or args.vault:
                 token=getpass.getpass('Vault administrator token (hidden): ')
                 if not token.strip():raise ValueError('Vault administrator token is required.')
-                load('bootstrap-evm-testnet-vault.py')['request']('auth/token/lookup-self',token)
+                load('bootstrap-evm-mainnet-vault.py')['request']('auth/token/lookup-self',token)
             # RPC identity and finalized-block support are verified before creating databases.
-            rpc=load('configure-evm-testnet-services.py')['rpc']
+            rpc=load('evm-runtime-helpers.py')['rpc']
             if int(rpc(RPC,'eth_chainId'),16)!=1 or rpc(RPC,'eth_getBlockByNumber',['0x0',False])['hash']!=GENESIS:
                 raise RuntimeError('Ethereum Mainnet RPC identity mismatch.')
             if not rpc(RPC,'eth_getBlockByNumber',['finalized',False]):raise RuntimeError('Finalized blocks unavailable.')

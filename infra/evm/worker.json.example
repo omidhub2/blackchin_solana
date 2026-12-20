@@ -1,17 +1,17 @@
 {
-  "networkId": "bsc-testnet",
-  "port": 3201,
-  "database": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet","user":"evm_bsc_testnet_worker"},
+  "networkId": "bsc-mainnet",
+  "port": 3221,
+  "database": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_mainnet","user":"evm_bsc_mainnet_worker"},
   "rpcUrl": "https://REPLACE_WITH_VERIFIED_RPC",
   "genesisHash": "REPLACE_WITH_PINNED_GENESIS_HASH",
   "confirmations": 20,
   "scannerStartHeight": "REPLACE_WITH_REVIEWED_BLOCK_HEIGHT",
   "nativeTraceMode": "parity",
-  "signerUrl": "http://127.0.0.1:3202/",
-  "authorityUrl": "http://127.0.0.1:3203/",
+  "signerUrl": "http://127.0.0.1:3222/",
+  "authorityUrl": "http://127.0.0.1:3223/",
   "coreUrl": "http://127.0.0.1:3000/",
-  "signerKeyFile": "/etc/blackchin-evm/bsc_testnet/worker/signer.key",
-  "authorityKeyFile": "/etc/blackchin-evm/bsc_testnet/worker/authority.key",
-  "authorizationKeyFile": "/etc/blackchin-evm/bsc_testnet/worker/authorization.key",
-  "webhookKeyFile": "/etc/blackchin-evm/bsc_testnet/worker/webhook.key"
+  "signerKeyFile": "/etc/blackchin-evm/bsc_mainnet/worker/signer.key",
+  "authorityKeyFile": "/etc/blackchin-evm/bsc_mainnet/worker/authority.key",
+  "authorizationKeyFile": "/etc/blackchin-evm/bsc_mainnet/worker/authorization.key",
+  "webhookKeyFile": "/etc/blackchin-evm/bsc_mainnet/worker/webhook.key"
 }

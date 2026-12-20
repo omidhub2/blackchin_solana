@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create only scoped EVM testnet Transit/AppRole identities and Agent files."""
+"""Create only scoped EVM Mainnet Transit/AppRole identities and Agent files."""
 import argparse
 import getpass
 import json
@@ -11,8 +11,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-NETWORKS = ('bsc-testnet', 'ethereum-sepolia')
-ISOLATION_NETWORKS = ('bsc-testnet', 'ethereum-sepolia', 'bsc-mainnet', 'ethereum-mainnet')
+NETWORKS = ('bsc-mainnet', 'ethereum-mainnet')
+ISOLATION_NETWORKS = ('bsc-mainnet', 'ethereum-mainnet')
 ORIGIN = 'http://127.0.0.1:8200/v1/'
 
 
@@ -157,7 +157,7 @@ if __name__ == '__main__':
     parser.add_argument('--prepare', action='store_true')
     args = parser.parse_args()
     if not args.prepare:
-        print('Plan: two fresh EVM testnet Transit keys, AppRoles and isolated Vault Agents only.')
+        print('Plan: two fresh EVM Mainnet Transit keys, AppRoles and isolated Vault Agents only.')
     else:
         if os.geteuid() != 0:
             raise SystemExit('Run --prepare with sudo.')

@@ -26,7 +26,7 @@ CORE_KEYS = Path('/etc/blackchin-production/evm') / NETWORK
 def prepare():
     if os.geteuid() != 0:
         raise SystemExit('Run --prepare with sudo. No administrator token is required.')
-    helper = runpy.run_path(str(Path(__file__).with_name('configure-evm-testnet-services.py')))
+    helper = runpy.run_path(str(Path(__file__).with_name('evm-runtime-helpers.py')))
     run, rpc, directory, save = (helper[name] for name in ('run','rpc','directory','save'))
     if RELEASE.is_symlink() or (RELEASE/'DEPLOYED_COMMIT').read_text().strip() != COMMIT:
         raise RuntimeError('Expected immutable installed EVM runtime is missing.')
@@ -73,7 +73,7 @@ def prepare():
     save(FOLDER/'review/authority-private.pem',private.decode(),'blackchin-authority-review')
     save(FOLDER/'signer/authority-public.pem',public.decode(),users['signer'])
     def template(name):
-        return json.loads((RELEASE/'infra/evm'/name).read_text().replace('bsc-testnet',NETWORK).replace('bsc_testnet',SUFFIX))
+        return json.loads((Path(__file__).resolve().parents[1]/'infra/evm'/name).read_text().replace('bsc-mainnet',NETWORK).replace('bsc_mainnet',SUFFIX))
     for kind in users:
         config = template(kind+'.json.example')
         config.update(port=PORT+{'api':0,'worker':1,'signer':2}[kind],scannerStartHeight=str(start),nativeTraceMode='direct-only')

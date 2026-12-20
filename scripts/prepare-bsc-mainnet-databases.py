@@ -11,7 +11,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--prepare', action='store_true')
     args = parser.parse_args()
-    helper = runpy.run_path(str(Path(__file__).with_name('prepare-evm-testnet-host.py')))
+    helper = runpy.run_path(str(Path(__file__).with_name('prepare-evm-mainnet-host.py')))
     prepare = helper['prepare']
     prepare.__globals__['NETWORKS'] = {'bsc-mainnet': GENESIS}
     if args.prepare:
@@ -20,4 +20,4 @@ if __name__ == '__main__':
     else:
         roles, databases = helper['identifiers']('bsc-mainnet')
         print('BSC MAINNET ONLY: ' + ', '.join(databases.values()))
-        print('Six new OS/PostgreSQL identities; existing testnets and Solana remain unchanged.')
+        print('Six new OS/PostgreSQL identities; existing networks and Solana remain unchanged.')

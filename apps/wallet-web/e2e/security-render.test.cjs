@@ -20,8 +20,9 @@ test('Security renders shared section order and EVM network-specific fields with
 test('Ethereum, BSC and TRON render every shared Operations, Chain and Platform route with their own network data',()=>{
  let activePath='/';const originalLoad=Module._load;
  Module._load=function(name,...args){if(name==='next/navigation')return {usePathname:()=>activePath};return originalLoad.call(this,name,...args);};
- const {EvmDashboard}=require('../components/evm-dashboard.tsx'),{evmNavigation}=require('../components/evm-presentation.tsx');
+ const {EvmDashboard,evmNetworks}=require('../components/evm-dashboard.tsx'),{evmNavigation}=require('../components/evm-presentation.tsx');
  Module._load=originalLoad;
+ assert.deepEqual(evmNetworks.map(row=>row.id),['tron-mainnet','ethereum-mainnet','bsc-mainnet']);
  const paths=evmNavigation.flatMap(group=>group.items.map(([href])=>href));assert.equal(paths.length,16);
  for(const network of [{id:'tron-mainnet',name:'TRON',symbol:'TRX',chainId:'Mainnet'},{id:'ethereum-mainnet',name:'Ethereum',symbol:'ETH',chainId:'1'},{id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'}]){
   const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});

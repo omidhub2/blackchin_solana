@@ -11,7 +11,7 @@ Bitcoin, Dogecoin and TRON remain planned. Solana retains its existing pipeline.
   lamport amounts, signing context, Authority approval, idempotency, ledger and workers
   keep their existing contracts. No automatic mapping rewrites persisted rows.
 - Canonical catalog IDs are `solana-mainnet`, `solana-devnet`, `solana-testnet`,
-  `bsc-mainnet`, `bsc-testnet`, `ethereum-mainnet`, `bitcoin-mainnet`,
+  `bsc-mainnet`, `ethereum-mainnet`, `bitcoin-mainnet`,
   `dogecoin-mainnet`, `tron-mainnet`.
 - Only the configured legacy Solana runtime is advertised as available. This means
   installed runtime, not RPC health, funded balance or permission to withdraw.

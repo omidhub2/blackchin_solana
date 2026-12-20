@@ -18,7 +18,6 @@ try{
     else if(path.includes('/evm-review/'))result={canApprove,items:[{id:'approval-fixture',tenant_id:'1',status:'pending',expires_at:new Date(Date.now()+900000).toISOString(),context:{networkId:path.includes('bsc')?'bsc-mainnet':'ethereum-mainnet',operation:'sign',amountAtomic:'100'}}]};
     else if(path.startsWith('/evm/')){
       const networkId=path.split('/')[2],body=request.postDataJSON(),operation=body.operation;
-      if(networkId==='ethereum-sepolia')return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'EVM_NETWORK_NOT_CONFIGURED',message:'This EVM network has not been configured. Solana remains available.'})});
       const native=networkId+':native',symbol=networkId==='bsc-mainnet'?'BNB':'ETH';
       if(operation==='health')result={ready:true,executionReady:true,workers:[{name:'scanner',status:'ok'}]};
       else if(operation==='assets')result={items:[{id:native,kind:'native',symbol,decimals:18,enabled:true},{id:networkId+':erc20:fixture',kind:'erc20',symbol:'USDT',decimals:6,contract_address:'0x'+'b'.repeat(40),enabled:true}]};
@@ -52,11 +51,9 @@ try{
   await page.getByText('approval-fixture · Tenant 1',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Approve',exact:true}).waitFor({state:'hidden'});
   assert.equal(await page.getByRole('button',{name:'Approve',exact:true}).count(),0);
-  await page.getByLabel('Active network').selectOption('ethereum-sepolia');
-  await page.getByText('This EVM network has not been configured. Solana remains available.',{exact:true}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Approve',exact:true}).count(),0);
+  assert.equal(await page.getByLabel('Active network').locator('option[value="ethereum-sepolia"], option[value="bsc-testnet"]').count(),0);
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   assert.deepEqual(errors,[]);
-  console.log('PASS: Ethereum/BNB scope isolation, token precision, Child 0, receive QR, second-admin controls, unconfigured network and mobile layout. Fixtures only.');
+  console.log('PASS: Ethereum/BNB scope isolation, token precision, Child 0, receive QR, second-admin controls, Mainnet-only selector and mobile layout. Fixtures only.');
 }finally{await browser.close();}

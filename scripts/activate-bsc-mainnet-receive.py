@@ -111,7 +111,7 @@ def activate(args):
             raise RuntimeError('Existing Mainnet registry entry preserved.')
     api,worker=[json.loads(saved[path][0]) for path in (FOLDER/'api.json',FOLDER/'worker.json')]
     helper=runpy.run_path(str(Path(__file__).with_name('configure-bsc-mainnet-signer.py')))
-    rpc=runpy.run_path(str(Path(__file__).with_name('configure-evm-testnet-services.py')))['rpc']
+    rpc=runpy.run_path(str(Path(__file__).with_name('evm-runtime-helpers.py')))['rpc']
     for config,role in ((api,'api'),(worker,'worker')):
         if config['networkId']!=NETWORK or config['withdrawalsEnabled'] is not False or config['rpcUrl']!=helper['RPC'] or config['genesisHash']!=helper['GENESIS'] or config['database']!={'host':'/var/run/postgresql','database':DB,'user':'evm_bsc_mainnet_'+role}:
             raise RuntimeError('Only exact receive-only Mainnet configuration may be activated.')
@@ -141,7 +141,7 @@ def activate(args):
     for kind in ('api','worker'):
         run('systemctl','cat','blackchin-evm-'+kind+'@.service',stdout=subprocess.DEVNULL)
     runtime=install(Path(args.artifact),args.commit,args.sha256)
-    mapping=runpy.run_path(str(Path(__file__).with_name('connect-evm-testnet-review.py')))
+    mapping=runpy.run_path(str(Path(__file__).with_name('connect-evm-mainnet-review.py')))
     prepare=mapping['prepare'];scope=prepare.__globals__
     scope.update(NETWORKS=('bsc_mainnet',),MAP='blackchin_bsc_mainnet_review',MARKER='# BLACKCHIN BSC MAINNET REVIEW',BACKUP_SUFFIX='.before-bsc-mainnet-review')
     prepare()

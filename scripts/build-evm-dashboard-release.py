@@ -13,7 +13,7 @@ ALLOWED = {
     'src/api/routes/tenant-wallet.routes.js', 'src/api/routes/evm.routes.js',
     'src/infrastructure/security/evm-bridge.js',
     'src/infrastructure/security/unified-authority-review-server.js',
-    'src/core/networks/canonical.js',
+    'src/core/networks/canonical.js', 'src/core/networks/catalog.js',
 }
 
 

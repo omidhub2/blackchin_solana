@@ -10,6 +10,6 @@ export const transactionShape=(id:string,value:string)=>isTron(id)?/^[a-f0-9]{64
 export function transactionUrl(id:string,hash:string){
  if(!transactionShape(id,hash))return null;
  if(isTron(id))return 'https://tronscan.org/#/transaction/'+hash;
- const base:Record<string,string>={'bsc-mainnet':'https://bscscan.com','bsc-testnet':'https://testnet.bscscan.com','ethereum-mainnet':'https://etherscan.io','ethereum-sepolia':'https://sepolia.etherscan.io'};
+ const base:Record<string,string>={'bsc-mainnet':'https://bscscan.com','ethereum-mainnet':'https://etherscan.io'};
  return base[id]?base[id]+'/tx/'+hash:null;
 }

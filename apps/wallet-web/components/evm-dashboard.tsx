@@ -21,9 +21,7 @@ import { EvmShell, EvmRecords, evmNavigation, OperationResult, EstimateSummary }
 export const evmNetworks = [
   {id:'tron-mainnet',name:'TRON',symbol:'TRX',chainId:'Mainnet'},
   {id:'ethereum-mainnet',name:'Ethereum',symbol:'ETH',chainId:'1'},
-  {id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'},
-  {id:'ethereum-sepolia',name:'Ethereum Sepolia',symbol:'ETH',chainId:'11155111'},
-  {id:'bsc-testnet',name:'BNB Smart Chain Testnet',symbol:'tBNB',chainId:'97'}
+  {id:'bsc-mainnet',name:'BNB Smart Chain',symbol:'BNB',chainId:'56'}
 ];
 export function NetworkPicker({value,onChange}:{value:string;onChange:(value:string)=>void}) {
   return <select aria-label="Active network" className="input !h-11 !w-[min(15rem,65vw)] !max-w-none shrink-0 !py-2" value={value} onChange={event=>onChange(event.target.value)}>

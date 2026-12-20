@@ -1,12 +1,12 @@
 {
-  "networkId": "bsc-testnet",
-  "port": 3202,
-  "database": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_testnet_signer","user":"evm_bsc_testnet_signer"},
+  "networkId": "bsc-mainnet",
+  "port": 3222,
+  "database": {"host":"/var/run/postgresql","database":"blackchin_evm_bsc_mainnet_signer","user":"evm_bsc_mainnet_signer"},
   "scannerStartHeight": "0",
   "nativeTraceMode": "parity",
   "vaultAddress": "http://127.0.0.1:8200",
-  "vaultKeyName": "blackchin-evm-bsc-testnet",
-  "vaultTokenFile": "/run/blackchin-evm-bsc-testnet/vault-token",
-  "authorityPublicKeyFile": "/etc/blackchin-evm/bsc_testnet/signer/authority-public.pem",
-  "transportKeyFile": "/etc/blackchin-evm/bsc_testnet/signer/transport.key"
+  "vaultKeyName": "blackchin-evm-bsc-mainnet",
+  "vaultTokenFile": "/run/blackchin-evm-bsc-mainnet/vault-token",
+  "authorityPublicKeyFile": "/etc/blackchin-evm/bsc_mainnet/signer/authority-public.pem",
+  "transportKeyFile": "/etc/blackchin-evm/bsc_mainnet/signer/transport.key"
 }

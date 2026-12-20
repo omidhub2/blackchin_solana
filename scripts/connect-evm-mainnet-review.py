@@ -7,9 +7,9 @@ import time
 import subprocess
 import tempfile
 
-NETWORKS = ('bsc_testnet', 'ethereum_sepolia')
-MAP = 'blackchin_evm_testnet_review'
-MARKER = '# BLACKCHIN EVM TESTNET REVIEW'
+NETWORKS = ('bsc_mainnet', 'ethereum_mainnet')
+MAP = 'blackchin_evm_mainnet_review'
+MARKER = '# BLACKCHIN EVM MAINNET REVIEW'
 BACKUP_SUFFIX = '.before-evm-review'
 
 
@@ -63,7 +63,7 @@ def prepare():
         raise SystemExit('Existing PostgreSQL authentication errors require inspection.')
     for database, role in rows():
         if sql("SELECT count(*) FROM pg_database WHERE datname='" + database + "'") != '1' or sql("SELECT count(*) FROM pg_roles WHERE rolname='" + role + "'") != '1':
-            raise SystemExit('Expected testnet database/role is missing.')
+            raise SystemExit('Expected Mainnet database/role is missing.')
     for path in paths:
         backup = Path(str(path) + BACKUP_SUFFIX)
         if backup.exists():

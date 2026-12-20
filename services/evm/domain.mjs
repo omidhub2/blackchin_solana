@@ -10,9 +10,7 @@ export const ERC20 = new Interface(['function transfer(address to,uint256 amount
   'function name() view returns (string)', 'function symbol() view returns (string)',
   'event Transfer(address indexed from,address indexed to,uint256 value)']);
 export const EVM_NETWORKS = Object.freeze({ 'ethereum-mainnet': { chainId: '1', symbol: 'ETH', feeMode: 'eip1559' },
-  'bsc-mainnet': { chainId: '56', symbol: 'BNB', feeMode: 'legacy' },
-  'bsc-testnet': { chainId: '97', symbol: 'tBNB', feeMode: 'legacy' },
-  'ethereum-sepolia': { chainId: '11155111', symbol: 'ETH', feeMode: 'eip1559' } });
+  'bsc-mainnet': { chainId: '56', symbol: 'BNB', feeMode: 'legacy' } });
 export function address(value) {
   try { const result = getAddress(value); if (result === ZeroAddress) throw Error(); return result.toLowerCase(); }
   catch { throw fail('INVALID_EVM_ADDRESS', 'Enter a valid non-zero EVM address.', 400); }
