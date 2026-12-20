@@ -12,6 +12,7 @@ import re
 import runpy
 import secrets
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -34,6 +35,21 @@ def cwd(unit):return Path(run('systemctl','show',unit,'-p','WorkingDirectory','-
 def protected(path):
  if path.is_symlink() or path.stat().st_uid!=0 or path.stat().st_mode&0o007:raise RuntimeError('Unsafe protected file: '+str(path))
  return path.read_bytes(),path.stat()
+
+def read_trongrid_env(path):
+ fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+ try:
+  meta=os.fstat(fd)
+  if not stat.S_ISREG(meta.st_mode) or meta.st_uid!=0 or meta.st_gid!=0 or meta.st_mode&0o077 or meta.st_size>4096:raise RuntimeError('TronGrid environment must be a root-only regular file.')
+  with os.fdopen(fd,'r',encoding='utf-8') as stream:
+   fd=None
+   lines=[line.strip() for line in stream.read(4097).splitlines() if line.strip() and not line.lstrip().startswith('#')]
+  if len(lines)!=1 or not lines[0].startswith('TRONGRID_API_KEY='):raise RuntimeError('TronGrid environment must contain exactly one TRONGRID_API_KEY entry.')
+  value=lines[0].partition('=')[2]
+  if not re.fullmatch('[A-Za-z0-9_-]{16,256}',value):raise RuntimeError('Invalid TronGrid API key format in protected environment.')
+  return value
+ finally:
+  if fd is not None:os.close(fd)
 def public_file(path):
  if path.is_symlink() or path.stat().st_uid!=0 or path.stat().st_mode&0o022:raise RuntimeError('Unsafe public configuration file: '+str(path))
  return path.read_bytes(),path.stat()
@@ -143,6 +159,14 @@ def main(args):
  BASE.mkdir(mode=0o755,exist_ok=True)
  if BASE.is_symlink() or BASE.stat().st_uid!=0 or BASE.stat().st_mode&0o022:raise RuntimeError('Unsafe TRON configuration directory.')
  bootstrap=BASE/'bootstrap-rpc.key'
+ env_path=BASE/'trongrid.env'
+ if env_path.exists() or env_path.is_symlink():
+  value=read_trongrid_env(env_path)
+  if bootstrap.exists() or bootstrap.is_symlink():
+   if protected(bootstrap)[0].decode().strip()!=value:raise RuntimeError('Existing TronGrid credentials differ; preserved. Review configuration before activation.')
+  else:save(bootstrap,value+'\n',mode=0o600)
+  value=None
+  print('Using protected TronGrid environment: '+str(env_path),flush=True)
  if not bootstrap.exists():
   value=getpass.getpass('TronGrid production API key (hidden): ').strip()
   if not re.fullmatch('[A-Za-z0-9_-]{16,256}',value):raise RuntimeError('A TronGrid API key is required. No wallet services changed.')
