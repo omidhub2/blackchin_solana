@@ -26,7 +26,37 @@ def scanner_config(config,kind):
     elif kind!='api':raise RuntimeError('UNSUPPORTED_SERVICE_KIND')
     return result
 
-def main(activate):
+def batch_config(config,batch):
+    if type(batch) is not int or not 1<=batch<=100:raise RuntimeError('INVALID_CATCHUP_BATCH')
+    if config.get('networkId')!='bsc-mainnet' or config.get('nativeTraceMode')!='direct-only' or config.get('scannerLogRangeEnabled') is not True or config.get('rpcMinIntervalMs')!=100 or type(config.get('rpcReadRetryLimit')) is not int or not 0<=config['rpcReadRetryLimit']<=2:raise RuntimeError('VERIFIED_RANGE_SCANNER_CONFIGURATION_REQUIRED')
+    result=dict(config);result['scannerBatchSize']=batch;return result
+
+def tune_batch(tool,helper,batch,activate):
+    run=tool['run'];write=tool['write'];path=FOLDER/'worker.json';data,info=tool['protected'](path)
+    original=json.loads(data);updated=batch_config(original,batch)
+    if updated==original:print('Requested BSC batch is already configured. No service restarted.');return
+    print('BSC catch-up batch '+str(original.get('scannerBatchSize',10))+' -> '+str(batch)+'. RPC pace, 25-block verification windows, cursor and financial policies preserved.',flush=True)
+    if not activate:print('Use --activate to apply this worker-only configuration change.');return
+    backup=Path('/var/backups/blackchin-evm')/('bsc-batch-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'-'+str(os.getpid()));backup.mkdir(mode=0o700,parents=True);write(backup/'worker.json',data,0o600,0)
+    def generation():
+        return run('/usr/sbin/runuser','-u','postgres','--','/usr/bin/psql','-X','-w','-At','-v','ON_ERROR_STOP=1','-d','blackchin_evm_bsc_mainnet',input="SELECT last_success::text FROM evm_worker_health WHERE name='scanner';",capture_output=True,text=True).stdout.strip()
+    try:
+        run('systemctl','stop',UNITS[1],timeout=90)
+        before=helper['database_state']('bsc-mainnet')['height'];previous_success=generation()
+        write(path,(json.dumps(updated,indent=2)+'\n').encode(),info.st_mode&0o777,info.st_gid)
+        run('systemctl','start',UNITS[1],timeout=90)
+        deadline=time.monotonic()+180;verified=False
+        while time.monotonic()<deadline:
+            state=tool['worker_status']('bsc-mainnet');print(json.dumps({'networkId':'bsc-mainnet','cursor':state['cursor'],'workers':state['workers']}),flush=True)
+            if tool['resumed'](state,before) and generation()!=previous_success:verified=True;break
+            time.sleep(5)
+        if not verified:raise RuntimeError('NEW_CATCHUP_BATCH_SUCCESS_NOT_VERIFIED')
+    except BaseException:
+        run('systemctl','stop',UNITS[1],timeout=90);write(path,data,info.st_mode&0o777,info.st_gid);run('systemctl','start',UNITS[1],timeout=90)
+        print('Previous BSC worker configuration restored. Cursor progress retained.',flush=True);raise
+    print('A complete new BSC catch-up batch succeeded. RPC spacing/retry caps unchanged; no cursor reset, financial policy or key change. Other services were not restarted.')
+
+def main(activate,batch=None):
     if os.geteuid()!=0:raise RuntimeError('SUDO_REQUIRED')
     os.environ['PATH']='/usr/sbin:/usr/bin:/sbin:/bin';repo=Path(__file__).resolve().parents[1]
     tool=runpy.run_path(str(repo/'scripts/activate-publicnode-access.py'))
@@ -44,7 +74,9 @@ def main(activate):
     target=previous.parent/('bsc-ranges-'+revision)
     if previous==target:
         if any((target/'services/evm'/name).read_bytes()!=data for name,data in content.items()):raise RuntimeError('ACTIVE_RANGE_SOURCE_MISMATCH')
+        if batch is not None:tune_batch(tool,helper,batch,activate);return
         print(json.dumps({'alreadyInstalled':True,'status':tool['worker_status']('bsc-mainnet')}));return
+    if batch is not None:raise RuntimeError('INSTALL_VERIFIED_RANGE_SCANNER_BEFORE_BATCH_TUNING')
     baseline=json.loads((repo/'infra/evm/bsc-range-scanner-baseline.json').read_text())
     for name,expected in baseline.items():
         if hashlib.sha256((previous/name).read_bytes()).hexdigest()!=expected:raise RuntimeError('RUNNING_BSC_SOURCE_CHANGED')
@@ -104,8 +136,9 @@ def main(activate):
     print('Measure backlog reduction before declaring deposits current. Polygon, Ethereum, TRON, Solana and Walwel runtimes were not changed.')
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--activate',action='store_true')
-    try:main(parser.parse_args().activate)
+    parser=argparse.ArgumentParser();parser.add_argument('--activate',action='store_true');parser.add_argument('--batch-size',type=int,choices=range(1,101),metavar='1..100')
+    try:
+        args=parser.parse_args();main(args.activate,args.batch_size)
     except Exception as error:
         code=str(error) if str(error).isupper() and all(c.isalpha() or c=='_' for c in str(error)) else 'VALIDATION_OR_SERVICE_CHECK_FAILED'
         raise SystemExit('BSC range upgrade stopped: '+code+'. No private process output or credentials printed.') from None

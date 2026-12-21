@@ -23,7 +23,7 @@ async function fixture(t,range){
  const rpc={verifyNetworkIdentity:async()=>true,finalizedHeight:async()=>25n,
   call:async(method,params)=>{calls.push({method,params});if(method==='eth_getBlockByNumber'){const n=Number(BigInt(params[0]));return {number:params[0],hash:hash(n),parentHash:malicious==='parent'&&n===3?hash(999):hash(n-1),transactions:n===2?[{to:wallet,from:sender,value:'0x9',hash:hash(901)}]:[]};}if(method==='eth_getLogs')return BigInt(params[0].fromBlock)===2n?[log]:[];throw Error('Unexpected RPC');},
   receipt:async tx=>({transactionHash:tx,blockHash:malicious==='receipt'?hash(999):hash(2),status:'0x1',logs:tx===hash(900)?[log]:[]})};
- if(range)rpc.scanTransferLogsRange=async input=>{calls.push({method:'range',input});return [{...log,...(malicious==='log'?{blockHash:hash(999)}:{})}];};
+ if(range)rpc.scanTransferLogsRange=async input=>{calls.push({method:'range',input});return BigInt(input.first.number)<=2n&&BigInt(input.last.number)>=2n?[{...log,...(malicious==='log'?{blockHash:hash(999)}:{})}]:[];};
  return {pg,db,rpc,calls,setFault:value=>{malicious=value;},scanner:createEvmScanner({db,networkId,rpc,startHeight:'1',nativeTraceMode:'direct-only'})};
 }
 
@@ -53,5 +53,12 @@ test('receipt mismatch cannot credit a block or skip its position in history',as
  assert.equal((await f.pg.query('SELECT height FROM evm_scanner_cursor')).rows[0].height,1);
  assert.equal((await f.pg.query('SELECT count(*)::int AS n FROM evm_chain_events')).rows[0].n,0);
  f.setFault(null);await f.scanner.run(25);assert.equal((await f.pg.query('SELECT height FROM evm_scanner_cursor')).rows[0].height,25);
+ assert.equal((await f.pg.query('SELECT count(*)::int AS n FROM evm_chain_events')).rows[0].n,2);
+});
+test('a 100-block catch-up job retains four contiguous 25-block windows and one credit per transfer',async t=>{
+ const f=await fixture(t,true);f.rpc.finalizedHeight=async()=>100n;await f.scanner.run(100);
+ const windows=f.calls.filter(row=>row.method==='range').map(row=>[Number(BigInt(row.input.first.number)),Number(BigInt(row.input.last.number))]);
+ assert.deepEqual(windows,[[1,25],[26,50],[51,75],[76,100]]);
+ assert.equal((await f.pg.query('SELECT height FROM evm_scanner_cursor')).rows[0].height,100);
  assert.equal((await f.pg.query('SELECT count(*)::int AS n FROM evm_chain_events')).rows[0].n,2);
 });
