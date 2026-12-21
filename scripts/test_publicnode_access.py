@@ -15,9 +15,11 @@ class PublicNodeAccess(unittest.TestCase):
             for mode in self.module['MODES']:
                 url,headers=auth(network,token,mode);parsed=urllib.parse.urlsplit(url)
                 self.assertEqual(parsed.scheme,'https');self.assertEqual(parsed.hostname,host)
-                if mode.startswith('query-'):self.assertEqual(urllib.parse.parse_qs(parsed.query)[mode.removeprefix('query-')],[token])
-                else:self.assertNotIn(token,url);self.assertIn(token,str(headers))
-        with self.assertRaises(KeyError):auth('unsupported','secret','bearer')
+                self.assertEqual(urllib.parse.unquote(parsed.path[1:]),token)
+                self.assertEqual(parsed.query,'');self.assertEqual(headers,{'Content-Type':'application/json'})
+        with self.assertRaises(KeyError):auth('unsupported','secret','endpoint-path')
+        for mode in ('bearer','x-api-key','query-token',None):
+            with self.assertRaisesRegex(self.module['ProbeError'],'UNKNOWN_AUTHENTICATION_MODE'):auth('bsc-mainnet','secret',mode)
 
     def test_redirects_never_forward_a_credential(self):
         with self.assertRaisesRegex(self.module['ProbeError'],'RPC_REDIRECT_REJECTED'):
@@ -30,7 +32,7 @@ class PublicNodeAccess(unittest.TestCase):
             def read(self):return json.dumps({'jsonrpc':'2.0','id':1,'error':{'code':-1,'message':'fixture-secret-sensitive'}}).encode()
         opener=type('Opener',(),{'open':lambda *_args,**_kwargs:Response()})()
         with patch('urllib.request.build_opener',return_value=opener),patch('time.sleep'):
-            with self.assertRaises(self.module['ProbeError']) as caught:self.module['rpc']('bsc-mainnet','fixture-secret-sensitive','bearer','eth_chainId',[])
+            with self.assertRaises(self.module['ProbeError']) as caught:self.module['rpc']('bsc-mainnet','fixture-secret-sensitive','endpoint-path','eth_chainId',[])
         self.assertEqual(str(caught.exception),'RPC_RESPONSE_REJECTED')
 
 if __name__=='__main__':unittest.main()

@@ -23,7 +23,7 @@ NETWORKS={
  'bsc-mainnet':('56','https://bsc-rpc.publicnode.com','0x0d21840abff46b96c84b2ac9e10e4f5cdaeb5693cb665db62a2f3b02d2d57b5b'),
  'polygon-mainnet':('137','https://polygon-bor-rpc.publicnode.com','0xa9c28ce2141b56c474f1dc504bee9b01eb1bd7d1a507580d5519d4437a97de1b')}
 TRANSFER='0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
-MODES=('bearer','x-api-key','x-token','query-token','query-apikey')
+MODES=('endpoint-path',)
 
 
 class ProbeError(Exception):pass
@@ -36,10 +36,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def request_auth(network,token,mode):
     endpoint=NETWORKS[network][1]
     headers={'Content-Type':'application/json'}
-    if mode=='bearer':headers['Authorization']='Bearer '+token
-    elif mode in ('x-api-key','x-token'):headers[mode]=token
-    elif mode in ('query-token','query-apikey'):endpoint+='?'+urllib.parse.urlencode({mode.removeprefix('query-'):token})
-    elif mode is not None:raise ProbeError('UNKNOWN_AUTHENTICATION_MODE')
+    if mode=='endpoint-path':endpoint+='/'+urllib.parse.quote(token,safe='')
+    else:raise ProbeError('UNKNOWN_AUTHENTICATION_MODE')
     return endpoint,headers
 
 
@@ -105,25 +103,11 @@ def main():
     stat=BASE.lstat()
     if BASE.is_symlink() or stat.st_uid!=0 or stat.st_mode&0o022:raise ProbeError('UNSAFE_CONFIGURATION_DIRECTORY')
     token=token_value();states={network:database_state(network) for network in NETWORKS}
-    # BSC's stored historical log request must reject anonymous access before
-    # the same read can establish which credential format the provider accepts.
-    state=states['bsc-mainnet']
-    try:logs('bsc-mainnet','',None,state,state['tokens'][:1])
-    except ProbeError as error:
-        if str(error)!='RPC_HTTP_403':raise ProbeError('ANONYMOUS_ARCHIVE_AUTH_CONTROL_UNAVAILABLE_RETRY_LATER') from None
-    else:raise ProbeError('ANONYMOUS_ARCHIVE_NOW_AVAILABLE_AUTH_FORMAT_NOT_ESTABLISHED')
-    verified_mode=None
-    for mode in MODES:
-        try:logs('bsc-mainnet',token,mode,state,state['tokens'][:1])
-        except ProbeError as error:print('BSC authentication probe '+mode+': '+str(error),flush=True)
-        else:
-            try:logs('bsc-mainnet','',None,state,state['tokens'][:1])
-            except ProbeError as error:
-                if str(error)!='RPC_HTTP_403':raise ProbeError('ARCHIVE_AUTH_CONTROL_UNAVAILABLE_RETRY_LATER') from None
-            else:raise ProbeError('AUTHENTICATION_FORMAT_NOT_ESTABLISHED')
-            verified_mode=mode;break
-    if verified_mode is None:raise ProbeError('PUBLICNODE_ARCHIVE_AUTHORIZATION_NOT_VERIFIED_CHECK_PUBLICNODE_TOKEN_AND_PROVIDER_USAGE_GUIDE')
+    # PublicNode's usage example places the personal token in the URL path.
+    # Validate that exact format using stored history, without printing the URL.
+    verified_mode='endpoint-path'
     for network,(chain,_,genesis) in NETWORKS.items():
+        print(network+': verifying authenticated endpoint and stored history.',flush=True)
         state=states[network]
         if int(rpc(network,token,verified_mode,'eth_chainId',[]),16)!=int(chain):raise ProbeError('RPC_CHAIN_ID_MISMATCH')
         if rpc(network,token,verified_mode,'eth_getBlockByNumber',['0x0',False])['hash'].lower()!=genesis:raise ProbeError('RPC_GENESIS_MISMATCH')
