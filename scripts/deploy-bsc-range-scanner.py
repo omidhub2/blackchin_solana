@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Opt-in BSC range scanning. Preserve custody, policies and every cursor."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+import time
+
+FILES=('rpc.mjs','config.mjs','scanner.mjs','scanner-range.mjs','rpc-read-policy.mjs')
+UNITS=('blackchin-evm-api@bsc_mainnet','blackchin-evm-worker@bsc_mainnet')
+FOLDER=Path('/etc/blackchin-evm/bsc_mainnet')
+
+def scanner_config(config,kind):
+    result=dict(config)
+    if result.get('networkId')!='bsc-mainnet':raise RuntimeError('BSC_CONFIGURATION_REQUIRED')
+    result.update(rpcMinIntervalMs=100,rpcReadRetryLimit=2)
+    if kind=='worker':
+        if result.get('nativeTraceMode')!='direct-only':raise RuntimeError('EXISTING_DIRECT_TRANSFER_MODE_REQUIRED')
+        result.update(scannerLogRangeEnabled=True)
+    elif kind!='api':raise RuntimeError('UNSUPPORTED_SERVICE_KIND')
+    return result
+
+def main(activate):
+    if os.geteuid()!=0:raise RuntimeError('SUDO_REQUIRED')
+    os.environ['PATH']='/usr/sbin:/usr/bin:/sbin:/bin';repo=Path(__file__).resolve().parents[1]
+    tool=runpy.run_path(str(repo/'scripts/activate-publicnode-access.py'))
+    helper=runpy.run_path(str(repo/'scripts/stage-publicnode-access.py'))
+    run=tool['run'];write=tool['write'];protected=tool['protected']
+    lock=os.open('/run/lock/blackchin-publicnode.lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600)
+    if os.fstat(lock).st_uid!=0 or os.fstat(lock).st_mode&0o077:raise RuntimeError('UNSAFE_LOCK')
+    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    state=helper['database_state']('bsc-mainnet')
+    previous=Path(run('systemctl','show',UNITS[0],'-p','WorkingDirectory','--value',capture_output=True,text=True).stdout.strip()).resolve(strict=True)
+    peer=run('systemctl','show',UNITS[1],'-p','WorkingDirectory','--value',capture_output=True,text=True).stdout.strip()
+    if previous.parent!=Path('/opt/blackchin-evm/releases') or str(previous)!=peer or previous.stat().st_uid!=0 or previous.stat().st_mode&0o022:raise RuntimeError('UNEXPECTED_BSC_SERVICE_RUNTIME')
+    content={name:(repo/'services/evm'/name).read_bytes() for name in FILES}
+    revision=hashlib.sha256(b''.join(content.values())).hexdigest()[:16]
+    target=previous.parent/('bsc-ranges-'+revision)
+    if previous==target:
+        if any((target/'services/evm'/name).read_bytes()!=data for name,data in content.items()):raise RuntimeError('ACTIVE_RANGE_SOURCE_MISMATCH')
+        print(json.dumps({'alreadyInstalled':True,'status':tool['worker_status']('bsc-mainnet')}));return
+    baseline=json.loads((repo/'infra/evm/bsc-range-scanner-baseline.json').read_text())
+    for name,expected in baseline.items():
+        if hashlib.sha256((previous/name).read_bytes()).hexdigest()!=expected:raise RuntimeError('RUNNING_BSC_SOURCE_CHANGED')
+    if target.exists():
+        if target.is_symlink() or target.stat().st_uid!=0 or target.stat().st_mode&0o022 or (target/'BSC_RANGE_BASE').read_text().strip()!=str(previous) or any((target/'services/evm'/name).read_bytes()!=data for name,data in content.items()):raise RuntimeError('PREPARED_RANGE_RUNTIME_MISMATCH')
+    else:
+        with tempfile.TemporaryDirectory(prefix='.bsc-ranges-',dir=previous.parent) as name:
+            stage=Path(name)/'release';shutil.copytree(previous,stage,copy_function=os.link,symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
+            for name,data in content.items():write(stage/'services/evm'/name,data,0o644,0)
+            write(stage/'BSC_RANGE_BASE',(str(previous)+'\n').encode(),0o644,0);stage.chmod(0o755);stage.rename(target)
+    if not helper['ENV'].is_file():raise RuntimeError('PROTECTED_PUBLICNODE_TOKEN_REQUIRED')
+    token=helper['token_value']();url,_=helper['request_auth']('bsc-mainnet',token,'endpoint-path')
+    originals={};changes={};configs={};drops={}
+    for kind,unit in zip(('api','worker'),UNITS):
+        path=FOLDER/(kind+'.json');data,info=protected(path);config=json.loads(data)
+        if config.get('rpcUrl')!=url or config.get('tokenLogsUrl')!=url:raise RuntimeError('VERIFIED_PUBLICNODE_CONNECTION_REQUIRED')
+        configs[kind]=scanner_config(config,kind);originals[path]=(data,info);changes[path]=(json.dumps(configs[kind],indent=2)+'\n').encode()
+        drop=Path('/etc/systemd/system')/(unit+'.service.d/zzzzzz-bsc-range-scanner.conf')
+        if drop.exists() or drop.is_symlink():raise RuntimeError('EXISTING_RANGE_OVERRIDE_PRESERVED')
+        drops[unit]=drop
+    if not activate:print('Prepared guarded BSC runtime. Use --activate for a read-only provider preflight and controlled API/worker restart. No cursor/policy/key changed.');return
+    backup=Path('/var/backups/blackchin-evm')/('range-scanner-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'-'+str(os.getpid()));backup.mkdir(mode=0o700,parents=True)
+    for path,(data,_) in originals.items():write(backup/path.name,data,0o600,0)
+    try:
+        run('systemctl','stop',*UNITS,timeout=90)
+        # Preflight the bounded range against the provider using the actual saved
+        # cursor. The token is supplied on stdin, never in command arguments.
+        payload={'config':configs['worker'],'state':helper['database_state']('bsc-mainnet')}
+        state=payload['state']
+        code="const{readFileSync}=await import('node:fs');const input=JSON.parse(readFileSync(0,'utf8'));const{rpcFor}=await import("+json.dumps((target/'services/evm/config.mjs').as_uri())+");const rpc=rpcFor(input.config);await rpc.verifyNetworkIdentity();const first=await rpc.call('eth_getBlockByNumber',['0x'+(BigInt(input.state.height)+1n).toString(16),false]);const last=await rpc.call('eth_getBlockByNumber',['0x'+(BigInt(input.state.height)+25n).toString(16),false]);if(first.parentHash.toLowerCase()!==input.state.hash)throw Error('Canonical cursor mismatch');await rpc.scanTransferLogsRange({first,last,contracts:input.state.tokens,toTopics:['0x'+'0'.repeat(63)+'1']});console.log('Authenticated range provider and saved canonical cursor verified. No database writes.');"
+        result=run('/usr/sbin/runuser','-u','evm_bsc_mainnet_worker','--','/usr/bin/node','--input-type=module','-e',code,input=json.dumps(payload),capture_output=True,text=True,timeout=90)
+        print(result.stdout.strip(),flush=True)
+        for path,data in changes.items():info=originals[path][1];write(path,data,info.st_mode&0o777,info.st_gid)
+        for unit,path in drops.items():path.parent.mkdir(parents=True,exist_ok=True);write(path,('[Service]\nWorkingDirectory='+str(target)+'\n').encode(),0o644,0)
+        run('systemctl','daemon-reload');run('systemctl','start',*UNITS,timeout=90)
+        deadline=time.monotonic()+180;verified=False
+        while time.monotonic()<deadline:
+            status=tool['worker_status']('bsc-mainnet')
+            print(json.dumps({'networkId':'bsc-mainnet','cursor':status['cursor'],'workers':status['workers']}),flush=True)
+            if tool['resumed'](status,state['height']):verified=True;break
+            time.sleep(5)
+        if not verified:raise RuntimeError('RANGE_SCANNER_PROGRESS_NOT_VERIFIED')
+    except BaseException:
+        run('systemctl','stop',*UNITS,timeout=90)
+        for path,(data,info) in originals.items():write(path,data,info.st_mode&0o777,info.st_gid)
+        for path in drops.values():path.unlink(missing_ok=True)
+        run('systemctl','daemon-reload');run('systemctl','start',*UNITS,timeout=90)
+        print('Previous BSC runtime/settings restored. Cursor/audit progress retained; no key or policy changed.',flush=True);raise
+    print('BSC bounded range scanner active; readonly HTTP 429 retries and request pacing enabled. No block skipped, cursor reset, policy/key change or new transfer request created.')
+    print('Measure backlog reduction before declaring deposits current. Polygon, Ethereum, TRON, Solana and Walwel runtimes were not changed.')
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--activate',action='store_true')
+    try:main(parser.parse_args().activate)
+    except Exception as error:
+        code=str(error) if str(error).isupper() and all(c.isalpha() or c=='_' for c in str(error)) else 'VALIDATION_OR_SERVICE_CHECK_FAILED'
+        raise SystemExit('BSC range upgrade stopped: '+code+'. No private process output or credentials printed.') from None

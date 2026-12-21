@@ -1,25 +1,40 @@
 import { ERC20, Transaction, address, amount, fail, network, transferCall } from './domain.mjs';
 import { keccak256, decodeBytes32String } from 'ethers';
+import {createReadRpcPolicy} from './rpc-read-policy.mjs';
 
 function integer(value) { if (typeof value !== 'string' || !/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value)) throw fail('INVALID_RPC_INTEGER'); return BigInt(value); }
 const hex = value => '0x' + BigInt(value).toString(16);
-export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000, minRequestIntervalMs = 0 }) {
+export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000, minRequestIntervalMs = 0, readRetryLimit=0, scannerLogRangeEnabled=false }) {
   const config = network(networkId), endpoint = new URL(url);
   const logsEndpoint = tokenLogsUrl ? new URL(tokenLogsUrl) : null;
   if (logsEndpoint && (logsEndpoint.protocol !== 'https:' || logsEndpoint.username || logsEndpoint.password || logsEndpoint.hash)) throw Error('Verified HTTPS token log RPC required');
   if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.hash || !/^0x[0-9a-f]{64}$/i.test(expectedGenesisHash) ||
       !Number.isSafeInteger(confirmations) || confirmations < 1) throw Error('Verified HTTPS EVM RPC configuration required');
   if (!Number.isSafeInteger(minRequestIntervalMs) || minRequestIntervalMs < 0 || minRequestIntervalMs > 5000) throw Error('Invalid RPC request interval');
-  let sequence = 0, nextRequestAt = 0;
+  let sequence = 0;
+  const readPolicy=createReadRpcPolicy({intervalMs:minRequestIntervalMs,retries:readRetryLimit});
   async function request(target, method, params = []) {
+    return readPolicy(method,async()=>{
     const requestId = ++sequence;
-    if(minRequestIntervalMs){const now=Date.now(),wait=Math.max(0,nextRequestAt-now);nextRequestAt=Math.max(now,nextRequestAt)+minRequestIntervalMs;if(wait)await new Promise(resolve=>setTimeout(resolve,wait));}
     let response, body;
     try { response = await fetchImpl(target, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) }); body = await response.json(); }
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) }); }
     catch { throw fail('EVM_RPC_UNAVAILABLE', 'Network RPC is unavailable', 503); }
-    if (!response.ok || body.id !== requestId || body.jsonrpc !== '2.0' || body.error || !Object.hasOwn(body, 'result')) throw fail('EVM_RPC_REJECTED', 'The network could not complete this operation', 503);
+    if(response.status===429){const retry=response.headers?.get?.('retry-after');const delay=retry&&/^\d+(?:\.\d+)?$/.test(retry)?Number(retry)*1000:retry?Date.parse(retry)-Date.now():undefined;try{await response.body?.cancel?.();}catch{}throw Object.assign(fail('EVM_RPC_RATE_LIMITED','RPC provider rate limit',503),{retryAfterMs:delay});}
+    try{body=await response.json();}catch{throw fail('EVM_RPC_UNAVAILABLE','Network RPC is unavailable',503);}
+    if (!response.ok || !body || body.id !== requestId || body.jsonrpc !== '2.0' || body.error || !Object.hasOwn(body, 'result')) throw fail('EVM_RPC_REJECTED', 'The network could not complete this operation', 503);
     return body.result;
+    });
+  }
+  async function scanTransferLogsRange({first,last,contracts,toTopics}){
+    const start=integer(first?.number),end=integer(last?.number);
+    if(end<start||end-start>=25n||!/^0x[0-9a-f]{64}$/i.test(first?.hash??'')||!/^0x[0-9a-f]{64}$/i.test(last?.hash??'')||!Array.isArray(contracts)||!contracts.length||contracts.some(value=>address(value)!==value)||!Array.isArray(toTopics)||!toTopics.length||toTopics.length>100||toTopics.some(value=>!/^0x[0-9a-f]{64}$/.test(value)))throw fail('INVALID_TOKEN_LOG_WINDOW');
+    const target=logsEndpoint??endpoint;
+    const [chain,left,right]=await Promise.all([request(target,'eth_chainId'),request(target,'eth_getBlockByNumber',[first.number,false]),request(target,'eth_getBlockByNumber',[last.number,false])]);
+    if(integer(chain).toString()!==config.chainId||integer(left?.number)!==start||integer(right?.number)!==end||left?.hash?.toLowerCase()!==first.hash.toLowerCase()||right?.hash?.toLowerCase()!==last.hash.toLowerCase())throw fail('TOKEN_LOG_NETWORK_MISMATCH');
+    const logs=[];
+    for(let offset=0;offset<contracts.length;offset+=5){const rows=await request(target,'eth_getLogs',[{fromBlock:first.number,toBlock:last.number,address:contracts.slice(offset,offset+5),topics:[ERC20.getEvent('Transfer').topicHash,null,toTopics]}]);if(!Array.isArray(rows))throw fail('INVALID_TRANSFER_LOGS');logs.push(...rows);}
+    return logs;
   }
   async function call(method, params = []) {
     if (method !== 'eth_getLogs' || !logsEndpoint) return request(endpoint, method, params);
@@ -123,7 +138,7 @@ export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash
     if (BigInt(available) < BigInt(amountAtomic) || BigInt(nativeAvailable) < maxFeeAtomic + (asset.kind === 'native' ? BigInt(amountAtomic) : 0n)) throw fail('INSUFFICIENT_BALANCE', 'Insufficient asset balance or native currency for gas');
     return { unsigned: tx.unsignedSerialized, unsignedHash: tx.unsignedHash, nonce: tx.nonce, gasLimit: gasLimit.toString(), maxFeeAtomic: maxFeeAtomic.toString(), amountAtomic, availableAtomic: available, nativeAvailableAtomic: nativeAvailable };
   }
-  return Object.freeze({ networkId, family: 'evm', chainId: config.chainId, call, verifyNetworkIdentity, getBalance, verifyToken, inspectToken, probeTokenLogs, estimate,
+  return Object.freeze({ networkId, family: 'evm', chainId: config.chainId, call, verifyNetworkIdentity, getBalance, verifyToken, inspectToken, probeTokenLogs, estimate,...(scannerLogRangeEnabled?{scanTransferLogsRange}:{}),
     async head() { return integer(await call('eth_blockNumber')); },
     finalizedHeight,
     async receipt(hash) { return call('eth_getTransactionReceipt', [hash]); },

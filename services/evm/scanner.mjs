@@ -1,8 +1,10 @@
 import { address, assetId, ERC20, fail } from './domain.mjs';
 import { transaction, emit } from './engine.mjs';
+import {createRangeScanner} from './scanner-range.mjs';
 
 export function createEvmScanner({ db, networkId, rpc, startHeight, nativeTraceMode = 'parity' }) {
   if (typeof startHeight !== 'string' || !/^(0|[1-9]\d*)$/.test(startHeight) || !['parity', 'direct-only'].includes(nativeTraceMode)) throw Error('Explicit scanner start height and trace mode required');
+  if(nativeTraceMode==='direct-only'&&typeof rpc.scanTransferLogsRange==='function')return createRangeScanner({db,networkId,rpc,startHeight});
   return {
     async run(limit = 10) {
       await rpc.verifyNetworkIdentity();
