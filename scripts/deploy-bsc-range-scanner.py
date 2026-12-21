@@ -75,7 +75,14 @@ def main(activate):
         payload={'config':configs['worker'],'state':helper['database_state']('bsc-mainnet')}
         state=payload['state']
         code="const{readFileSync}=await import('node:fs');const input=JSON.parse(readFileSync(0,'utf8'));const{rpcFor}=await import("+json.dumps((target/'services/evm/config.mjs').as_uri())+");const rpc=rpcFor(input.config);await rpc.verifyNetworkIdentity();const first=await rpc.call('eth_getBlockByNumber',['0x'+(BigInt(input.state.height)+1n).toString(16),false]);const last=await rpc.call('eth_getBlockByNumber',['0x'+(BigInt(input.state.height)+25n).toString(16),false]);if(first.parentHash.toLowerCase()!==input.state.hash)throw Error('Canonical cursor mismatch');await rpc.scanTransferLogsRange({first,last,contracts:input.state.tokens,toTopics:['0x'+'0'.repeat(63)+'1']});console.log('Authenticated range provider and saved canonical cursor verified. No database writes.');"
-        result=run('/usr/sbin/runuser','-u','evm_bsc_mainnet_worker','--','/usr/bin/node','--input-type=module','-e',code,input=json.dumps(payload),capture_output=True,text=True,timeout=90)
+        code="try{"+code+"}catch(error){console.log(JSON.stringify({check:'range_provider_preflight',ok:false,error:typeof error.code==='string'&&/^[A-Z_]{1,80}$/.test(error.code)?error.code:'PREFLIGHT_FAILED'}));process.exitCode=1;}"
+        try:result=run('/usr/sbin/runuser','-u','evm_bsc_mainnet_worker','--','/usr/bin/node','--input-type=module','-e',code,input=json.dumps(payload),capture_output=True,text=True,timeout=90)
+        except subprocess.CalledProcessError as error:
+            for line in (error.stdout or '').splitlines():
+                try:report=json.loads(line)
+                except ValueError:continue
+                if isinstance(report,dict) and set(report)=={'check','ok','error'} and report['check']=='range_provider_preflight' and report['ok'] is False and isinstance(report['error'],str) and report['error'].isupper() and all(c.isalpha() or c=='_' for c in report['error']):print(json.dumps(report),flush=True)
+            raise RuntimeError('RANGE_PROVIDER_PREFLIGHT_FAILED') from None
         print(result.stdout.strip(),flush=True)
         for path,data in changes.items():info=originals[path][1];write(path,data,info.st_mode&0o777,info.st_gid)
         for unit,path in drops.items():path.parent.mkdir(parents=True,exist_ok=True);write(path,('[Service]\nWorkingDirectory='+str(target)+'\n').encode(),0o644,0)
