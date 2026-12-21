@@ -20,9 +20,13 @@ import urllib.request
 BASE=Path('/opt/walwel')
 ENV=Path('/etc/walwel/api.env')
 UNITS=('walwel-api','walwel-web')
+SYSTEM_PATH='/usr/sbin:/usr/bin:/sbin:/bin'
 
 
 def run(*args,**kwargs):
+    executable=shutil.which(args[0],path=SYSTEM_PATH)
+    if not executable:raise RuntimeError('Required system executable missing: '+args[0])
+    args=(executable,*args[1:])
     return subprocess.run(args,cwd='/',check=True,**kwargs)
 
 
@@ -84,6 +88,10 @@ def main(args):
         print('Plan: verify Walwel artifact and unchanged identity/dependencies, back up its local database, apply additive schema v2, install exact guarded private user-MFA adapters, and restart the affected services. No wallet/payment or core policy change.')
         return
     if os.geteuid()!=0:raise RuntimeError('Run the verified upgrade with sudo. Existing protected settings are reused.')
+    # Private probes have a deliberately minimal child environment. Resolve
+    # system tools before applying it; runuser lives outside /usr/bin on Ubuntu.
+    # The bundled core adapter also inherits this fixed system-only PATH.
+    os.environ['PATH']=SYSTEM_PATH
     if not re.fullmatch('[a-f0-9]{40}',args.commit) or not re.fullmatch('[a-f0-9]{64}',args.sha256):raise RuntimeError('Exact artifact identity required.')
     descriptor=os.open('/run/lock/walwel-multichain.lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600)
     if os.fstat(descriptor).st_uid!=0 or os.fstat(descriptor).st_mode&0o077:raise RuntimeError('Unsafe deployment lock.')
