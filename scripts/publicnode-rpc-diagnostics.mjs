@@ -5,6 +5,8 @@ export function safeRpcResult(method,response,body,requestId){
 }
 
 export async function probePublicNodeScanner(input,emit=row=>console.log(JSON.stringify(row))){
+ const limit=input.maxBlocks??25;
+ if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw Error('Probe block limit must be between 1 and 100');
  const {pathToFileURL}=await import('node:url');
  const {rpcFor}=await import(pathToFileURL(input.runtime+'/services/evm/config.mjs').href);
  const originalFetch=globalThis.fetch;let requests=0,blocks=0,last=null;
@@ -19,7 +21,7 @@ export async function probePublicNodeScanner(input,emit=row=>console.log(JSON.st
   const rpc=rpcFor(input.config);await rpc.verifyNetworkIdentity();const final=await rpc.finalizedHeight();
   const owned=new Set(input.accounts.map(row=>row.toLowerCase()));
   let previous=input.state.hash.toLowerCase();
-  for(let height=BigInt(input.state.height)+1n;height<=final&&blocks<25;height++){
+  for(let height=BigInt(input.state.height)+1n;height<=final&&blocks<limit;height++){
    const tag='0x'+height.toString(16),block=await rpc.call('eth_getBlockByNumber',[tag,true]);
    if(!block||BigInt(block.number)!==height||block.parentHash?.toLowerCase()!==previous)throw {code:'CANONICAL_BLOCK_MISMATCH'};
    for(const tx of block.transactions){if(tx.to&&owned.has(tx.to.toLowerCase())&&BigInt(tx.value)>0n)await rpc.receipt(tx.hash);}
@@ -32,6 +34,7 @@ export async function probePublicNodeScanner(input,emit=row=>console.log(JSON.st
     }
    }
    previous=block.hash.toLowerCase();blocks++;
+   if(blocks%25===0)emit({check:'scanner_probe_progress',blocksRead:blocks,requests,noDatabaseWrites:true});
   }
   emit({check:'scanner_read_only_probe',ok:true,blocksRead:blocks,requests,noDatabaseWrites:true});
  }catch(error){

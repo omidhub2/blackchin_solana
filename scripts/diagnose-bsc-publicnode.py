@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reproduce the BSC scanner's next reads; never write chain/database state."""
 import json
+import argparse
 import os
 from pathlib import Path
 import re
@@ -8,7 +9,7 @@ import runpy
 import subprocess
 
 
-def main():
+def main(max_blocks=25):
     if os.geteuid()!=0:raise RuntimeError('SUDO_REQUIRED_FOR_PROTECTED_TOKEN')
     tool=runpy.run_path(str(Path(__file__).with_name('activate-publicnode-access.py')))
     helper=runpy.run_path(str(Path(__file__).with_name('stage-publicnode-access.py')))
@@ -22,7 +23,7 @@ def main():
     query="SELECT COALESCE(json_agg(address),'[]'::json) FROM evm_accounts WHERE network_id='bsc-mainnet' AND status='active';"
     accounts=json.loads(tool['run']('/usr/sbin/runuser','-u','postgres','--','/usr/bin/psql','-X','-w','-At','-v','ON_ERROR_STOP=1','-d','blackchin_evm_bsc_mainnet',input=query,capture_output=True,text=True).stdout.strip())
     if any(not re.fullmatch('0x[a-fA-F0-9]{40}',address) for address in accounts):raise RuntimeError('INVALID_ACCOUNT_ADDRESS')
-    payload={'runtime':str(runtime),'config':config,'state':state,'accounts':accounts,'transferTopic':helper['TRANSFER']}
+    payload={'runtime':str(runtime),'config':config,'state':state,'accounts':accounts,'transferTopic':helper['TRANSFER'],'maxBlocks':max_blocks}
     source=Path(__file__).with_name('publicnode-rpc-diagnostics.mjs').read_text().replace('export function safeRpcResult','function safeRpcResult').replace('export async function probePublicNodeScanner','async function probePublicNodeScanner')
     code=source+"\nconst{readFileSync}=await import('node:fs');await probePublicNodeScanner(JSON.parse(readFileSync(0,'utf8')));"
     output=tool['run']('/usr/sbin/runuser','-u','evm_bsc_mainnet_worker','--','/usr/bin/node','--input-type=module','-e',code,input=json.dumps(payload),capture_output=True,text=True,timeout=120)
@@ -30,5 +31,6 @@ def main():
 
 
 if __name__=='__main__':
-    try:main()
+    parser=argparse.ArgumentParser();parser.add_argument('--blocks',type=int,choices=(25,50,100),default=25)
+    try:main(parser.parse_args().blocks)
     except Exception:raise SystemExit('Read-only BSC diagnosis stopped. No credentials printed; no service/configuration/cursor changed.') from None
