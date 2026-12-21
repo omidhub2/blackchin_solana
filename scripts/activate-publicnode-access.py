@@ -62,7 +62,7 @@ def bridge_health(core,network):
     return json.loads(result.stdout.strip())
 
 
-def main(activate=False,status_only=False):
+def main(activate=False,status_only=False,selected_network=None):
     if os.geteuid()!=0:raise RuntimeError('SUDO_REQUIRED_FOR_PROTECTED_RPC_CONFIGURATION')
     os.environ['PATH']='/usr/sbin:/usr/bin:/sbin:/bin'
     lock=os.open('/run/lock/blackchin-publicnode.lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600)
@@ -74,19 +74,21 @@ def main(activate=False,status_only=False):
     if profile.get('version')!=1 or profile.get('authenticationMode')!='endpoint-path' or set(profile.get('networks',{}))!=set(NETWORKS):raise RuntimeError('VERIFIED_PUBLICNODE_PROFILE_REQUIRED')
     if not status_only and not -60<=time.time()-profile['verifiedAt']<=86400:raise RuntimeError('PUBLICNODE_PROFILE_EXPIRED_RERUN_STAGING')
     token=helper['token_value']();rpc=helper['rpc'];mode='endpoint-path'
-    states={network:helper['database_state'](network) for network in NETWORKS}
+    selected=(selected_network,) if selected_network else NETWORKS
+    if any(network not in NETWORKS for network in selected):raise RuntimeError('UNKNOWN_NETWORK')
+    states={network:helper['database_state'](network) for network in selected}
     if status_only:
-        for network in NETWORKS:report(network,states[network],rpc,token)
+        for network in selected:report(network,states[network],rpc,token)
         return
     originals={};changes={};units=[PRIVATE]
     review_data,review_info=protected(REVIEW);review=json.loads(review_data)
     entries=review.get('networks',[])
-    if any(sum(row.get('networkId')==network for row in entries)!=1 for network in NETWORKS):raise RuntimeError('PRIVATE_REVIEW_REGISTRY_MISMATCH')
+    if any(sum(row.get('networkId')==network for row in entries)!=1 for network in selected):raise RuntimeError('PRIVATE_REVIEW_REGISTRY_MISMATCH')
     core=Path(run('systemctl','show','blackchin-api','-p','WorkingDirectory','--value',capture_output=True,text=True).stdout.strip()).resolve(strict=True)
     if core.parent!=Path('/opt/blackchin-production/releases') or core.stat().st_uid!=0 or core.stat().st_mode&0o022:raise RuntimeError('UNEXPECTED_CORE_RUNTIME')
     private_env=dict(value.split('=',1) for value in shlex.split(run('systemctl','show',PRIVATE,'-p','Environment','--value',capture_output=True,text=True).stdout) if '=' in value)
     if private_env.get('EVM_REVIEW_CONFIG_FILE')!=str(REVIEW):raise RuntimeError('UNEXPECTED_ACTIVE_REVIEW_CONFIGURATION')
-    for network in NETWORKS:
+    for network in selected:
         state=states[network];chain,_,genesis=helper['NETWORKS'][network]
         if int(rpc(network,token,mode,'eth_chainId',[]),16)!=int(chain):raise RuntimeError('RPC_CHAIN_ID_MISMATCH')
         if rpc(network,token,mode,'eth_getBlockByNumber',['0x0',False])['hash'].lower()!=genesis:raise RuntimeError('RPC_GENESIS_MISMATCH')
@@ -110,12 +112,14 @@ def main(activate=False,status_only=False):
             if row.get('networkId')==network:entries[index]=connected_config(row,network,url)
         print(network+': existing configuration, canonical cursor and authenticated historical token logs verified.',flush=True)
     originals[REVIEW]=(review_data,review_info);changes[REVIEW]=(json.dumps(review,indent=2)+'\n').encode()
-    for unit in units:run('systemctl','is-active','--quiet',unit)
+    for unit in units:
+        loaded=run('systemctl','show',unit,'-p','LoadState','--value',capture_output=True,text=True).stdout.strip()
+        if loaded!='loaded':raise RuntimeError('EXPECTED_INSTALLED_NETWORK_SERVICE')
     if not activate:
         print('Check complete. Use --activate to connect existing services. No service/configuration/cursor changed.')
         return
     if all(changes[path]==data for path,(data,_) in originals.items()):
-        for network in NETWORKS:report(network,states[network],rpc,token)
+        for network in selected:report(network,states[network],rpc,token)
         print('Verified PublicNode configuration already installed. No service restarted.')
         return
     backup=Path('/var/backups/blackchin-evm')/('publicnode-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'-'+str(os.getpid()))
@@ -129,7 +133,7 @@ def main(activate=False,status_only=False):
         for path,data in changes.items():
             info=originals[path][1];write(path,data,info.st_mode&0o777,info.st_gid)
         run('systemctl','start',PRIVATE,*[u for u in units if u!=PRIVATE],timeout=90)
-        deadline=time.monotonic()+180;pending=set(NETWORKS);seen={}
+        deadline=time.monotonic()+180;pending=set(selected);seen={}
         while pending and time.monotonic()<deadline:
             for network in list(pending):
                 state=worker_status(network)
@@ -147,7 +151,7 @@ def main(activate=False,status_only=False):
         run('systemctl','start',*units,timeout=90)
         print('RPC activation stopped; previous protected configurations restored. Scanner progress/audit evidence preserved.',flush=True)
         raise
-    for network in NETWORKS:report(network,helper['database_state'](network),rpc,token)
+    for network in selected:report(network,helper['database_state'](network),rpc,token)
     print('Protected PublicNode RPC connections active. No cursor reset, key/policy change or payment submitted. Existing backlog still requires scanning.')
 
 
@@ -159,9 +163,9 @@ def report(network,state,rpc,token):
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--activate',action='store_true');parser.add_argument('--status',action='store_true')
+    parser=argparse.ArgumentParser();parser.add_argument('--activate',action='store_true');parser.add_argument('--status',action='store_true');parser.add_argument('--network',choices=NETWORKS)
     try:
-        args=parser.parse_args();main(args.activate,args.status)
+        args=parser.parse_args();main(args.activate,args.status,args.network)
     except Exception as error:
         code=str(error) if re.fullmatch(r'[A-Z][A-Z0-9_]{0,100}',str(error)) else 'LOCAL_VALIDATION_OR_SERVICE_CHECK_FAILED'
         raise SystemExit('PublicNode connection stopped: '+code+'. No credentials printed. Protected backups are retained when created.') from None
