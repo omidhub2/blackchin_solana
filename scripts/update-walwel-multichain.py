@@ -76,14 +76,34 @@ def core_check(release,environment):
         key,value=tokens[0].split('=',1)
         if key in values:raise RuntimeError('Duplicate protected setting; configuration preserved.')
         values[key]=value
-    code="import{createCoreClient}from'"+str(release/'apps/walwel/server/core.mjs')+"';const c=createCoreClient({baseUrl:process.env.WALWEL_CORE_URL,apiKey:process.env.WALWEL_CORE_API_KEY});const identity=await c.request('GET','/identity');if(identity.purpose!=='walwel'||identity.tenantId!==process.env.WALWEL_TENANT_ID||identity.network!=='mainnet-beta'||identity.remoteCustody!==true)throw Error('DEDICATED_WALWEL_TENANT_REQUIRED');for(const [id,chain]of [['bsc-mainnet','56'],['ethereum-mainnet','1'],['tron-mainnet','tron-mainnet'],['polygon-mainnet','137']]){const h=await c.request('GET','/networks/'+id+'/health');if(h.networkId!==id||h.chainId!==chain||h.ready!==true||h.executionReady!==true)throw Error('NETWORK_NOT_READY');const a=await c.request('GET','/networks/'+id+'/assets');if(!a.items?.some(r=>r.kind==='native'&&r.enabled))throw Error('ASSET_CATALOG_REQUIRED');}console.log('Dedicated Walwel tenant and four additional Mainnet asset catalogs verified. No wallet/payment requested.');"
-    # Secrets are passed through the child environment, never command arguments.
+    probe=Path(__file__).with_name('walwel-core-probe.mjs').resolve()
+    code=probe.read_text().replace('export async function runCoreProbe','async function runCoreProbe')+"\ntry{const{createCoreClient}=await import("+json.dumps((release/'apps/walwel/server/core.mjs').as_uri())+");process.exitCode=await runCoreProbe(createCoreClient,process.env);}catch(error){console.log(JSON.stringify({check:'probe_module',ok:false,error:typeof error.code==='string'&&/^[A-Z][A-Z0-9_]{0,79}$/.test(error.code)?error.code:'PROBE_MODULE_FAILED'}));process.exitCode=1;}"
     child_env={'PATH':'/usr/bin:/bin',**{name:values[name] for name in ('WALWEL_CORE_URL','WALWEL_CORE_API_KEY','WALWEL_TENANT_ID')}}
-    result=run('runuser','-u','walwel-api','--','/usr/bin/node','--input-type=module','-e',code,env=child_env,capture_output=True,text=True,timeout=120)
-    print(result.stdout.strip(),flush=True)
+    try:
+        result=run('runuser','-u','walwel-api','--','/usr/bin/node','--input-type=module','-e',code,env=child_env,capture_output=True,text=True,timeout=120)
+    except subprocess.CalledProcessError as error:
+        result=error
+    reports=0
+    for line in result.stdout.splitlines():
+        try:report=json.loads(line)
+        except (ValueError,TypeError):continue
+        if not isinstance(report,dict):continue
+        allowed={'check','networkId','ok','identityValid','ready','executionReady','error','httpStatus'}
+        if set(report)-allowed:continue
+        print(json.dumps(report),flush=True);reports+=1
+    if result.returncode:
+        raise RuntimeError('Read-only core probe failed; see the sanitized checks above.' if reports else 'Core probe process failed before reporting any checks (exit '+str(result.returncode)+').')
+    return values['WALWEL_TENANT_ID']
+
 
 
 def main(args):
+    if args.diagnose:
+        if os.geteuid()!=0:raise RuntimeError('Read-only diagnostics require sudo to use the protected tenant configuration.')
+        os.environ['PATH']=SYSTEM_PATH
+        core_check((BASE/'current').resolve(strict=True),protected(ENV)[0])
+        print('Read-only diagnostics complete. No service, schema or configuration changed.')
+        return
     if not args.activate:
         print('Plan: verify Walwel artifact and unchanged identity/dependencies, back up its local database, apply additive schema v2, install exact guarded private user-MFA adapters, and restart the affected services. No wallet/payment or core policy change.')
         return
@@ -92,7 +112,7 @@ def main(args):
     # system tools before applying it; runuser lives outside /usr/bin on Ubuntu.
     # The bundled core adapter also inherits this fixed system-only PATH.
     os.environ['PATH']=SYSTEM_PATH
-    if not re.fullmatch('[a-f0-9]{40}',args.commit) or not re.fullmatch('[a-f0-9]{64}',args.sha256):raise RuntimeError('Exact artifact identity required.')
+    if not re.fullmatch('[a-f0-9]{40}',args.commit or '') or not re.fullmatch('[a-f0-9]{64}',args.sha256 or ''):raise RuntimeError('Exact artifact identity required.')
     descriptor=os.open('/run/lock/walwel-multichain.lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600)
     if os.fstat(descriptor).st_uid!=0 or os.fstat(descriptor).st_mode&0o077:raise RuntimeError('Unsafe deployment lock.')
     fcntl.flock(descriptor,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -206,7 +226,7 @@ def prepare_release(previous,target,overlay,args):
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('artifact');parser.add_argument('commit');parser.add_argument('sha256');parser.add_argument('--activate',action='store_true')
+    parser=argparse.ArgumentParser();parser.add_argument('artifact',nargs='?');parser.add_argument('commit',nargs='?');parser.add_argument('sha256',nargs='?');parser.add_argument('--diagnose',action='store_true');parser.add_argument('--activate',action='store_true')
     try:main(parser.parse_args())
     except subprocess.CalledProcessError:raise SystemExit('Walwel upgrade stopped by a validation/service check. No private process output or credentials printed.') from None
     except Exception as error:raise SystemExit('Walwel upgrade stopped: '+str(error)) from None
