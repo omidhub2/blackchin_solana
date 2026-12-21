@@ -25,6 +25,16 @@ class PublicNodeActivation(unittest.TestCase):
         for config,network in [({'networkId':'ethereum-mainnet'},'ethereum-mainnet'),({'networkId':'polygon-mainnet'},'bsc-mainnet')]:
             with self.assertRaisesRegex(RuntimeError,'NETWORK_CONFIGURATION_MISMATCH'):self.scope['connected_config'](config,network,'https://fixed.example')
 
+    def test_explicit_batch_tuning_preserves_cursor_start_and_execution_policy(self):
+        original={'networkId':'bsc-mainnet','scannerBatchSize':100,'scannerStartHeight':'123','withdrawalsEnabled':False,'policyMode':'network-usd'}
+        changed=self.scope['connected_config'](original,'bsc-mainnet','https://fixed.example',25)
+        self.assertEqual(changed['scannerBatchSize'],25)
+        self.assertEqual(changed['scannerStartHeight'],'123');self.assertFalse(changed['withdrawalsEnabled']);self.assertEqual(original['scannerBatchSize'],100)
+        smaller={**original,'scannerBatchSize':10}
+        self.assertEqual(self.scope['connected_config'](smaller,'bsc-mainnet','https://fixed.example',25)['scannerBatchSize'],10)
+        for value in [0,501,True,'25']:
+            with self.assertRaisesRegex(RuntimeError,'INVALID_SCANNER_BATCH_SIZE'):self.scope['connected_config'](original,'bsc-mainnet','https://fixed.example',value)
+
     def test_resume_requires_real_progress_and_fresh_successful_scanner(self):
         good={'cursor':{'status':'running','height':101},'workers':[{'name':'scanner','status':'ok','ageSeconds':1}]}
         self.assertTrue(self.scope['resumed'](good,100))

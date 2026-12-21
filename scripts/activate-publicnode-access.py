@@ -34,12 +34,17 @@ def write(path,data,mode,gid):
     os.chown(temporary,0,gid);temporary.replace(path)
 
 
-def connected_config(config,network,url):
+def connected_config(config,network,url,scanner_batch_size=None):
     if network not in NETWORKS or config.get('networkId')!=network:raise RuntimeError('NETWORK_CONFIGURATION_MISMATCH')
     result=copy.deepcopy(config)
     result['rpcUrl']=url
     # Retain the existing exact-block log verification and five-contract chunks.
     result['tokenLogsUrl']=url
+    if scanner_batch_size is not None:
+        if type(scanner_batch_size) is not int or not 1<=scanner_batch_size<=500:raise RuntimeError('INVALID_SCANNER_BATCH_SIZE')
+        existing=config.get('scannerBatchSize',10)
+        if type(existing) is not int or not 1<=existing<=500:raise RuntimeError('INVALID_EXISTING_SCANNER_BATCH_SIZE')
+        result['scannerBatchSize']=min(existing,scanner_batch_size)
     return result
 
 
@@ -62,7 +67,7 @@ def bridge_health(core,network):
     return json.loads(result.stdout.strip())
 
 
-def main(activate=False,status_only=False,selected_network=None):
+def main(activate=False,status_only=False,selected_network=None,scanner_batch_size=None):
     if os.geteuid()!=0:raise RuntimeError('SUDO_REQUIRED_FOR_PROTECTED_RPC_CONFIGURATION')
     os.environ['PATH']='/usr/sbin:/usr/bin:/sbin:/bin'
     lock=os.open('/run/lock/blackchin-publicnode.lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600)
@@ -103,7 +108,10 @@ def main(activate=False,status_only=False,selected_network=None):
             unit='blackchin-evm-'+kind+'@'+network.replace('-','_');units.append(unit)
             effective=dict(value.split('=',1) for value in shlex.split(run('systemctl','show',unit,'-p','Environment','--value',capture_output=True,text=True).stdout) if '=' in value)
             if effective.get('EVM_CONFIG_FILE')!=str(path):raise RuntimeError('UNEXPECTED_ACTIVE_NETWORK_CONFIGURATION')
-            originals[path]=(data,info);changes[path]=(json.dumps(connected_config(config,network,url),indent=2)+'\n').encode()
+            batch=scanner_batch_size if kind=='worker' else None
+            next_config=connected_config(config,network,url,batch)
+            originals[path]=(data,info);changes[path]=(json.dumps(next_config,indent=2)+'\n').encode()
+            if batch is not None:print(network+': scanner batch '+str(config.get('scannerBatchSize',10))+' -> '+str(next_config['scannerBatchSize'])+'. Cursor unchanged.',flush=True)
         entry=folder/'review-entry.json'
         if entry.exists():
             data,info=protected(entry);originals[entry]=(data,info)
@@ -163,9 +171,9 @@ def report(network,state,rpc,token):
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser();parser.add_argument('--activate',action='store_true');parser.add_argument('--status',action='store_true');parser.add_argument('--network',choices=NETWORKS)
+    parser=argparse.ArgumentParser();parser.add_argument('--activate',action='store_true');parser.add_argument('--status',action='store_true');parser.add_argument('--network',choices=NETWORKS);parser.add_argument('--scanner-batch-size',type=int,choices=range(1,501),metavar='1..500')
     try:
-        args=parser.parse_args();main(args.activate,args.status,args.network)
+        args=parser.parse_args();main(args.activate,args.status,args.network,args.scanner_batch_size)
     except Exception as error:
         code=str(error) if re.fullmatch(r'[A-Z][A-Z0-9_]{0,100}',str(error)) else 'LOCAL_VALIDATION_OR_SERVICE_CHECK_FAILED'
         raise SystemExit('PublicNode connection stopped: '+code+'. No credentials printed. Protected backups are retained when created.') from None
