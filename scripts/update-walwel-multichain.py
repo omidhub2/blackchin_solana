@@ -162,7 +162,9 @@ def main(args):
             prepare_release(previous,target,overlay,args)
         match=re.findall(r'^WALWEL_TENANT_ID=(?:\"?)([0-9]+)(?:\"?)$',environment.decode(),re.M)
         if len(match)!=1:raise RuntimeError('Dedicated tenant identity missing.')
-        integration=runpy.run_path(str(overlay/'scripts/walwel_multichain_core.py'))['CoreIntegration'](overlay,args.commit,match[0],replace,backup)
+        # Deployment orchestration follows this reviewed checkout; application
+        # bytes and source baselines remain pinned to the verified artifact.
+        integration=runpy.run_path(str(Path(__file__).with_name('walwel_multichain_core.py').resolve()))['CoreIntegration'](overlay,args.commit,match[0],replace,backup)
     core_check(target,environment)
     replace(backup/'api.env',environment,0o600)
     dump=backup/'walwel-before.dump';fd=os.open(dump,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)

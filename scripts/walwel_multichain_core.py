@@ -13,6 +13,29 @@ PRIVATE='blackchin-dashboard-authority-review'
 CORE='blackchin-api'
 
 
+def prepare_adapter(previous,commit,unit,content,replace):
+    # A scanner-only upgrade can change the immutable base between attempts.
+    # Keep the earlier prepared adapter; never resume it over a newer runtime.
+    base_id=hashlib.sha256(str(previous).encode()).hexdigest()[:16]
+    legacy=previous.parent/(commit+'-walwel-'+unit.replace('@','-'))
+    target=legacy.with_name(legacy.name+'-'+base_id)
+    if legacy.exists() or legacy.is_symlink():
+        if legacy.is_symlink() or legacy.stat().st_uid!=0 or legacy.stat().st_mode&0o022:
+            raise RuntimeError('Unsafe prepared core adapter: '+unit)
+        if (legacy/'WALWEL_CORE_BASE').read_text().strip()==str(previous):target=legacy
+    if target.exists() or target.is_symlink():
+        if target.is_symlink() or target.stat().st_uid!=0 or target.stat().st_mode&0o022 or (target/'WALWEL_CORE_BASE').read_text().strip()!=str(previous) or any((target/name).read_bytes()!=data for name,data in content.items()):
+            raise RuntimeError('Prepared core adapter mismatch: '+unit)
+    else:
+        with tempfile.TemporaryDirectory(prefix='.walwel-core-',dir=previous.parent) as temp:
+            stage=Path(temp)/'release'
+            shutil.copytree(previous,stage,copy_function=os.link,symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
+            for name,data in content.items():replace(stage/name,data)
+            replace(stage/'WALWEL_CORE_BASE',(str(previous)+'\n').encode())
+            stage.chmod(0o755);stage.rename(target)
+    return target
+
+
 def patch_engine(source):
     # Apply only these exact edits to each running engine; retain its existing
     # policy mode, scanner, token and reconciliation implementation.
@@ -55,20 +78,13 @@ class CoreIntegration:
                 drop=Path('/etc/systemd/system')/(peer+'.service.d/zzzzzz-walwel-user-mfa.conf')
                 if drop.exists() or drop.is_symlink():raise RuntimeError('Existing Walwel core override preserved.')
                 self.drops[peer]=drop
-            target=previous.parent/(commit+'-walwel-'+unit.replace('@','-'))
             def replacements():
                 result={PROOF:(overlay/PROOF).read_bytes()}
                 for name in files:
                     result[name]=(patch_engine((previous/name).read_text()).encode() if name.endswith('/engine.mjs') else (overlay/name).read_bytes())
                 return result
             content=replacements()
-            if target.exists():
-                if target.is_symlink() or target.stat().st_uid!=0 or target.stat().st_mode&0o022 or (target/'WALWEL_CORE_BASE').read_text().strip()!=str(previous) or any((target/name).read_bytes()!=data for name,data in content.items()):raise RuntimeError('Prepared core adapter mismatch.')
-            else:
-                with tempfile.TemporaryDirectory(prefix='.walwel-core-',dir=previous.parent) as temp:
-                    stage=Path(temp)/'release';shutil.copytree(previous,stage,copy_function=os.link,symlinks=True,ignore=shutil.ignore_patterns('__pycache__'))
-                    for name,data in content.items():replace(stage/name,data)
-                    replace(stage/'WALWEL_CORE_BASE',(str(previous)+'\n').encode());stage.chmod(0o755);stage.rename(target)
+            target=prepare_adapter(previous,commit,unit,content,replace)
             for peer in units:self.targets[peer]=target
         # Reuse the same dedicated Walwel key, with a different protocol domain.
         proof=Path('/etc/walwel/authority-proof.key');info=proof.lstat()
