@@ -21,7 +21,12 @@ const caption=(symbol:string)=>({USDT:'Tether USD',USDT0:'Tether USD',USDC:'USD 
 const display=(s:string|null|undefined)=>{if(s==null)return 'Unavailable';const [whole,fraction='']=s.split('.');return whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(fraction?'.'+fraction.slice(0,8)+(fraction.length>8?'…':''):'');};
 const formatAtomic=(s:string|null|undefined,decimals:number)=>{if(s==null)return null;const p=s.padStart(decimals+1,'0');return decimals?p.slice(0,-decimals)+(p.slice(-decimals).replace(/0+$/,'')?'.'+p.slice(-decimals).replace(/0+$/,''):''):s;};
 const inProgress=(s:string)=>['executing','under_review'].includes(s);
-function NetworkIcon({id,size=''}:{id:string;size?:string}){const n=walletNetworks.find(n=>n.id===id);return <span className={'mw-network-icon '+size} data-network={id} aria-hidden="true">{n?.symbol??'—'}</span>;}
+function NetworkIcon({id,size=''}:{id:string;size?:string}) {
+  const network = walletNetworks.find(network => network.id === id);
+  return <span className={'mw-network-icon ' + size} data-network={id} aria-hidden="true">
+    {network && <img src={'/networks/' + network.id + '.png'} alt="" width={32} height={32}/>}
+  </span>;
+}
 function NetworkCards({networks, selectedId, busy, onSelect, inDialog = false}: {
   networks: Network[];
   selectedId: string;
