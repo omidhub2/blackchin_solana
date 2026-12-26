@@ -3,6 +3,7 @@ import { Address, beginCell, Cell } from '@ton/core';
 import { address, fail, transactionHash } from './domain.mjs';
 import { verifyJettonWallet } from './messages.mjs';
 
+const USDT_MASTER=address('EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs');
 const uint=value=>typeof value==='string'&&/^(0|[1-9][0-9]{0,35})$/.test(value);
 function stackNumber(entry){if(entry?.[0]!=='num'||typeof entry[1]!=='string'||! /^(?:0x[0-9a-f]+|[0-9]+)$/i.test(entry[1]))throw fail('TON_GET_METHOD_INVALID');return BigInt(entry[1]);}
 function stackAddress(entry){if(!['cell','slice'].includes(entry?.[0])||typeof entry[1]?.bytes!=='string')throw fail('TON_GET_METHOD_INVALID');return address(Cell.fromBase64(entry[1].bytes).beginParse().loadAddress().toRawString());}
@@ -28,7 +29,13 @@ export function createTonRpc({ apiKey, expectedZerostateRootHash, fetchImpl = fe
         result=JSON.parse(Buffer.concat(parts).toString('utf8'));
       }catch(error){if(error.code==='TON_RPC_RESPONSE_TOO_LARGE')throw error;throw fail('TON_RPC_RESPONSE_INVALID');}
       if(!result||typeof result!=='object'||Array.isArray(result)||result.ok===false||result.error)throw fail('TON_RPC_REJECTED');
-      if(body?.jsonrpc && result.id!==body.id)throw fail('TON_RPC_RESPONSE_ID_MISMATCH');
+      // TON Center v2 also documents a native {ok,result,@extra} envelope.
+      // It has no JSON-RPC id; a JSON-RPC-shaped reply must still echo our id.
+      if(body?.jsonrpc){
+        const correlated=Object.hasOwn(result,'id')?result.id===body.id:
+          result.jsonrpc===undefined&&result.ok===true&&Object.hasOwn(result,'result');
+        if(!correlated)throw fail('TON_RPC_RESPONSE_ID_MISMATCH');
+      }
       return result.result??result;
     }finally{release();}
   }
@@ -57,9 +64,14 @@ export function createTonRpc({ apiKey, expectedZerostateRootHash, fetchImpl = fe
       const codeHash=Cell.fromBase64(onchain.code).hash().toString('hex');
       if(Buffer.from(row.code_hash,'base64').toString('hex')!==codeHash&&row.code_hash!==codeHash)throw fail('JETTON_CODE_IDENTITY_MISMATCH');
       const data=await get('get_jetton_data',contract);if(data.length!==5||stackNumber(data[0])<0n)throw fail('JETTON_MASTER_INVALID');
-      const metadata=row.jetton_content??{},decimals=Number(metadata.decimals??9),symbol=String(metadata.symbol??'').replace('USD\u20ae','USDT');
+      const metadata=row.jetton_content??{},decimals=Number(metadata.decimals??9);
+      // Tether's indexed content can contain only decimals and its issuer URI.
+      // Supply display metadata only for the pinned official master, without
+      // following arbitrary token URIs or changing contract/decimals validation.
+      const knownUsdt=contract===USDT_MASTER;
+      const symbol=String(metadata.symbol??(knownUsdt?'USDT':'')).replace('USD\u20ae','USDT');
       if(!Number.isInteger(decimals)||decimals<0||decimals>36||! /^[A-Za-z0-9._-]{1,16}$/.test(symbol))throw fail('JETTON_METADATA_UNSUPPORTED');
-      return {networkId:'ton-mainnet',chainId:'-239',contract,name:String(metadata.name??symbol).slice(0,100),symbol,decimals,codeHash};
+      return {networkId:'ton-mainnet',chainId:'-239',contract,name:String(metadata.name??(knownUsdt?'Tether USD':symbol)).slice(0,100),symbol,decimals,codeHash};
     },
     async seqno(owner){const info=await balance(owner);if(info.state==='uninitialized')return 0;if(info.state!=='active')throw fail('TON_WALLET_FROZEN');const value=stackNumber((await get('seqno',owner))[0]);if(value>0xffffffffn)throw fail('TON_SEQNO_INVALID');return Number(value);},
     async jettonWallet(master,owner){

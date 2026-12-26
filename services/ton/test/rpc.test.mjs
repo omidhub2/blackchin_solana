@@ -43,3 +43,32 @@ test('TON token metadata preserves the issuer symbol and independently checks de
   }});
   const token=await rpc.inspectToken(owner);assert.equal(token.symbol,'USDT');assert.equal(token.decimals,6);assert.equal(token.codeHash,code.hash().toString('hex'));
 });
+
+
+test('TON Center native envelopes work without an id while ambiguous JSON-RPC replies fail closed',async()=>{
+  const value={init:{root_hash:'pinned-root'},last:{workchain:-1,seqno:42}};
+  const native=createTonRpc({expectedZerostateRootHash:'pinned-root',intervalMs:0,fetchImpl:async()=>json({ok:true,result:value,'@extra':'provider-trace'})});
+  assert.equal((await native.head()).last.seqno,42);
+  for(const envelope of [{jsonrpc:'2.0',result:value},{jsonrpc:'2.0',ok:true,result:value},{result:value},{ok:true,id:null,result:value}]){
+    const rpc=createTonRpc({expectedZerostateRootHash:'pinned-root',intervalMs:0,fetchImpl:async()=>json(envelope)});
+    await assert.rejects(rpc.head(),{code:'TON_RPC_RESPONSE_ID_MISMATCH'});
+  }
+  const foreign=createTonRpc({expectedZerostateRootHash:'wrong-root',intervalMs:0,fetchImpl:async()=>json({ok:true,result:value})});
+  await assert.rejects(foreign.head(),{code:'TON_CHAIN_IDENTITY_INVALID'});
+});
+
+
+test('Official USDT supports URI-only display metadata without trusting another token URI',async()=>{
+  const master=Address.parse('EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs').toRawString();
+  const code=beginCell().storeUint(42,8).endCell();
+  let selected=master;
+  const rpc=createTonRpc({expectedZerostateRootHash:'pinned-root',intervalMs:0,fetchImpl:async(url,options)=>{
+    if(url.includes('jetton/masters'))return json({jetton_masters:[{address:selected,code_hash:code.hash().toString('base64'),jetton_content:{uri:'https://tether.to/usdt-ton.json',decimals:'6'}}]});
+    assert.ok(url.startsWith('https://toncenter.com/api/'));
+    const body=JSON.parse(options.body),result=body.method==='getMasterchainInfo'?{init:{root_hash:'pinned-root'},last:{workchain:-1,seqno:42}}:body.method==='getAddressInformation'?{state:'active',balance:'1',code:code.toBoc().toString('base64')}:{exit_code:0,stack:[['num','0x1'],null,null,null,null]};
+    return json({ok:true,result});
+  }});
+  const token=await rpc.inspectToken(master);assert.equal(token.symbol,'USDT');assert.equal(token.name,'Tether USD');assert.equal(token.decimals,6);
+  selected=owner;
+  await assert.rejects(rpc.inspectToken(owner),{code:'JETTON_METADATA_UNSUPPORTED'});
+});
