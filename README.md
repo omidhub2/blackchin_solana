@@ -1,3 +1,5 @@
+> Complete `final` branch: [new VPS build and instance migration](docs/FINAL_VPS_INSTALL.md). Live public-source inventory: [deployment/live-source](deployment/live-source/README.md).
+
 # BLACKCHIN CORE
 
 **Multi-tenant wallet and blockchain infrastructure for partner companies.**

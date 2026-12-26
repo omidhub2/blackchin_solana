@@ -38,3 +38,8 @@ dist/
 
 # Python deployment helpers
 __pycache__/
+
+# Local generated staging and private migration exports
+/build/
+*.age
+*.dump

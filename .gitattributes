@@ -1,0 +1,6 @@
+
+# Linux deployment entrypoints must retain LF on Windows checkouts.
+*.sh text eol=lf
+*.py text eol=lf
+# Hash-addressed captured source must remain byte-identical on every OS.
+deployment/live-source/blobs/* -text
