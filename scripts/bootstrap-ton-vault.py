@@ -5,6 +5,7 @@ import getpass
 import json
 import os
 import pwd
+import stat
 import subprocess
 import time
 import urllib.error
@@ -129,18 +130,30 @@ def bootstrap(token):
         save(Path('/etc/systemd/system/' + runtime + '-vault-agent.service'), unit, 0, 0, 0o644)
         print(network + ': dedicated Transit key and restricted Agent credentials created.', flush=True)
     subprocess.run(['systemctl', 'daemon-reload'], check=True)
+    verify_agent()
+    print('No token printed or stored as an administrator credential. No signer/API/worker started.')
+
+
+def verify_agent():
+    """Verify a prepared Agent without generating any new Vault credentials."""
     for network in NETWORKS:
         folder, user, runtime, config, unit = agent_files(network)
-        subprocess.run(['systemctl', 'enable', '--now', runtime + '-vault-agent.service'], check=True)
+        unit_name = runtime + '-vault-agent.service'
+        subprocess.run(['systemctl', 'start', unit_name], check=True, timeout=30)
         sink = Path('/run') / runtime / 'vault-token'
         for _ in range(20):
-            if sink.is_file() and sink.stat().st_size:
+            try:
+                metadata = sink.lstat()
+            except FileNotFoundError:
+                time.sleep(1)
+                continue
+            if metadata.st_size:
                 break
             time.sleep(1)
         else:
-            raise RuntimeError('New TON Vault Agent did not become ready.')
+            raise RuntimeError('TON Vault Agent did not create its token file. Inspect the journal for ' + unit_name + '.')
         account = pwd.getpwnam(user)
-        if sink.stat().st_uid != account.pw_uid or sink.stat().st_mode & 0o077:
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != account.pw_uid or metadata.st_mode & 0o077:
             raise RuntimeError('TON Agent sink permissions rejected.')
         own = 'transit/decrypt/blackchin-' + network
         others = ['transit/decrypt/blackchin-evm-' + item for item in ISOLATION_NETWORKS if item != network]
@@ -148,15 +161,25 @@ def bootstrap(token):
         capabilities = request('sys/capabilities-self', sink.read_text().strip(), {'paths': paths})
         if 'update' not in capabilities.get(own, []) or any(capabilities.get(path) != ['deny'] for path in paths[1:]):
             raise RuntimeError('TON Agent scope verification failed.')
-        print(network + ': Agent ready; own key allowed, Solana and other TON key denied.', flush=True)
-    print('No token printed or stored as an administrator credential. No signer/API/worker started.')
+        subprocess.run(['systemctl', 'is-active', '--quiet', unit_name], check=True)
+        subprocess.run(['systemctl', 'enable', unit_name], check=True)
+        print(network + ': Vault Agent active; dedicated key access and network isolation verified.', flush=True)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--prepare', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--prepare', action='store_true')
+    mode.add_argument('--verify-existing', action='store_true')
     args = parser.parse_args()
-    if not args.prepare:
+    if args.verify_existing:
+        if os.geteuid() != 0:
+            raise SystemExit('Run --verify-existing with sudo.')
+        try:
+            verify_agent()
+        except Exception as error:
+            raise SystemExit('TON Vault check stopped: ' + str(error)) from None
+    elif not args.prepare:
         print('Plan: one dedicated TON Mainnet Transit key, restricted AppRole and isolated Vault Agent.')
     else:
         if os.geteuid() != 0:

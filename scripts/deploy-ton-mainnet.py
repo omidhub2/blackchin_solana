@@ -169,10 +169,15 @@ def main(args):
         run('node','--input-type=module','-e',"import{generateKeyPairSync}from'node:crypto';import{writeFileSync}from'node:fs';const p=generateKeyPairSync('ed25519');writeFileSync(process.argv[1],p.privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600,flag:'wx'});writeFileSync(process.argv[2],p.publicKey.export({type:'spki',format:'pem'}),{mode:0o640,flag:'wx'});",str(FOLDER/'authority-private.pem'),str(FOLDER/'authority-public.pem'))
         os.chown(FOLDER/'authority-private.pem',0,pwd.getpwnam('blackchin-authority-review').pw_gid);(FOLDER/'authority-private.pem').chmod(0o640)
         os.chown(FOLDER/'authority-public.pem',0,grp.getgrnam('blackchin-ton-readers').gr_gid)
-    if not (FOLDER/'vault/agent.hcl').exists():
-        module=runpy.run_path(str(release/'scripts/bootstrap-ton-vault.py'));token=getpass.getpass('Vault administrator token (hidden, TON identity only): ')
-        try:module['bootstrap'](token)
-        finally:token=None
+    module = runpy.run_path(str(Path(__file__).with_name('bootstrap-ton-vault.py')))
+    if (FOLDER / 'vault/agent.hcl').exists():
+        module['verify_agent']()
+    else:
+        token = getpass.getpass('Vault administrator token (hidden, TON identity only): ')
+        try:
+            module['bootstrap'](token)
+        finally:
+            token = None
     database=lambda kind,role:{'host':'/var/run/postgresql','database':names[kind],'user':'ton_mainnet_'+role,'roleKind':role}
     api={**common,'database':database('business','api'),'port':3500,'executionEnabled':True,'withdrawalsEnabled':True,'bridgeKeyFile':str(FOLDER/'bridge.key'),'setupProofKeyFile':str(FOLDER/'setup.key'),'webhookKeyFile':str(FOLDER/'webhooks.key')}
     worker={**api,'database':database('business','worker'),'signerUrl':'http://127.0.0.1:3502/','authorityUrl':'http://127.0.0.1:3503/','signerKeyFile':str(FOLDER/'signer-transport.key'),'authorityKeyFile':str(FOLDER/'authority-transport.key'),'authorizationKeyFile':str(FOLDER/'authorization.key')}
