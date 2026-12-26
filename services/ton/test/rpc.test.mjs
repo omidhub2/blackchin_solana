@@ -36,3 +36,10 @@ test('TON historical pagination rejects incomplete cursors and malformed/provide
   const large=createTonRpc({intervalMs:0,fetchImpl:async()=>new Response(' '.repeat(4194305))});
   await assert.rejects(large.balance(owner),{code:'TON_RPC_RESPONSE_TOO_LARGE'});
 });
+test('TON token metadata preserves the issuer symbol and independently checks deployed master code',async()=>{
+  const code=beginCell().storeUint(42,8).endCell(),rpc=createTonRpc({expectedZerostateRootHash:'pinned-root',intervalMs:0,fetchImpl:async(url,options)=>{
+    if(url.includes('jetton/masters'))return json({jetton_masters:[{address:owner,code_hash:code.hash().toString('base64'),jetton_content:{symbol:'USD\u20ae',name:'Tether USD',decimals:'6'}}]});
+    const body=JSON.parse(options.body),result=body.method==='getMasterchainInfo'?{init:{root_hash:'pinned-root'},last:{workchain:-1,seqno:42}}:body.method==='getAddressInformation'?{state:'active',balance:'1',code:code.toBoc().toString('base64')}:{exit_code:0,stack:[['num','0x1'],null,null,null,null]};return json({id:body.id,ok:true,result});
+  }});
+  const token=await rpc.inspectToken(owner);assert.equal(token.symbol,'USDT');assert.equal(token.decimals,6);assert.equal(token.codeHash,code.hash().toString('hex'));
+});

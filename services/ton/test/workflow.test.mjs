@@ -20,7 +20,7 @@ test('TON queue reserves quota and wallet once, persists before broadcast, and n
     await pg.query("INSERT INTO ton_assets(network_id,id,symbol,name,kind,decimals,enabled) VALUES($1,$2,'GRAM','Native coin','native',9,true)",[networkId,nativeId]);
     await pg.query("INSERT INTO ton_roots(network_id,tenant_id,id,label,kind,status) VALUES($1,'1',$2,'Test','hd','active')",[networkId,rootId]);
     await pg.query("INSERT INTO ton_accounts(network_id,tenant_id,root_id,id,account_index,address,wallet_version) VALUES($1,'1',$2,$3,0,$4,'v5r1')",[networkId,rootId,accountId,from]);
-    await pg.query("INSERT INTO ton_network_policies(network_id,tenant_id,enabled,frozen,max_usd_micro,daily_usd_micro,max_fee) VALUES($1,'1',true,false,2000000,3000000,100000000)",[networkId]);
+    await pg.query("INSERT INTO ton_network_policies(network_id,tenant_id,enabled,frozen,max_single_usd_micro,daily_usd_micro,max_fee) VALUES($1,'1',true,false,2000000,3000000,100000000)",[networkId]);
     await pg.query("INSERT INTO ton_destinations(network_id,tenant_id,address,label,status,created_by,approved_by) VALUES($1,'1',$2,'Recipient','active','admin1','admin2')",[networkId,to]);
     const rpc={verifyNetworkIdentity:async()=>({init:{root_hash:'anchor'},last:{seqno:10}})};
     const policy=createNetworkPolicy({quotePrice:async()=>({networkId,assetId:nativeId,source:'test-only',priceE8:'100000000',timestamp:now}),now:()=>now});
@@ -52,6 +52,12 @@ test('TON queue reserves quota and wallet once, persists before broadcast, and n
     assert.equal(count,1);await worker.process('1',response.id);assert.equal(broadcasts,1);
     assert.equal((await pg.query('SELECT count(*)::int AS n FROM ton_usd_reservations')).rows[0].n,1);
     await assert.rejects(engine.balance('2',accountId,nativeId),{code:'ACCOUNT_NOT_FOUND'});
+    const rejected=await engine.submit('1','payment-rejected',input,{kind:'tenant',tenantId:'1'});
+    const rejectWorker=createWithdrawalWorker({db,rpc,signer:{lookup:async(_context,cancel)=>({status:cancel?'cancelled':'not_found'}),execute:async()=>{throw Error('Rejected payments must never be signed');}},authority:{enqueue:async()=>{},grant:async()=>({status:'rejected',cancellationCapability:{}})},authorize:async()=>true,reconcile:async()=>{throw Error('An unsigned rejected payment must not reach network reconciliation');},now:()=>now});
+    await rejectWorker.process('1',rejected.id);
+    assert.equal((await engine.withdrawal('1','payment-rejected')).status,'failed');
+    assert.equal((await engine.withdrawal('1','payment-rejected')).errorCode,'AUTHORITY_REQUEST_REJECTED');
+    assert.equal((await engine.submit('1','payment-after-rejection',input)).status,'awaiting_authority');
   }finally{await pg.close();}
 });
 

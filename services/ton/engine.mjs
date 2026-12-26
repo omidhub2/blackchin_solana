@@ -3,6 +3,7 @@ import {TON,address,atomic,fail} from './domain.mjs';
 import {parseAtomic,formatAtomic} from '../../src/core/networks/amounts.js';
 import {digest} from '../../src/core/networks/canonical.js';
 import {transaction,emit} from './storage.mjs';
+import {walwelTransferFeeCeiling} from '../../src/infrastructure/security/walwel-transfer-proof.js';
 
 const tenant=value=>{if(typeof value!=='string'||! /^[1-9][0-9]{0,18}$/.test(value))throw fail('TENANT_REQUIRED');return value;};
 const uuid=value=>{if(typeof value!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))throw fail('INVALID_RESOURCE_ID');return value;};
@@ -31,9 +32,10 @@ export function createTonEngine({db,rpc,executionEnabled=false,withdrawalsEnable
       const workers=(await db.query('SELECT * FROM ton_worker_health')).rows;
       const required=['custody','scanner',...(withdrawalsEnabled?['withdrawals']:[])];
       const fresh=required.every(name=>workers.some(row=>row.name===name&&row.status==='ok'&&now()-new Date(row.last_success).getTime()>=0&&now()-new Date(row.last_success).getTime()<60000));
-      return {ready:true,networkId:TON.id,chainId:TON.chainId,symbol:TON.symbol,policyMode:'network-usd',withdrawalsEnabled:withdrawalsEnabled&&!!prepareTransfer&&!!policy,executionReady:executionEnabled&&fresh,workers};
+      const behind=Number((await db.query("SELECT count(*)::text AS count FROM ton_scanner_cursors c JOIN ton_assets a ON a.id=c.asset_id WHERE c.network_id=$1 AND a.enabled=true AND (c.status<>'running' OR c.caught_up=false OR c.last_polled_at IS NULL OR c.last_polled_at<now()-interval '120 seconds')",[TON.id])).rows[0].count);
+      return {ready:true,networkId:TON.id,chainId:TON.chainId,symbol:TON.symbol,policyMode:'network-usd',withdrawalsEnabled:withdrawalsEnabled&&!!prepareTransfer&&!!policy,executionReady:executionEnabled&&fresh&&behind===0,scanner:{caughtUp:behind===0,watchesBehind:behind},workers};
     },
-    async assets(){return {items:(await query('SELECT * FROM ton_assets WHERE network_id=$1 ORDER BY kind,id')).rows};},
+    async assets(){return {items:(await query('SELECT * FROM ton_assets WHERE network_id=$1 ORDER BY kind,id')).rows.map(row=>({...row,contract_address:row.master_address}))};},
     async roots(tenantId=null){return {items:(await query('SELECT * FROM ton_roots WHERE network_id=$1 AND ($2::text IS NULL OR tenant_id=$2) ORDER BY created_at DESC LIMIT 200',[tenantId===null?null:tenant(tenantId)])).rows};},
     async accounts(tenantId=null,rootId=null){return {items:(await query('SELECT * FROM ton_accounts WHERE network_id=$1 AND ($2::text IS NULL OR tenant_id=$2) AND ($3::uuid IS NULL OR root_id=$3) ORDER BY root_id,account_index LIMIT 500',[tenantId===null?null:tenant(tenantId),rootId===null?null:uuid(rootId)])).rows};},
     async createRoot(tenantId,{label,ownerId=null,kind='hd'},requester=null){
@@ -91,17 +93,20 @@ export function createTonEngine({db,rpc,executionEnabled=false,withdrawalsEnable
         // Only protocol fields from the trusted adapter enter the signed context.
         // User input cannot supply seqno, source state, Jetton identity or expiry.
         const {seqno,sourceState,recipientState,jettonWallet,jettonWalletVerified,attachedNativeAtomic,queryId}=prepared;
-        const context={networkId:TON.id,chainId:TON.chainId,id:randomUUID(),operation:'sign',tenantId,rootId:owned.root_id,accountId:owned.id,accountIndex:Number(owned.account_index),idempotencyKey:key,from:owned.address,to,asset,amountAtomic,comment,maxFeeAtomic:String(budget.max_fee),seqno,sourceState,recipientState,validUntil:Math.floor(now()/1000)+900,expiresAt:now()+900000,requester,usdQuote:budget.usdQuote};
+        const ceiling=requester?.purpose==='walwel'?walwelTransferFeeCeiling(requester.walwelProof):String(budget.max_fee);
+        if(BigInt(prepared.maxFeeAtomic)>BigInt(ceiling))throw fail('WALWEL_FEE_REVIEW_REQUIRED');
+        const maxFee=BigInt(ceiling)<BigInt(budget.max_fee)?ceiling:String(budget.max_fee);
+        const context={networkId:TON.id,chainId:TON.chainId,id:randomUUID(),operation:'sign',tenantId,rootId:owned.root_id,accountId:owned.id,accountIndex:Number(owned.account_index),idempotencyKey:key,from:owned.address,to,asset,amountAtomic,comment,maxFeeAtomic:maxFee,seqno,sourceState,recipientState,validUntil:Math.floor(now()/1000)+900,expiresAt:now()+900000,requester,usdQuote:budget.usdQuote};
         if(asset.kind==='jetton')Object.assign(context,{jettonWallet,jettonWalletVerified,attachedNativeAtomic,queryId});
         const row=(await client.query(`INSERT INTO ton_withdrawals(network_id,tenant_id,id,account_id,idempotency_key,request_hash,asset_id,destination,amount_atomic,max_fee_atomic,status,signing_context)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'awaiting_authority',$11::jsonb) RETURNING *`,[TON.id,tenantId,context.id,owned.id,key,requestHash,asset.id,to,amountAtomic,budget.max_fee,JSON.stringify(context)])).rows[0];
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'awaiting_authority',$11::jsonb) RETURNING *`,[TON.id,tenantId,context.id,owned.id,key,requestHash,asset.id,to,amountAtomic,maxFee,JSON.stringify(context)])).rows[0];
         await policy.record(client,tenantId,context.id,budget.usdQuote);
         await emit(client,tenantId,'withdrawal.awaiting_authority',{...publicWithdrawal(row)});
         return {...publicWithdrawal(row),requiresAuthorityApproval:requester?.purpose!=='walwel'};
       });
     },
     async withdrawal(tenantId,key){const row=(await query('SELECT * FROM ton_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND idempotency_key=$3',[tenant(tenantId),key])).rows[0];if(!row)throw fail('WITHDRAWAL_NOT_FOUND','Withdrawal not found',404);return publicWithdrawal(row);},
-    async list(tenantId,resource){const table={withdrawals:'ton_withdrawals',deposits:'ton_deposits',transactions:'ton_deposits',operations:'ton_operations',policies:'ton_network_policies',destinations:'ton_destinations',history:'ton_withdrawal_history'}[resource];if(!table)throw fail('RESOURCE_NOT_FOUND');const rows=(await query(`SELECT * FROM ${table} WHERE network_id=$1 AND ($2::text IS NULL OR tenant_id=$2) LIMIT 200`,[tenantId===null?null:tenant(tenantId)])).rows;return {networkId:TON.id,items:resource==='withdrawals'?rows.map(publicWithdrawal):rows};},
+    async list(tenantId,resource){const table={withdrawals:'ton_withdrawals',deposits:'ton_deposits',transactions:'ton_deposits',operations:'ton_operations',policies:'ton_network_policies',destinations:'ton_destinations',history:'ton_withdrawal_history',activity:'ton_audit',receipts:'ton_withdrawal_history'}[resource];if(!table)throw fail('RESOURCE_NOT_FOUND');const rows=(await query(`SELECT * FROM ${table} WHERE network_id=$1 AND ($2::text IS NULL OR tenant_id=$2) LIMIT 200`,[tenantId===null?null:tenant(tenantId)])).rows;return {networkId:TON.id,items:resource==='withdrawals'?rows.map(publicWithdrawal):resource==='policies'?rows.map(row=>({...row,policy_mode:'network-usd'})):['deposits','transactions'].includes(resource)?rows.map(row=>({...row,tx_hash:row.transaction_hash,counterparty:row.evidence?.from,status:'confirmed',direction:'deposit',block_number:row.masterchain_seqno})):rows};},
     async tagHot(tenantId,accountId,enabled){await account(tenantId,accountId);if(typeof enabled!=='boolean')throw fail('INVALID_HOT_FLAG');await query('UPDATE ton_accounts SET is_hot=$4 WHERE network_id=$1 AND tenant_id=$2 AND id=$3',[tenantId,accountId,enabled]);return {accountId,isHot:enabled};},
   };
 }

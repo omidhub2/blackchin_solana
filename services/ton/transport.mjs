@@ -9,7 +9,7 @@ export function privateClient({key,audience,url,fetchImpl=fetch}) {
   if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||target.pathname!=='/'||target.username||target.password||target.search||target.hash)throw fail('TON_LOOPBACK_REQUIRED');
   const proof=codec(key,audience);
   return async(path,body={},actor={service:'worker'})=>{
-    if(!/^\/[a-z-]+$/.test(path))throw fail('TON_PRIVATE_PATH_INVALID');
+    if(!['/execute','/lookup','/health','/grant','/enqueue','/api/v1/internal/ton/ton-mainnet/authorize'].includes(path))throw fail('TON_PRIVATE_PATH_INVALID');
     let response,result;
     try {response=await fetchImpl(new URL(path,target),{method:'POST',redirect:'error',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-TON-Proof':proof.issue(actor,'POST',path,body)},body:JSON.stringify(body)});result=await response.json();}
     catch{throw fail('TON_SERVICE_UNAVAILABLE','TON service unavailable',503);}
@@ -29,5 +29,6 @@ export function createPrivateServer({db,key,audience,methods}) {
   for(const [path,handler]of Object.entries(methods))app.post(path,request=>handler(request.body,request.tonActor));
   app.setErrorHandler((error,_request,reply)=>reply.code(error.statusCode>=400&&error.statusCode<=599?error.statusCode:503)
     .send({error:/^[A-Z][A-Z_]{2,80}$/.test(error.code??'')?error.code:'TON_SERVICE_UNAVAILABLE',message:'The TON operation could not be completed.'}));
+  app.addHook('onResponse',async()=>{if(Math.random()<0.05)await db.query('DELETE FROM ton_transport_nonces WHERE nonce IN(SELECT nonce FROM ton_transport_nonces WHERE expires_at<now() LIMIT 1000)').catch(()=>{});});
   return app;
 }

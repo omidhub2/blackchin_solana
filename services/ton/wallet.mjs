@@ -11,15 +11,47 @@ export function withWallet(rootSeed, accountIndex, operation) {
   const master = deriveSlip10MasterKey(rootSeed);
   const child = deriveSlip10Path(master, `m/44'/607'/0'/0'/${accountIndex}'`);
   const pair = keyPairFromSeed(child.key);
-  const wallet = WalletContractV5R1.create({ publicKey: pair.publicKey, walletId: { networkGlobalId: -239, context: { walletVersion: 'v5r1', workchain: 0, subwalletNumber: 0 } } });
+  const wallet = walletFromPublicKey(pair.publicKey.toString('hex'));
   try { return operation(wallet, pair); }
   finally { pair.secretKey.fill(0); child.key.fill(0); child.chainCode.fill(0); master.key.fill(0); master.chainCode.fill(0); }
 }
 export function walletAddress(seed, index) { return withWallet(seed, index, wallet => wallet.address.toRawString()); }
 
+
+export function walletFromPublicKey(publicKey) {
+  if(typeof publicKey!=='string'||! /^[0-9a-f]{64}$/.test(publicKey))throw fail('TON_PUBLIC_KEY_INVALID');
+  return WalletContractV5R1.create({publicKey:Buffer.from(publicKey,'hex'),walletId:{networkGlobalId:-239,context:{walletVersion:'v5r1',workchain:0,subwalletNumber:0}}});
+}
+export function walletIdentity(seed,index){return withWallet(seed,index,(wallet,pair)=>({address:wallet.address.toRawString(),publicKey:pair.publicKey.toString('hex'),walletVersion:'v5r1'}));}
+function outgoingMessage(context) {
+  let message;
+  if (context.asset?.kind === 'native' && context.asset.id === TON.id + ':native') {
+    message = nativeMessage({ to: context.to, amountAtomic: context.amountAtomic, recipientState: context.recipientState, comment: context.comment ?? '' });
+  } else if (context.asset?.kind === 'jetton') {
+    if (context.asset.id !== TON.id + ':jetton:' + address(context.asset.master_address)) throw fail('JETTON_ASSET_IDENTITY_MISMATCH');
+    if (context.jettonWalletVerified !== true) throw fail('JETTON_WALLET_VERIFICATION_REQUIRED');
+    const attached = atomic(context.attachedNativeAtomic);
+    if (attached > atomic(context.maxFeeAtomic)) throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
+    message = internal({ to: address(context.jettonWallet), value: attached, bounce: true,
+    body: jettonBody({ queryId: context.queryId, amountAtomic: context.amountAtomic, to: context.to, responseAddress: context.from, comment: context.comment ?? '' }) });
+  } else throw fail('TON_ASSET_REQUIRED');
+  return message;
+}
+// Signature placeholder is for read-only fee emulation with ignore_chksig=true.
+// This does not produce an authorized payment and never leaves via broadcast.
+export async function feeDraft(context,publicKey) {
+  const wallet=walletFromPublicKey(publicKey);
+  if(wallet.address.toRawString()!==address(context.from))throw fail('TON_SIGNER_ADDRESS_MISMATCH');
+  const body=await wallet.createTransfer({seqno:context.seqno,timeout:context.validUntil,signer:async()=>Buffer.alloc(64),authType:'external',sendMode:SendMode.PAY_GAS_SEPARATELY|SendMode.IGNORE_ERRORS,messages:[outgoingMessage(context)]});
+  return {body:body.toBoc().toString('base64'),initCode:context.sourceState==='uninitialized'?wallet.init.code.toBoc().toString('base64'):'',initData:context.sourceState==='uninitialized'?wallet.init.data.toBoc().toString('base64'):''};
+}
+
 // TEP-467 identity survives validator normalization of src/init/importFee.
 export function normalizedExternalHash(boc) {
   const message=loadMessage(Cell.fromBase64(boc).beginParse());
+  return externalMessageHash(message);
+}
+export function externalMessageHash(message) {
   if(message.info.type!=='external-in')throw fail('TON_EXTERNAL_MESSAGE_REQUIRED');
   return beginCell().store(storeMessage({...message,init:null,info:{...message.info,src:undefined,importFee:0n}},{forceRef:true})).endCell().hash().toString('hex');
 }
@@ -33,17 +65,7 @@ export function signIntent(seed, context, now = Date.now()) {
   return withWallet(seed, context.accountIndex, (wallet, pair) => {
     if (wallet.address.toRawString() !== address(context.from)) throw fail('TON_SIGNER_ADDRESS_MISMATCH');
     if (address(context.from) === address(context.to)) throw fail('SELF_TRANSFER_REJECTED');
-    let message;
-    if (context.asset?.kind === 'native' && context.asset.id === TON.id + ':native') {
-      message = nativeMessage({ to: context.to, amountAtomic: context.amountAtomic, recipientState: context.recipientState, comment: context.comment ?? '' });
-    } else if (context.asset?.kind === 'jetton') {
-      if (context.asset.id !== TON.id + ':jetton:' + address(context.asset.master_address)) throw fail('JETTON_ASSET_IDENTITY_MISMATCH');
-      if (context.jettonWalletVerified !== true) throw fail('JETTON_WALLET_VERIFICATION_REQUIRED');
-      const attached = atomic(context.attachedNativeAtomic);
-      if (attached > atomic(context.maxFeeAtomic)) throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
-      message = internal({ to: address(context.jettonWallet), value: attached, bounce: true,
-        body: jettonBody({ queryId: context.queryId, amountAtomic: context.amountAtomic, to: context.to, responseAddress: context.from, comment: context.comment ?? '' }) });
-    } else throw fail('TON_ASSET_REQUIRED');
+    const message = outgoingMessage(context);
     const body = wallet.createTransfer({ seqno: context.seqno, timeout: context.validUntil, secretKey: pair.secretKey, authType: 'external', sendMode: SendMode.PAY_GAS_SEPARATELY | SendMode.IGNORE_ERRORS, messages: [message] });
     const cell = beginCell().store(storeMessage(external({ to: wallet.address, init: context.sourceState === 'uninitialized' ? wallet.init : undefined, body }))).endCell();
     const signedBoc=cell.toBoc().toString('base64');

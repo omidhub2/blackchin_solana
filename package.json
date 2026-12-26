@@ -39,6 +39,8 @@
   "dependencies": {
     "@scure/bip39": "^2.4.0",
     "@solana/web3.js": "^1.98.4",
+    "@ton/core": "0.63.1",
+    "buffer": "6.0.3",
     "dotenv": "^18.0.10",
     "fastify": "^5.6.2",
     "pg": "^8.23.1"

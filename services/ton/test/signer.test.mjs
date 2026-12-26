@@ -38,6 +38,10 @@ test('private TON signer persists replay evidence, rejects cross-network grants 
     await assert.rejects(signer.execute(next,issueCapability(privateKey,foreign,now+60000,now)),{code:'AUTHORITY_CAPABILITY_REJECTED'});
     const pending={...derive,id:randomUUID(),accountIndex:3};
     await assert.rejects(signer.lookup(pending,true),{code:'TON_SIGNER_CANCELLATION_TOO_EARLY'});
+    const denied={...derive,id:randomUUID(),accountIndex:9};
+    const cancellation=issueCapability(privateKey,{...denied,operation:'cancel',cancellationReason:'authority_rejected'},now+60000,now);
+    assert.equal((await signer.lookup(denied,true,cancellation)).status,'cancelled');
+    await assert.rejects(signer.execute(denied,issueCapability(privateKey,denied,now+60000,now)),{code:'TON_SIGNER_INTENT_CANCELLED'});
     now+=1020001;
     assert.equal((await signer.lookup(context,true)).status,'completed'); // Expiry never destroys saved evidence.
     assert.equal((await signer.lookup(pending,true)).status,'cancelled');

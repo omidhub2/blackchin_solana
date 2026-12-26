@@ -16,8 +16,8 @@ export function createTonRpc({ apiKey, expectedZerostateRootHash, fetchImpl = fe
       await new Promise(resolve=>setTimeout(resolve,Math.max(0,nextAt-Date.now())));
       nextAt=Date.now()+Math.max(100,intervalMs);
       let response;
-      try{response=await fetchImpl('https://toncenter.com/api/'+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(15000),
-        headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...(apiKey?{'X-API-Key':apiKey}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});}
+      try{for(let attempt=0;attempt<3;attempt++){response=await fetchImpl('https://toncenter.com/api/'+path,{method:body===undefined?'GET':'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+        headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...(apiKey?{'X-API-Key':apiKey}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});if(response.status!==429||body?.method==='sendBoc'||attempt===2)break;await response.body?.cancel();await new Promise(resolve=>setTimeout(resolve,1000*2**attempt));}}
       catch{throw fail('TON_RPC_UNAVAILABLE','TON provider unavailable',503);}
       if(!response.ok)throw fail(response.status===429?'TON_RPC_RATE_LIMITED':'TON_RPC_UNAVAILABLE','TON provider unavailable',503);
       const reader=response.body?.getReader();let result;
@@ -39,11 +39,32 @@ export function createTonRpc({ apiKey, expectedZerostateRootHash, fetchImpl = fe
   };
   async function head(){const result=await rpc('getMasterchainInfo');if(!expectedZerostateRootHash||result.init?.root_hash!==expectedZerostateRootHash||result.last?.workchain!==-1||!Number.isSafeInteger(result.last.seqno)||result.last.seqno<0)throw fail('TON_CHAIN_IDENTITY_INVALID');return result;}
   async function balance(owner){const result=await rpc('getAddressInformation',{address:address(owner)});if(!uint(result.balance)||!['active','uninitialized','frozen'].includes(result.state))throw fail('TON_BALANCE_INVALID');return {amountAtomic:result.balance,state:result.state};}
+  async function walletAddressFor(master,owner){const argument=beginCell().storeAddress(Address.parseRaw(address(owner))).endCell().toBoc().toString('base64');return stackAddress((await get('get_wallet_address',master,[['tvm.Slice',argument]]))[0]);}
+  const indexed=(path,params)=>request('v3/'+path+'?'+new URLSearchParams(Object.entries(params).map(([key,value])=>[key,String(value)])));
   return Object.freeze({head,verifyNetworkIdentity:head,balance,
+    walletAddressFor,
+    async finalizedAnchor(){const h=await head(),row=await rpc('getBlockHeader',{workchain:-1,shard:h.last.shard,seqno:h.last.seqno,root_hash:h.last.root_hash,file_hash:h.last.file_hash});if(!Number.isSafeInteger(row.gen_utime)||row.gen_utime<=0||row.id?.seqno!==h.last.seqno||row.id?.root_hash!==h.last.root_hash)throw fail('TON_MASTERCHAIN_ANCHOR_INVALID');return {seqno:h.last.seqno,time:row.gen_utime};},
+    async accountInfo(owner){const row=await rpc('getAddressInformation',{address:address(owner)});if(!uint(row.balance)||!['active','uninitialized','frozen'].includes(row.state))throw fail('TON_ACCOUNT_INVALID');return {...row,codeHash:row.state==='active'?Cell.fromBase64(row.code).hash().toString('hex'):null};},
+    async estimateFee(owner,draft){const result=await rpc('estimateFee',{address:address(owner),body:draft.body,init_code:draft.initCode,init_data:draft.initData,ignore_chksig:true});const rows=[result.source_fees,...(result.destination_fees??[])];let total=0n;for(const row of rows){if(!row)throw fail('TON_FEE_RESPONSE_INVALID');for(const name of ['gas_fee','storage_fee','fwd_fee','in_fwd_fee']){const value=typeof row[name]==='number'&&Number.isSafeInteger(row[name])?String(row[name]):row[name];if(!uint(value))throw fail('TON_FEE_RESPONSE_INVALID');total+=BigInt(value);}}if(total<=0n)throw fail('TON_FEE_RESPONSE_INVALID');return total.toString();},
+    async indexedHead(){const result=await indexed('masterchainInfo',{});if(!Number.isSafeInteger(result.last?.seqno)||result.last.seqno<0)throw fail('TON_INDEXER_HEAD_INVALID');return result.last.seqno;},
+    async indexedTransactions(owner,{afterLt='0',limit=20}={}){if(!uint(afterLt)||!Number.isInteger(limit)||limit<1||limit>100)throw fail('TON_PAGE_CURSOR_INVALID');const result=await indexed('transactions',{account:address(owner),start_lt:(BigInt(afterLt)+1n).toString(),sort:'asc',limit});if(!Array.isArray(result.transactions)||result.transactions.length>limit)throw fail('TON_HISTORY_INVALID');return result.transactions;},
+    async inspectToken(master){
+      const contract=address(master);await head();
+      const result=await indexed('jetton/masters',{address:contract,limit:2});
+      if(!Array.isArray(result.jetton_masters)||result.jetton_masters.length!==1)throw fail('JETTON_MASTER_NOT_FOUND');
+      const row=result.jetton_masters[0];if(address(row.address)!==contract)throw fail('JETTON_MASTER_IDENTITY_MISMATCH');
+      const onchain=await rpc('getAddressInformation',{address:contract});if(onchain.state!=='active')throw fail('JETTON_MASTER_NOT_ACTIVE');
+      const codeHash=Cell.fromBase64(onchain.code).hash().toString('hex');
+      if(Buffer.from(row.code_hash,'base64').toString('hex')!==codeHash&&row.code_hash!==codeHash)throw fail('JETTON_CODE_IDENTITY_MISMATCH');
+      const data=await get('get_jetton_data',contract);if(data.length!==5||stackNumber(data[0])<0n)throw fail('JETTON_MASTER_INVALID');
+      const metadata=row.jetton_content??{},decimals=Number(metadata.decimals??9),symbol=String(metadata.symbol??'').replace('USD\u20ae','USDT');
+      if(!Number.isInteger(decimals)||decimals<0||decimals>36||! /^[A-Za-z0-9._-]{1,16}$/.test(symbol))throw fail('JETTON_METADATA_UNSUPPORTED');
+      return {networkId:'ton-mainnet',chainId:'-239',contract,name:String(metadata.name??symbol).slice(0,100),symbol,decimals,codeHash};
+    },
     async seqno(owner){const info=await balance(owner);if(info.state==='uninitialized')return 0;if(info.state!=='active')throw fail('TON_WALLET_FROZEN');const value=stackNumber((await get('seqno',owner))[0]);if(value>0xffffffffn)throw fail('TON_SEQNO_INVALID');return Number(value);},
     async jettonWallet(master,owner){
-      const argument=beginCell().storeAddress(Address.parseRaw(address(owner))).endCell().toBoc().toString('base64');
-      const wallet=stackAddress((await get('get_wallet_address',master,[['tvm.Slice',argument]]))[0]);
+      const wallet=await walletAddressFor(master,owner);
+      if((await balance(wallet)).state==='uninitialized')return {address:wallet,owner:address(owner),master:address(master),amountAtomic:'0',verified:true};
       const data=await get('get_wallet_data',wallet);if(data.length!==4)throw fail('TON_GET_METHOD_INVALID');
       const amount=stackNumber(data[0]);if(amount<0n)throw fail('TON_BALANCE_INVALID');
       verifyJettonWallet({expectedMaster:master,expectedOwner:owner,expectedWallet:wallet,actualMaster:stackAddress(data[2]),actualOwner:stackAddress(data[1]),actualWallet:wallet});

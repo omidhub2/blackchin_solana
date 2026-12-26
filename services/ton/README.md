@@ -27,27 +27,59 @@ Run `npm ci --ignore-scripts` and `npm test` here. PostgreSQL integration tests 
 PGlite; RPC and broadcast tests use explicit fixtures. They do **not** establish
 live provider behavior or end-to-end production readiness.
 
-## Remaining activation gates
+## Scanner, execution and shared interfaces
 
-1. Verify the protected TON Center Mainnet credential and pin the official
-   zerostate. `scripts/store-toncenter-credentials.py` performs only this step.
-2. Finish/test the real fee/emulation adapter, bounded native/Jetton deposit
-   scanner, masterchain-finality/trace reconciliation and token import/catalog.
-   Transaction seqno or broadcast acceptance must never imply payment success.
-3. Finish the HTTP webhook delivery worker using the existing SSRF-safe outbound
-   request rules, encrypted endpoint secrets, signatures and bounded retry leases.
-4. Provision isolated PostgreSQL roles/grants, a dedicated Vault Transit key and
-   Agent, protected service configurations and authenticated process launchers.
-5. Connect TON private review to existing dashboard identities/MFA. Wire the
-   shared dashboard and Walwel UI, including Jetton balances, receive addresses,
-   network fees, finality and transaction links. No active TON picker has shipped.
-6. Pass real read-only provider probes, process recovery and HTTPS readiness
-   checks before publishing a receiving address or enabling a withdrawal policy.
+The scanner follows the previous-transaction chain of each registered native and
+Jetton wallet. Indexed records are checked against archive BOCs and a pinned
+Masterchain anchor. Deposits, cursors, seen messages and outbox events commit
+atomically. History gaps quarantine the cursor; no history is skipped or reset.
+Only registered wallet events are stored, not the entire blockchain.
 
-`createTonEngine` rejects withdrawal execution without injected fee and USD policy
-adapters. `createTonAuthority` rejects signing without a private preflight. There
-is deliberately no production installer or activation command in this checkpoint.
-The provider key alone does not complete these gates.
+Reconciliation checks the exact normalized external message and actual recipient
+credit. A seqno increment alone never confirms a payment. Signed expiry is terminal
+only after complete finalized source history proves absence beyond its deadline.
+Rejection uses an Authority-signed cancellation and the private signer's transaction
+lock. Fee emulation and independent fresh private USD valuation precede signing.
+HTTPS notification delivery has encrypted secrets, signatures, SSRF/DNS pinning
+and per-endpoint retry leases. Notification retries cannot repeat a payment.
+
+Both core and Walwel use their existing shared network interfaces. TON has its own
+API/review routes, hardened account paths, 9-digit native precision, Jetton master
+addresses and transaction links. Walwel receive QR codes use non-bounceable friendly
+addresses. Corporate review remains independent; Walwel customer transfers require
+the customer's existing Authenticator proof. The initial catalog contains the native
+coin and issuer-verified USDT; custom Jettons use existing administrator MFA import.
+USD-limited transfers require a verified available market price for the selected asset.
+
+## Build and activation
+
+On Linux, build as the existing unprivileged repository owner:
+
+```bash
+bash scripts/build-ton-release.sh COMMIT
+```
+
+This archives the exact commit, installs locked dependencies, tests TON and builds
+both Next.js interfaces. It does not check out another branch or change services.
+Deploy the artifact with the SHA-256 printed by that build:
+
+```bash
+sudo python3 scripts/deploy-ton-mainnet.py ARTIFACT COMMIT SHA256 --activate
+```
+
+Missing provider and Vault administrator credentials are entered only in hidden
+terminal prompts. Never put secrets in command arguments or chat. Installation
+creates separate local databases/roles, dedicated transport key groups and a TON
+Vault Transit/Agent identity. Existing effective API/private-review/Walwel runtimes
+are preserved and only reviewed integration files are overlaid. Baseline mismatches
+stop installation. Other network workers and scanner implementations are preserved.
+Service overrides and HTTPS routing roll back if activation readiness fails.
+
+The installer verifies Mainnet identity, token metadata, archive reads and indexer
+freshness before activation. Financial policies remain unconfigured/frozen until
+configured by the existing second administrator. No wallet, address or payment is
+created by deployment. Offline tests/builds are not a live payment test, and the
+provider key alone never enables a financial policy.
 
 ## Security boundaries
 

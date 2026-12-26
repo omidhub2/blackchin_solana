@@ -51,12 +51,18 @@ export function createWithdrawalWorker({db,signer,authority,rpc,authorize,reconc
           if(now()>=context.expiresAt)return;
           await authority.enqueue(context);
           const grant=await authority.grant(context);
-          if(grant.status!=='approved')return; // Expiry cancellation resolves rejected unsigned requests too.
+          if(grant.status==='rejected'){
+            const cancelled=await signer.lookup(context,true,grant.cancellationCapability);
+            if(cancelled.status==='cancelled')return change(row,'failed',{errorCode:'AUTHORITY_REQUEST_REJECTED'});
+            if(cancelled.status==='completed')result=cancelled.result;else return;
+          }else if(grant.status!=='approved')return;
+          if(!result){
           if(!await authorize(context))throw fail('TON_AUTHORIZATION_REVOKED');
           await rpc.verifyNetworkIdentity();
           row=await change(row,'signing');
           // An error here is an unknown outcome, never permission to unlock.
           result=await signer.execute(context,grant.capability);
+          }
         }
         if(result?.from!==context.from||result.seqno!==context.seqno||result.validUntil!==context.validUntil||
           transactionHash(result.normalizedMessageHash)!==normalizedExternalHash(result.signedBoc))throw fail('TON_SIGNING_RESULT_MISMATCH');
@@ -78,8 +84,9 @@ export function createWithdrawalWorker({db,signer,authority,rpc,authorize,reconc
         const evidence=await reconcile({context,messageHash:row.message_hash,normalizedMessageHash:row.normalized_message_hash});
         if(!evidence||!['processing','confirmed','failed','under_review'].includes(evidence.status))throw fail('TON_RECONCILIATION_INVALID');
         if(evidence.status==='confirmed'||evidence.status==='failed'){
-          if(evidence.finalized!==true||evidence.complete!==true||typeof evidence.traceId!=='string')throw fail('TON_FINALIZED_EVIDENCE_REQUIRED');
-          transactionHash(evidence.transactionHash);
+          if(evidence.finalized!==true||evidence.complete!==true)throw fail('TON_FINALIZED_EVIDENCE_REQUIRED');
+          if(evidence.status==='failed'&&evidence.absenceProven===true){if(evidence.normalizedMessageHash!==row.normalized_message_hash||!Number.isSafeInteger(evidence.verifiedHeadSeqno)||evidence.verifiedHeadTime<=context.validUntil+60)throw fail('TON_FINALIZED_EVIDENCE_REQUIRED');}
+          else{if(typeof evidence.traceId!=='string')throw fail('TON_FINALIZED_EVIDENCE_REQUIRED');transactionHash(evidence.transactionHash);}
         }
         if(evidence.status!==row.status)await change(row,evidence.status,evidence);
       }

@@ -68,7 +68,8 @@ export function createTonAuthority({ db, networkId, privateKey, rpc, business = 
       }
       const row = (await db.query('SELECT context_hash,status,expires_at FROM ton_authority_requests WHERE network_id=$1 AND tenant_id=$2 AND id=$3', [networkId, context.tenantId, context.id])).rows[0];
       if (!row || row.context_hash !== digest(context)) throw fail('AUTHORITY_CONTEXT_CONFLICT');
-      if (row.status !== 'approved' || new Date(row.expires_at).getTime() <= now()) return { status: row.status === 'rejected' ? 'rejected' : 'pending' };
+      if(row.status==='rejected')return {status:'rejected',cancellationCapability:issueCapability(privateKey,{...context,operation:'cancel',cancellationReason:'authority_rejected'},now()+60000,now())};
+      if (row.status !== 'approved' || new Date(row.expires_at).getTime() <= now()) return { status:'pending' };
       if (!authorizeSetup || !await authorizeSetup(context)) throw fail('REQUESTER_AUTHORIZATION_REVOKED');
       if (context.operation==='sign') {
         if (!business || !preflight) throw fail('TON_PRIVATE_PREFLIGHT_REQUIRED');

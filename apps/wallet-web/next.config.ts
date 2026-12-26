@@ -10,12 +10,13 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  turbopack: { root },
+  turbopack: { root: path.resolve(root,'../..') },
   async rewrites() {
     return [
       {source:'/api/v1/dashboard/auth/:path*',destination:`${reviewBackend}/api/v1/dashboard/auth/:path*`},
       {source:'/api/v1/dashboard/independent-approvals/:path*',destination:`${reviewBackend}/api/v1/dashboard/independent-approvals/:path*`},
       {source:'/api/v1/dashboard/evm-review/:path*',destination:`${reviewBackend}/api/v1/dashboard/evm-review/:path*`},
+      {source:'/api/v1/dashboard/ton-review/:path*',destination:`${reviewBackend}/api/v1/dashboard/ton-review/:path*`},
       {
         source: '/api/v1/dashboard/:path*',
         destination: `${backend}/api/v1/dashboard/:path*`

@@ -39,6 +39,7 @@ CREATE TABLE ton_accounts (
   account_index bigint NOT NULL CHECK(account_index BETWEEN 0 AND 2147483647),
   address text NOT NULL CHECK(address ~ '^0:[0-9a-f]{64}$' AND address <> '0:' || repeat('0',64)),
   wallet_version text NOT NULL CHECK(wallet_version IN ('v4r2','v5r1')),
+  public_key text CHECK(public_key ~ '^[0-9a-f]{64}$'),
   status text NOT NULL DEFAULT 'active',
   is_hot boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -101,12 +102,28 @@ CREATE TABLE ton_deposits (
 CREATE TABLE ton_scanner_cursors (
   network_id text NOT NULL CHECK(network_id='ton-mainnet'),
   account_id uuid NOT NULL,
+  asset_id text NOT NULL,
+  watched_address text NOT NULL,
   logical_time numeric(30,0) NOT NULL,
   transaction_hash text NOT NULL,
   masterchain_seqno bigint NOT NULL,
   status text NOT NULL CHECK(status IN ('running','quarantined')),
+  caught_up boolean NOT NULL DEFAULT false,
+  last_polled_at timestamptz,
+  verified_head_seqno bigint NOT NULL DEFAULT 0,
+  verified_head_time bigint NOT NULL DEFAULT 0,
   updated_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY(network_id,account_id)
+  PRIMARY KEY(network_id,account_id,asset_id)
+);
+CREATE TABLE ton_seen_transactions (
+  network_id text NOT NULL CHECK(network_id='ton-mainnet'),
+  account_id uuid NOT NULL,
+  watched_address text NOT NULL,
+  transaction_hash text NOT NULL,
+  logical_time numeric(30,0) NOT NULL,
+  normalized_external_hash text,
+  masterchain_seqno bigint NOT NULL,
+  PRIMARY KEY(network_id,transaction_hash)
 );
 CREATE TABLE ton_worker_health (
   name text PRIMARY KEY,
@@ -120,6 +137,7 @@ CREATE TABLE ton_webhook_outbox (
   tenant_id text NOT NULL CHECK(tenant_id ~ '^[1-9][0-9]{0,18}$'),
   event_type text NOT NULL,
   payload jsonb NOT NULL,
+  fanned_out_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE ton_operations (
@@ -142,13 +160,13 @@ CREATE TABLE ton_network_policies (
   tenant_id text NOT NULL CHECK(tenant_id ~ '^[1-9][0-9]{0,18}$'),
   enabled boolean NOT NULL DEFAULT false,
   frozen boolean NOT NULL DEFAULT true,
-  max_usd_micro numeric(30,0) NOT NULL CHECK(max_usd_micro>0),
+  max_single_usd_micro numeric(30,0) NOT NULL CHECK(max_single_usd_micro>0),
   daily_usd_micro numeric(30,0) NOT NULL CHECK(daily_usd_micro>0),
   max_fee numeric(36,0) NOT NULL CHECK(max_fee>0),
   version bigint NOT NULL DEFAULT 1 CHECK(version>0),
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(network_id,tenant_id),
-  CHECK(daily_usd_micro>=max_usd_micro)
+  CHECK(daily_usd_micro>=max_single_usd_micro)
 );
 CREATE TABLE ton_usd_reservations (
   network_id text NOT NULL CHECK(network_id='ton-mainnet'),
@@ -205,6 +223,15 @@ CREATE TABLE ton_webhook_deliveries (
   locked_until timestamptz,
   delivered_at timestamptz,
   PRIMARY KEY(event_id,endpoint_id)
+);
+CREATE TABLE ton_audit (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  network_id text NOT NULL CHECK(network_id='ton-mainnet'),
+  tenant_id text,
+  actor text NOT NULL,
+  event text NOT NULL,
+  details jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;

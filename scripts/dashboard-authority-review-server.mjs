@@ -43,6 +43,15 @@ if(process.env.TRON_REVIEW_CONFIG_FILE){
     registerEvmReview=(app,options)=>{previous?.(app,options);module.registerTronReviewRoutes(app,{...options,services:tronReview.services});};
   }catch{console.error('Optional TRON review unavailable; existing review preserved');}
 }
+let tonReview=null;
+if(process.env.TON_REVIEW_CONFIG_FILE){
+  try{
+    const module=await import('../services/ton/review.mjs');
+    tonReview=await module.loadTonReview(process.env.TON_REVIEW_CONFIG_FILE);
+    const previous=registerEvmReview;
+    registerEvmReview=(app,options)=>{previous?.(app,options);module.registerTonReviewRoutes(app,{...options,services:tonReview.services});};
+  }catch{console.error('Optional TON review unavailable; existing review preserved');}
+}
 const app=createUnifiedAuthorityReviewServer({db,identity,origin:process.env.AUTHORITY_REVIEW_ORIGIN,readToken,registerEvmReview});
 await app.listen({host:'127.0.0.1',port:3002});
-for(const signal of ['SIGTERM','SIGINT'])process.once(signal,async()=>{await app.close();await evmReview?.close();await tronReview?.close();await identityDb.end();await db.end();process.exit(0);});
+for(const signal of ['SIGTERM','SIGINT'])process.once(signal,async()=>{await app.close();await evmReview?.close();await tronReview?.close();await tonReview?.close();await identityDb.end();await db.end();process.exit(0);});

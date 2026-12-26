@@ -22,6 +22,7 @@ CREATE TABLE ton_signer_intents (
   context_hash text NOT NULL,
   result jsonb,
   cancelled boolean NOT NULL DEFAULT false,
+  cancelled_reason text CHECK(cancelled_reason IN('expired','authority_rejected')),
   CHECK((cancelled AND result IS NULL) OR (NOT cancelled AND result IS NOT NULL)),
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(network_id,tenant_id,id)

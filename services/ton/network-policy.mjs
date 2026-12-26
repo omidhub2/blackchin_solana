@@ -24,7 +24,7 @@ export function createNetworkPolicy({quotePrice,now=Date.now}){
       if(requester?.purpose!=='walwel' && !(await client.query("SELECT address FROM ton_destinations WHERE network_id=$1 AND tenant_id=$2 AND address=$3 AND status='active'",[TON.id,tenantId,to])).rows.length)throw fail('DESTINATION_NOT_APPROVED');
       if(typeof quotePrice!=='function')throw fail('USD_PRICE_UNAVAILABLE');
       const quote=await quotePrice(asset),usdMicro=valueUsd(amountAtomic,asset.decimals,quote,asset.id,now());
-      if(BigInt(usdMicro)>BigInt(policy.max_usd_micro))throw fail('WITHDRAWAL_USD_LIMIT_EXCEEDED');
+      if(BigInt(usdMicro)>BigInt(policy.max_single_usd_micro))throw fail('WITHDRAWAL_USD_LIMIT_EXCEEDED');
       const usage=(await client.query(usageSql,[TON.id,tenantId])).rows[0];
       if(BigInt(usage.used)+BigInt(usdMicro)>BigInt(policy.daily_usd_micro))throw fail('DAILY_USD_LIMIT_EXCEEDED');
       return {...policy,usdQuote:{...quote,usdMicro}};
@@ -33,8 +33,8 @@ export function createNetworkPolicy({quotePrice,now=Date.now}){
     async authorize(client,row){
       const policy=(await client.query('SELECT * FROM ton_network_policies WHERE network_id=$1 AND tenant_id=$2',[TON.id,row.tenant_id])).rows[0];
       const reservation=(await client.query('SELECT * FROM ton_usd_reservations WHERE network_id=$1 AND tenant_id=$2 AND withdrawal_id=$3',[TON.id,row.tenant_id,row.id])).rows[0];
-      if(!reservation||reservation.released_at||digest(reservation.quote)!==digest(row.signing_context.usdQuote)||reservation.usd_micro!==row.signing_context.usdQuote?.usdMicro)throw fail('USD_RESERVATION_MISMATCH');
-      if(!policy?.enabled||policy.frozen||BigInt(reservation.usd_micro)>BigInt(policy.max_usd_micro)||BigInt(row.max_fee_atomic)>BigInt(policy.max_fee))return false;
+      if(!reservation||reservation.released_at||digest(reservation.quote)!==digest(row.signing_context.usdQuote)||BigInt(reservation.usd_micro)<BigInt(row.signing_context.usdQuote?.usdMicro??'0'))throw fail('USD_RESERVATION_MISMATCH');
+      if(!policy?.enabled||policy.frozen||BigInt(reservation.usd_micro)>BigInt(policy.max_single_usd_micro)||BigInt(row.max_fee_atomic)>BigInt(policy.max_fee))return false;
       const usage=(await client.query(usageSql,[TON.id,row.tenant_id])).rows[0];return BigInt(usage.used)<=BigInt(policy.daily_usd_micro);
     }
   };

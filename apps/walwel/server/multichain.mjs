@@ -1,3 +1,4 @@
+import {normalizeTonAddress} from '../../../src/core/networks/ton-address.js';
 import {randomUUID} from 'node:crypto';
 import {fail} from './auth.mjs';
 import {walletNetworks,transactionLink} from '../shared/networks.mjs';
@@ -14,8 +15,8 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
  const selectOwned=(row,id)=>{const n=selected(row.chain==='solana'?'solana-mainnet':row.network);if(id!==undefined&&id!==n.id)throw fail('The wallet belongs to a different network.','NETWORK_MISMATCH',409);return n;};
  const ready=()=>{if(!executionEnabled)throw fail('Wallet execution is awaiting activation.','EXECUTION_DISABLED',503);};
  const api=(n,path,options={})=>core.request(options.body===undefined?'GET':'POST','/networks/'+n.id+path,options);
- const address=(n,value)=>typeof value==='string'&&(n.family==='evm'?/^0x[0-9a-f]{40}$/i.test(value)&&!/^0x0{40}$/i.test(value):/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value));
- const equal=(n,a,b)=>typeof a==='string'&&typeof b==='string'&&(n.family==='evm'?a.toLowerCase()===b.toLowerCase():a===b);
+ const address=(n,value)=>typeof value==='string'&&(n.family==='ton'?(()=>{try{normalizeTonAddress(value);return true;}catch{return false;}})():n.family==='evm'?/^0x[0-9a-f]{40}$/i.test(value)&&!/^0x0{40}$/i.test(value):/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value));
+ const equal=(n,a,b)=>typeof a==='string'&&typeof b==='string'&&(n.family==='ton'?(()=>{try{return normalizeTonAddress(a)===normalizeTonAddress(b);}catch{return false;}})():n.family==='evm'?a.toLowerCase()===b.toLowerCase():a===b);
  async function owned(user,id,networkId){
   if(!uid(id))throw fail('Wallet not found.','NOT_FOUND',404);
   const row=(await db.query('SELECT a.*,r.core_hd_id,r.label AS root_label,r.state AS root_state FROM walwel_accounts a JOIN walwel_roots r ON r.id=a.root_id AND r.user_id=a.user_id WHERE a.id=$1 AND a.user_id=$2',[id,user.id])).rows[0];
@@ -33,8 +34,8 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
    const result=await api(n,'/assets',{timeoutMs:10000});
    if(!Array.isArray(result.items))throw fail('Asset catalog unavailable.','CORE_IDENTITY_MISMATCH',503);
    const assets=result.items.filter(r=>r.enabled===true).map(r=>{
-    if(r.network_id!==n.id||!r.id?.startsWith(n.id+':')||!Number.isInteger(r.decimals)||r.decimals<0||r.decimals>36||!['native','erc20','trc20'].includes(r.kind)||!/^[A-Za-z0-9._-]{1,16}$/.test(r.symbol))throw fail('Asset identity mismatch.','CORE_IDENTITY_MISMATCH',503);
-    return {id:r.id,symbol:r.symbol,name:r.symbol,kind:r.kind,decimals:r.decimals,contract:r.contract_address??null,transferSupported:!['bsc-mainnet:erc20:0xfb5b838b6cfeedc2873ab27866079ac55363d37e','bsc-mainnet:erc20:0xc748673057861a797275cd8a068abb95a902e8de'].includes(r.id)};
+    if(r.network_id!==n.id||!r.id?.startsWith(n.id+':')||!Number.isInteger(r.decimals)||r.decimals<0||r.decimals>36||!['native','erc20','trc20','jetton'].includes(r.kind)||!/^[A-Za-z0-9._-]{1,16}$/.test(r.symbol))throw fail('Asset identity mismatch.','CORE_IDENTITY_MISMATCH',503);
+    return {id:r.id,symbol:r.symbol,name:r.symbol,kind:r.kind,decimals:r.decimals,contract:r.contract_address??r.master_address??null,transferSupported:!['bsc-mainnet:erc20:0xfb5b838b6cfeedc2873ab27866079ac55363d37e','bsc-mainnet:erc20:0xc748673057861a797275cd8a068abb95a902e8de'].includes(r.id)};
    });
    if(assets.filter(r=>r.kind==='native'&&r.symbol===n.symbol&&r.decimals===n.decimals).length!==1)throw fail('Native asset identity mismatch.','CORE_IDENTITY_MISMATCH',503);
    saved={assets,expires:Date.now()+30000};catalogs.set(n.id,saved);
@@ -123,7 +124,8 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
  function withdrawalResult(action,r){
   const request=action.request,n=selected(request.networkId);
   if(r.networkId!==n.id||r.idempotencyKey!=='walwel:'+action.id||r.accountId!==request.coreAccountId||r.assetId!==request.assetId||r.amountAtomic!==request.amountAtomic||!equal(n,r.to,request.to))throw fail('Transfer result identity mismatch.','CORE_IDENTITY_MISMATCH',503);
-  const state=r.status==='completed'?'completed':['failed','rejected'].includes(r.status)?'failed':'under_review';
+  if(n.family==='ton'&&r.status==='confirmed'&&!transactionLink(n.id,r.hash))throw fail('Finalized transaction hash missing.','CORE_IDENTITY_MISMATCH',503);
+  const state=['completed','confirmed'].includes(r.status)?'completed':['failed','rejected','expired'].includes(r.status)?'failed':'under_review';
   return {state,result:{networkId:n.id,assetId:request.assetId,symbol:request.symbol,amount:request.amount,to:request.to,status:r.status,hash:transactionLink(n.id,r.hash)?r.hash:null,code:r.errorCode??null,explorerUrl:transactionLink(n.id,r.hash),idempotencyKey:r.idempotencyKey}};
  }
  const facade={
@@ -174,7 +176,7 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
    await coreAccount(user,row,n);
    const r=await api(n,'/withdrawals/estimate',{body:{accountId:row.core_account_id,assetId:a.id,to:input.to,amount:input.amount}});
    if(r.networkId!==n.id||r.assetId!==a.id||r.decimals!==a.decimals||r.amountAtomic!==amountAtomic||!atomic(r.maxFeeAtomic))throw fail('The estimate identity could not be verified.','ESTIMATE_REJECTED',409);
-   const id=randomUUID(),to=n.family==='evm'?input.to.toLowerCase():input.to;
+   const id=randomUUID(),to=n.family==='ton'?normalizeTonAddress(input.to):n.family==='evm'?input.to.toLowerCase():input.to;
    const estimate={networkId:n.id,from:row.public_key,to,amount:formatAtomic(amountAtomic,a.decimals),amountAtomic,symbol:a.symbol,assetId:a.id,contract:a.contract,feeAtomic:r.maxFeeAtomic,feeAmount:formatAtomic(r.maxFeeAtomic,n.decimals),nativeSymbol:n.symbol,recipientActivated:r.recipientActivated,energyRequired:r.energyRequired,bandwidthBytes:r.bandwidthBytes};
    const request={networkId:n.id,accountId:row.id,coreAccountId:row.core_account_id,coreHdId:row.core_hd_id,from:row.public_key,index:row.account_index,assetId:a.id,symbol:a.symbol,decimals:a.decimals,amount:estimate.amount,amountAtomic,to,estimate};
    await db.query("INSERT INTO walwel_actions(id,user_id,kind,request,mfa_step,auth_version,state) VALUES($1,$2,'send',$3::jsonb,0,$4,'prepared')",[id,user.id,JSON.stringify(request),user.auth_version]);return {id,networkId:n.id,state:'prepared',estimate,expiresInSeconds:600};
@@ -201,7 +203,7 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
    const outgoing=(results[1].items??[]).filter(r=>r.accountId===row.core_account_id&&r.networkId===n.id).map(r=>({direction:'withdrawal',assetId:r.assetId,amountAtomic:r.amountAtomic,hash:r.hash,counterparty:r.to,status:r.status,createdAt:r.createdAt}));
    return {items:[...incoming,...outgoing].map(r=>{const a=assets.find(a=>a.id===r.assetId);return {...r,networkId:n.id,symbol:a?.symbol??'Unknown asset',amount:a&&atomic(r.amountAtomic)?formatAtomic(r.amountAtomic,a.decimals):null,explorerUrl:transactionLink(n.id,r.hash)};}).sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt))};
   },
-  async reconcilePending(){if(reconciling||stopping)return;reconciling=(async()=>{const rows=(await db.query("SELECT a.id,a.user_id,u.auth_version FROM walwel_actions a JOIN walwel_users u ON u.id=a.user_id WHERE a.state IN('executing','under_review') AND a.request->>'networkId' IN('bsc-mainnet','ethereum-mainnet','tron-mainnet','polygon-mainnet') AND u.status='active' AND a.auth_version=u.auth_version ORDER BY a.updated_at LIMIT 10")).rows;for(const row of rows){if(stopping)break;await facade.action({id:row.user_id,auth_version:row.auth_version},row.id).catch(()=>{});await db.query("UPDATE walwel_actions SET updated_at=now() WHERE id=$1 AND user_id=$2 AND state IN('executing','under_review')",[row.id,row.user_id]);}})();try{await reconciling;}finally{reconciling=null;}},
+  async reconcilePending(){if(reconciling||stopping)return;reconciling=(async()=>{const rows=(await db.query("SELECT a.id,a.user_id,u.auth_version FROM walwel_actions a JOIN walwel_users u ON u.id=a.user_id WHERE a.state IN('executing','under_review') AND a.request->>'networkId' IN('bsc-mainnet','ethereum-mainnet','tron-mainnet','polygon-mainnet','ton-mainnet') AND u.status='active' AND a.auth_version=u.auth_version ORDER BY a.updated_at LIMIT 10")).rows;for(const row of rows){if(stopping)break;await facade.action({id:row.user_id,auth_version:row.auth_version},row.id).catch(()=>{});await db.query("UPDATE walwel_actions SET updated_at=now() WHERE id=$1 AND user_id=$2 AND state IN('executing','under_review')",[row.id,row.user_id]);}})();try{await reconciling;}finally{reconciling=null;}},
   async stopReconciliation(){stopping=true;if(reconciling)await reconciling;}
  };
  return facade;

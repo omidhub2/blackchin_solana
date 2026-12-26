@@ -22,7 +22,7 @@ async function fixture(t){
  const query=async(sql,params)=>{const r=await pg.query(sql,params);return {...r,rowCount:r.rows.length||r.affectedRows||0};};
  const db={query,connect:async()=>({query,release(){}})},roots=[],accounts=[],payments=new Map(),calls=[];let mfa=0,ambiguousCreate=false,ambiguousDerive=false;
  const auth={consumeMfa:async(_client,_user,code)=>{if(code!=='123456')throw Object.assign(Error('Invalid code'),{code:'INVALID_MFA',statusCode:401});return ++mfa;}};
- const assetRows=n=>[{network_id:n.id,id:n.id+':native',symbol:n.symbol,kind:'native',decimals:n.decimals,enabled:true},{network_id:n.id,id:n.id+':token:usdt',symbol:'USDT',kind:n.family==='tron'?'trc20':'erc20',decimals:6,contract_address:n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'b'.repeat(40),enabled:true}];
+ const assetRows=n=>[{network_id:n.id,id:n.id+':native',symbol:n.symbol,kind:'native',decimals:n.decimals,enabled:true},{network_id:n.id,id:n.id+':token:usdt',symbol:'USDT',kind:n.family==='ton'?'jetton':n.family==='tron'?'trc20':'erc20',decimals:6,contract_address:n.family==='ton'?'0:'+'b'.repeat(64):n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'b'.repeat(40),enabled:true}];
  const core={request:async(method,path,options={})=>{
   calls.push({method,path,body:options.body,key:options.idempotencyKey,proof:options.proof});
   if(path.startsWith('/wallets/')&&path.endsWith('/balance'))return {network:'mainnet-beta',publicKey:path.split('/')[2],lamports:'16572750'};
@@ -32,13 +32,13 @@ async function fixture(t){
   if(route==='/assets')return {items:assetRows(n)};
   if(route==='/hd-wallets'&&method==='POST'){const r={id:randomUUID(),owner_id:body.ownerId,tenant_id:'2',network_id:n.id,status:'active',kind:body.kind,next_index:0};roots.push(r);if(ambiguousCreate){ambiguousCreate=false;throw Object.assign(Error(),{code:'CORE_OUTCOME_UNKNOWN'});}return {rootId:r.id,operationId:randomUUID()};}
   if(route==='/hd-wallets')return {items:roots.filter(r=>r.network_id===n.id)};
-  if(route.startsWith('/hd-wallets/')&&route.endsWith('/accounts')){const root=roots.find(r=>r.id===segments[4]&&r.network_id===n.id);assert.ok(root);const index=root.next_index++;const id=randomUUID();accounts.push({network_id:n.id,tenant_id:'2',id,root_id:root.id,account_index:String(index),address:n.family==='tron'?'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7':'0x'+(index===0?'1':'2').repeat(40),status:'active'});if(ambiguousDerive){ambiguousDerive=false;throw Object.assign(Error(),{code:'CORE_OUTCOME_UNKNOWN'});}return {rootId:root.id,operations:[{operationId:randomUUID(),accountIndex:index}]};}
+  if(route.startsWith('/hd-wallets/')&&route.endsWith('/accounts')){const root=roots.find(r=>r.id===segments[4]&&r.network_id===n.id);assert.ok(root);const index=root.next_index++;const id=randomUUID();accounts.push({network_id:n.id,tenant_id:'2',id,root_id:root.id,account_index:String(index),address:n.family==='ton'?'0:'+(index===0?'1':'2').repeat(64):n.family==='tron'?'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7':'0x'+(index===0?'1':'2').repeat(40),status:'active'});if(ambiguousDerive){ambiguousDerive=false;throw Object.assign(Error(),{code:'CORE_OUTCOME_UNKNOWN'});}return {rootId:root.id,operations:[{operationId:randomUUID(),accountIndex:index}]};}
   if(route==='/accounts')return {items:accounts.filter(a=>a.network_id===n.id&&a.root_id===url.searchParams.get('rootId'))};
   if(route.startsWith('/accounts/')&&route.endsWith('/balance')){const selected=assetRows(n).find(a=>a.id===url.searchParams.get('assetId'));return {networkId:n.id,accountId:segments[4],assetId:selected.id,symbol:selected.symbol,decimals:selected.decimals,amountAtomic:'1000000'};}
   if(route==='/withdrawals/estimate'){const selected=assetRows(n).find(a=>a.id===body.assetId);return {networkId:n.id,assetId:selected.id,symbol:selected.symbol,decimals:selected.decimals,amountAtomic:parseAtomic(body.amount,selected.decimals),maxFeeAtomic:'10000'};}
   if(route==='/withdrawals'&&method==='POST'){const p={id:randomUUID(),networkId:n.id,idempotencyKey:options.idempotencyKey,accountId:body.accountId,assetId:body.assetId,to:body.to,amountAtomic:parseAtomic(body.amount,assetRows(n).find(a=>a.id===body.assetId).decimals),status:'awaiting_authority',hash:null};payments.set(n.id+':'+options.idempotencyKey,p);return p;}
   if(route.startsWith('/withdrawals/')){const p=payments.get(n.id+':'+decodeURIComponent(segments[4]));if(!p)throw Object.assign(Error(),{code:'WITHDRAWAL_NOT_FOUND',statusCode:404});return p;}
-  if(route==='/deposits')return {items:accounts.map(a=>({network_id:a.network_id,tenant_id:a.tenant_id,account_id:a.id,asset_id:n.id+':native',amount_atomic:'1000000',tx_hash:n.family==='tron'?'a'.repeat(64):'0x'+'a'.repeat(64),status:'confirmed',created_at:new Date().toISOString()}))};
+  if(route==='/deposits')return {items:accounts.map(a=>({network_id:a.network_id,tenant_id:a.tenant_id,account_id:a.id,asset_id:n.id+':native',amount_atomic:'1000000',tx_hash:['ton','tron'].includes(n.family)?'a'.repeat(64):'0x'+'a'.repeat(64),status:'confirmed',created_at:new Date().toISOString()}))};
   if(route==='/withdrawals')return {items:[...payments.values()]};throw Error('Unexpected core route '+method+' '+route);
  }};
  const legacy=createWalwelWallets({db,core,auth,proofCodec:{issue:()=> 'fixture-proof'},tenantId:'2',network:'mainnet-beta',executionEnabled:true});
@@ -71,13 +71,13 @@ test('BNB, Ethereum, TRON and Polygon bind wallet setup, balances, MFA and trans
   const overview=await f.wallets.overview(f.a,n.id),account=overview.accounts[0];assert.equal(account.index,0);assert.equal(overview.accounts.length,1);
   const before=f.calls.length;await assert.rejects(f.wallets.accountAssets(f.b,account.id,n.id),{code:'NOT_FOUND'});await assert.rejects(f.wallets.accountAssets(f.a,account.id,'solana-mainnet'),{code:'NETWORK_MISMATCH'});assert.equal(f.calls.length,before);
   const tokens=await f.wallets.accountAssets(f.a,account.id,n.id);assert.equal(tokens.items.find(a=>a.symbol==='USDT').amount,'1');
-  const to=n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'3'.repeat(40);
+  const to=n.family==='ton'?'0:'+'3'.repeat(64):n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'3'.repeat(40);
   const prepared=await f.wallets.prepare(f.a,{networkId:n.id,accountId:account.id,assetId:n.id+':token:usdt',to,amount:'0.000001'});assert.equal(prepared.estimate.amountAtomic,'1');assert.equal(prepared.estimate.nativeSymbol,n.symbol);assert.ok(!('unsigned' in prepared.estimate));
   await assert.rejects(f.wallets.confirm(f.a,prepared.id,'wrong',n.id),{code:'INVALID_MFA'});
   await assert.rejects(f.wallets.confirm(f.b,prepared.id,'123456',n.id),{code:'NOT_FOUND'});
   const r=await f.wallets.confirm(f.a,prepared.id,'123456',n.id);assert.equal(r.state,'under_review');assert.equal(r.status,'awaiting_authority');
   await f.wallets.confirm(f.a,prepared.id,'123456',n.id);assert.equal(f.calls.filter(c=>c.method==='POST'&&c.path==='/networks/'+n.id+'/withdrawals').length,1);
-  const paid=f.payments.get(n.id+':walwel:'+prepared.id);paid.status='completed';paid.hash=n.family==='tron'?'a'.repeat(64):'0x'+'a'.repeat(64);
+  const paid=f.payments.get(n.id+':walwel:'+prepared.id);paid.status=n.family==='ton'?'confirmed':'completed';paid.hash=['ton','tron'].includes(n.family)?'a'.repeat(64):'0x'+'a'.repeat(64);
   const final=await f.wallets.action(f.a,prepared.id,n.id);assert.equal(final.state,'completed');assert.equal(final.result.hash,paid.hash);assert.ok(final.result.explorerUrl.startsWith(n.explorer));
   paid.accountId=randomUUID();await f.pg.query("UPDATE walwel_actions SET state='under_review' WHERE id=$1",[prepared.id]);assert.equal((await f.wallets.action(f.a,prepared.id,n.id)).state,'under_review','mismatched payment evidence cannot finalize or unlock this request');
  }

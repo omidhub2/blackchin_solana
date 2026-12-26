@@ -1,5 +1,5 @@
 'use client';
-import {isTron,nativeDecimals} from './network-protocol';
+import {isTon,isTron,nativeDecimals} from './network-protocol';
 
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -119,5 +119,5 @@ export function OperationResult({value}:{value:unknown}) {
 export function EstimateSummary({value,symbol,networkId=''}:{value:unknown;symbol:string;networkId?:string}) {
   const row=(value&&typeof value==='object'?value:{}) as EvmRow;
   const budget=(row.resourceBudget&&typeof row.resourceBudget==='object'?row.resourceBudget:{}) as EvmRow;
-  return <div className="panel-muted grid gap-4 p-4 text-sm sm:grid-cols-2">{[...(isTron(networkId)?[['Energy estimate',row.energyRequired],['Bandwidth estimate',row.bandwidthBytes],['Account activation fee',typeof budget.activationFeeSun==='string'?atomicDisplay(budget.activationFeeSun,6)+' TRX':null],['Recipient activated',row.recipientActivated===true?'Yes':row.recipientActivated===false?'No':'--']]:[['Gas limit',row.gasLimit]]),['Maximum network fee',typeof row.maxFeeAtomic==='string'?`${atomicDisplay(row.maxFeeAtomic,nativeDecimals(networkId))} ${symbol}`:null]].map(([label,amount])=><div key={String(label)}><p className="text-xs text-slate-500">{String(label)}</p><p className="mt-1 break-all font-medium tabular-nums text-slate-200">{String(amount??'--')}</p></div>)}<p className="text-xs text-slate-400 sm:col-span-2">Estimate only. Final network fees are recorded after confirmation.</p></div>;
+  return <div className="panel-muted grid gap-4 p-4 text-sm sm:grid-cols-2">{[...(isTron(networkId)?[['Energy estimate',row.energyRequired],['Bandwidth estimate',row.bandwidthBytes],['Account activation fee',typeof budget.activationFeeSun==='string'?atomicDisplay(budget.activationFeeSun,6)+' TRX':null],['Recipient activated',row.recipientActivated===true?'Yes':row.recipientActivated===false?'No':'--']]:isTon(networkId)?[['Wallet seqno',row.seqno],['Recipient state',row.recipientState]]:[['Gas limit',row.gasLimit]]),['Maximum network fee',typeof row.maxFeeAtomic==='string'?`${atomicDisplay(row.maxFeeAtomic,nativeDecimals(networkId))} ${symbol}`:null]].map(([label,amount])=><div key={String(label)}><p className="text-xs text-slate-500">{String(label)}</p><p className="mt-1 break-all font-medium tabular-nums text-slate-200">{String(amount??'--')}</p></div>)}<p className="text-xs text-slate-400 sm:col-span-2">Estimate only. Final network fees are recorded after confirmation.</p></div>;
 }

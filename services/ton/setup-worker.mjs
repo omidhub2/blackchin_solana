@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {TON,address,fail} from './domain.mjs';
 import {transaction,emit} from './storage.mjs';
+import {walletFromPublicKey} from './wallet.mjs';
 
-export function createSetupWorker({db,signer,authority,authorize,now=Date.now}){
+export function createSetupWorker({db,signer,authority,authorize,registerAccount=async()=>{},now=Date.now}){
   if(typeof authorize!=='function')throw fail('TON_PRIVATE_AUTHORIZATION_REQUIRED');
   let running=false,cursor=null;
   return {async run(){
@@ -24,9 +25,18 @@ export function createSetupWorker({db,signer,authority,authorize,now=Date.now}){
         if(saved.status!=='completed'){
           if(now()>=context.expiresAt)return;
           await authority.enqueue(context);const grant=await authority.grant(context);
-          if(grant.status!=='approved')return;
+          if(grant.status==='rejected'){
+            const cancelled=await signer.lookup(context,true,grant.cancellationCapability);
+            if(cancelled.status==='cancelled'){
+              await client.query("UPDATE ton_operations SET status='rejected',result=$4::jsonb WHERE network_id=$1 AND tenant_id=$2 AND id=$3",[TON.id,row.tenant_id,row.id,JSON.stringify({errorCode:'AUTHORITY_REQUEST_REJECTED'})]);
+              if(row.kind==='create')await client.query("UPDATE ton_roots SET status='failed' WHERE network_id=$1 AND tenant_id=$2 AND id=$3",[TON.id,row.tenant_id,context.rootId]);
+              await emit(client,row.tenant_id,'wallet.setup.rejected',{operationId:row.id});return;
+            }if(cancelled.status==='completed')saved=cancelled;else return;
+          }else if(grant.status!=='approved')return;
+          if(saved.status!=='completed'){
           if(!await authorize(context))throw fail('TON_AUTHORIZATION_REVOKED');
           saved={status:'completed',result:await signer.execute(context,grant.capability)};
+          }
         }
         let result;
         if(row.kind==='create'){
@@ -35,9 +45,11 @@ export function createSetupWorker({db,signer,authority,authorize,now=Date.now}){
         }else{
           if(saved.result.rootId!==context.rootId||saved.result.accountIndex!==context.accountIndex||saved.result.walletVersion!=='v5r1')throw fail('TON_SETUP_RESULT_MISMATCH');
           const value=address(saved.result.address);
-          await client.query("INSERT INTO ton_accounts(network_id,tenant_id,root_id,id,account_index,address,wallet_version) VALUES($1,$2,$3,$4,$5,$6,'v5r1') ON CONFLICT(network_id,tenant_id,root_id,account_index) DO NOTHING",[TON.id,row.tenant_id,context.rootId,randomUUID(),context.accountIndex,value]);
-          const account=(await client.query('SELECT id,address FROM ton_accounts WHERE network_id=$1 AND tenant_id=$2 AND root_id=$3 AND account_index=$4',[TON.id,row.tenant_id,context.rootId,context.accountIndex])).rows[0];
+          if(saved.result.publicKey&&walletFromPublicKey(saved.result.publicKey).address.toRawString()!==value)throw fail('TON_SETUP_RESULT_MISMATCH');
+          await client.query("INSERT INTO ton_accounts(network_id,tenant_id,root_id,id,account_index,address,wallet_version,public_key) VALUES($1,$2,$3,$4,$5,$6,'v5r1',$7) ON CONFLICT(network_id,tenant_id,root_id,account_index) DO NOTHING",[TON.id,row.tenant_id,context.rootId,randomUUID(),context.accountIndex,value,saved.result.publicKey??null]);
+          const account=(await client.query('SELECT * FROM ton_accounts WHERE network_id=$1 AND tenant_id=$2 AND root_id=$3 AND account_index=$4',[TON.id,row.tenant_id,context.rootId,context.accountIndex])).rows[0];
           if(account?.address!==value)throw fail('TON_SETUP_RESULT_MISMATCH');
+          await registerAccount(client,account);
           result={rootId:context.rootId,accountId:account.id,accountIndex:context.accountIndex,address:value,walletVersion:'v5r1'};
         }
         await client.query("UPDATE ton_operations SET status='completed',result=$4::jsonb WHERE network_id=$1 AND tenant_id=$2 AND id=$3",[TON.id,row.tenant_id,row.id,JSON.stringify(result)]);

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { digest } from '../../src/core/networks/canonical.js';
 import { verifyCapability } from '../tron/security.mjs';
 import { TON, fail } from './domain.mjs';
-import { walletAddress, signIntent } from './wallet.mjs';
+import { walletAddress, walletIdentity, signIntent } from './wallet.mjs';
 
 export function createTonSigner({ db, cipher, authorityPublicKey, now = Date.now }) {
   function validate(context) {
@@ -18,17 +18,18 @@ export function createTonSigner({ db, cipher, authorityPublicKey, now = Date.now
     },
     // Called only over the separately authenticated worker transport. Cancellation
     // shares the execute lock, so it cannot race a signing transaction in flight.
-    async lookup(context, cancelExpired = false) {
+    async lookup(context, cancelExpired = false, cancellationCapability = null) {
       validate(context);
       const client = await db.connect();
       try {
         await client.query('BEGIN');
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [TON.id + ':' + context.tenantId + ':' + context.rootId]);
-        const row = (await client.query('SELECT context_hash,result,cancelled FROM ton_signer_intents WHERE network_id=$1 AND tenant_id=$2 AND id=$3', [TON.id,context.tenantId,context.id])).rows[0];
+        const row = (await client.query('SELECT context_hash,result,cancelled,cancelled_reason FROM ton_signer_intents WHERE network_id=$1 AND tenant_id=$2 AND id=$3', [TON.id,context.tenantId,context.id])).rows[0];
         if(row && row.context_hash !== digest(context)) throw fail('SIGNER_IDEMPOTENCY_CONFLICT');
         if(!row && cancelExpired) {
-          if(now() <= context.expiresAt + 120000) throw fail('TON_SIGNER_CANCELLATION_TOO_EARLY');
-          await client.query('INSERT INTO ton_signer_intents(network_id,tenant_id,id,context_hash,result,cancelled) VALUES($1,$2,$3,$4,NULL,true)', [TON.id,context.tenantId,context.id,digest(context)]);
+          if(cancellationCapability){const claims=verifyCapability(authorityPublicKey,cancellationCapability,{...context,operation:'cancel',cancellationReason:'authority_rejected'},now());await client.query('INSERT INTO ton_signer_grants(jti,request_id) VALUES($1,$2)',[claims.jti,context.id]);}
+          else if(now() <= context.expiresAt + 120000) throw fail('TON_SIGNER_CANCELLATION_TOO_EARLY');
+          await client.query('INSERT INTO ton_signer_intents(network_id,tenant_id,id,context_hash,result,cancelled,cancelled_reason) VALUES($1,$2,$3,$4,NULL,true,$5)', [TON.id,context.tenantId,context.id,digest(context),cancellationCapability?'authority_rejected':'expired']);
         }
         await client.query('COMMIT');
         return row ? row.cancelled ? {status:'cancelled'} : {status:'completed',result:row.result} : {status:cancelExpired?'cancelled':'not_found'};
@@ -58,7 +59,7 @@ export function createTonSigner({ db, cipher, authorityPublicKey, now = Date.now
           const root = (await client.query('SELECT envelope FROM ton_signer_roots WHERE network_id=$1 AND tenant_id=$2 AND id=$3', [TON.id, context.tenantId, context.rootId])).rows[0];
           if (!root) throw fail('SIGNER_ROOT_NOT_FOUND');
           seed = await cipher.decrypt(root.envelope, { aad });
-          result = context.operation === 'derive' ? { rootId: context.rootId, accountIndex: context.accountIndex, address: walletAddress(seed, context.accountIndex), walletVersion: 'v5r1' } : signIntent(seed, context, now());
+          result = context.operation === 'derive' ? { rootId: context.rootId, accountIndex: context.accountIndex, ...walletIdentity(seed,context.accountIndex) } : signIntent(seed, context, now());
         }
         await client.query('INSERT INTO ton_signer_intents(network_id,tenant_id,id,context_hash,result) VALUES($1,$2,$3,$4,$5::jsonb)', [TON.id, context.tenantId, context.id, digest(context), JSON.stringify(result)]);
         await client.query('COMMIT'); return result;
