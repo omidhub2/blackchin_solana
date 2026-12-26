@@ -26,6 +26,14 @@ SITE=Path('/etc/nginx/sites-available/blackchin-ip.conf')
 SHARED=('blackchin-api',PRIVATE,'walwel-api','blackchin-web','walwel-web')
 API_FILES=('src/api/server.js','src/api/routes/dashboard.routes.js','src/api/routes/evm.routes.js','src/api/routes/ton.routes.js','src/infrastructure/security/ton-bridge.js','src/core/networks/catalog.js')
 
+def transport_group(suffix):
+    # Ubuntu groupadd limits group names to 32 characters. Keep existing valid
+    # identities unchanged when resuming a partially prepared deployment.
+    if suffix == 'authority-transport':
+        return 'blackchin-ton-auth-transport'
+    return 'blackchin-ton-' + suffix
+
+
 def run(*args,**kwargs):
     return subprocess.run(list(args),check=True,cwd='/',**kwargs)
 
@@ -101,7 +109,9 @@ def wait(url):
 def main(args):
     if os.geteuid()!=0:raise RuntimeError('Run deployment with sudo')
     if not re.fullmatch('[a-f0-9]{40}',args.commit) or not re.fullmatch('[a-f0-9]{64}',args.sha256):raise RuntimeError('Exact artifact identity required')
-    lock=os.open('/run/lock/blackchin-ton-deploy.lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600);fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    lock=os.open('/run/lock/blackchin-ton-deploy.lock',os.O_CREAT|os.O_WRONLY|os.O_NOFOLLOW,0o600)
+    try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except BlockingIOError:raise RuntimeError('Another TON deployment is still running; finish or stop that invocation first.') from None
     if not (BASE/'toncenter.env').exists():run('python3',str(Path(__file__).with_name('store-toncenter-credentials.py')))
     meta=(BASE/'toncenter.env').lstat()
     if not (BASE/'toncenter.env').is_file() or meta.st_uid!=0 or meta.st_mode&0o077:raise RuntimeError('Root-only TON provider environment required')
@@ -133,7 +143,7 @@ def main(args):
     verify_sources()
     groups={'rpc':('ton_mainnet_api','ton_mainnet_worker','blackchin-authority-review'),'bridge':('blackchin','ton_mainnet_api'),'authorization':('blackchin','ton_mainnet_worker','blackchin-authority-review'),'setup':('ton_mainnet_api','blackchin-authority-review'),'signer-transport':('ton_mainnet_worker','ton_mainnet_signer'),'authority-transport':('ton_mainnet_worker','blackchin-authority-review'),'webhooks':('ton_mainnet_api','ton_mainnet_worker')}
     for suffix,members in groups.items():
-        name='blackchin-ton-'+suffix
+        name=transport_group(suffix)
         try:grp.getgrnam(name)
         except KeyError:run('groupadd','--system',name)
         for member in members:run('usermod','-a','-G',name,member)
@@ -152,7 +162,7 @@ def main(args):
     if marker not in ident.read_text():save(ident,ident.read_text()+'\n'+marker+'\nblackchin_ton_review blackchin-authority-review ton_mainnet_reviewer\nblackchin_ton_review blackchin-authority-review ton_mainnet_authority\n',group='postgres',mode=0o640,replace=True)
     if marker not in hba.read_text():save(hba,marker+'\nlocal blackchin_ton_mainnet ton_mainnet_reviewer peer map=blackchin_ton_review\nlocal blackchin_ton_mainnet_authority ton_mainnet_authority peer map=blackchin_ton_review\n'+hba.read_text(),group='postgres',mode=0o640,replace=True)
     sql('SELECT pg_reload_conf();')
-    for name in ('bridge','authorization','setup','signer-transport','authority-transport','webhooks'):save(FOLDER/(name+'.key'),secrets.token_hex(32)+'\n','blackchin-ton-'+name)
+    for name in ('bridge','authorization','setup','signer-transport','authority-transport','webhooks'):save(FOLDER/(name+'.key'),secrets.token_hex(32)+'\n',transport_group(name))
     # Private signer key is shared only by worker and signer via dedicated group.
     # Every transport/authorization key has its own two-party Unix group.
     if not (FOLDER/'authority-private.pem').exists():
