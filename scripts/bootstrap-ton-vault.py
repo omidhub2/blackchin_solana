@@ -139,8 +139,29 @@ def verify_agent():
     for network in NETWORKS:
         folder, user, runtime, config, unit = agent_files(network)
         unit_name = runtime + '-vault-agent.service'
-        subprocess.run(['systemctl', 'start', unit_name], check=True, timeout=30)
-        sink = Path('/run') / runtime / 'vault-token'
+        runtime_directory = Path('/run') / runtime
+        # Vault reads its CLI token helper configuration under HOME even when
+        # AppRole supplies authentication. ProtectHome makes /home inaccessible.
+        home_setting = 'HOME=' + str(runtime_directory)
+        drop_in = Path('/etc/systemd/system') / (unit_name + '.d') / '40-agent-home.conf'
+        drop_in.parent.mkdir(mode=0o755, exist_ok=True)
+        content = '[Service]\nEnvironment=' + home_setting + '\n'
+        if drop_in.is_symlink():
+            raise RuntimeError('Unexpected symlink for TON Vault Agent home configuration.')
+        if not drop_in.exists():
+            save(drop_in, content, 0, 0, 0o644)
+        elif drop_in.read_text() != content:
+            raise RuntimeError('Existing TON Vault Agent home configuration differs.')
+        loaded = subprocess.check_output(
+            ['systemctl', 'show', unit_name, '--property=Environment', '--value'], text=True
+        ).split()
+        if home_setting not in loaded:
+            subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=30)
+            action = 'restart'
+        else:
+            action = 'start'
+        subprocess.run(['systemctl', action, unit_name], check=True, timeout=30)
+        sink = runtime_directory / 'vault-token'
         for _ in range(20):
             try:
                 metadata = sink.lstat()
