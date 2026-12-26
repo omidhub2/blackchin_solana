@@ -6,8 +6,16 @@ import json
 import os
 import re
 import urllib.request
+import urllib.error
 import warnings
 from pathlib import Path
+
+
+MAINNET_REFERENCE_URL = 'https://ton-blockchain.github.io/global.config.json'
+
+
+class ProviderSetupError(Exception):
+    """Safe stage/status only; never include provider bodies or credentials."""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -17,11 +25,19 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def get_json(url, headers=None):
     request = urllib.request.Request(url, headers=headers or {})
-    with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
-        content = response.read(1024 * 1024 + 1)
-        if len(content) > 1024 * 1024:
-            raise ValueError('Provider response too large.')
-        return json.loads(content)
+    stage = 'TONCENTER_AUTH' if headers else 'MAINNET_REFERENCE'
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
+            content = response.read(1024 * 1024 + 1)
+            if len(content) > 1024 * 1024:
+                raise ProviderSetupError(stage + '_RESPONSE_TOO_LARGE')
+            return json.loads(content)
+    except urllib.error.HTTPError as error:
+        raise ProviderSetupError(stage + '_HTTP_' + str(error.code)) from None
+    except (urllib.error.URLError, TimeoutError):
+        raise ProviderSetupError(stage + '_CONNECTION_FAILED') from None
+    except (ValueError, UnicodeError):
+        raise ProviderSetupError(stage + '_INVALID_RESPONSE') from None
 
 
 def main():
@@ -31,11 +47,11 @@ def main():
     path = root / 'toncenter.env'
     if path.exists() or path.is_symlink():
         raise SystemExit('Existing provider credentials preserved. Inspect before replacing.')
+    reference = get_json(MAINNET_REFERENCE_URL)
     warnings.simplefilter('error', getpass.GetPassWarning)
     key = getpass.getpass('TON Center Mainnet API key (hidden): ').strip()
     if not re.fullmatch(r'[A-Za-z0-9._-]{16,256}', key):
         raise SystemExit('Invalid API key format.')
-    reference = get_json('https://ton.org/global-config.json')
     response = get_json('https://toncenter.com/api/v2/getMasterchainInfo', {'X-API-Key': key})
     result = response.get('result', {})
     expected = reference['validator']['zero_state']['root_hash']
@@ -60,5 +76,7 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+    except ProviderSetupError as error:
+        raise SystemExit('TON provider setup failed: ' + str(error) + '. No key or response printed.') from None
     except Exception:
         raise SystemExit('TON provider setup failed. No API key or private response printed.') from None
