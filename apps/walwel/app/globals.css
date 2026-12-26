@@ -608,10 +608,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{border-color:var(--
   padding: 12px 13px;
   border: 1px solid color-mix(in srgb, var(--chain-glow) 26%, var(--line));
   border-radius: 17px;
-  background:
-    radial-gradient(ellipse at 0 0, color-mix(in srgb, var(--chain-glow) 19%, transparent), transparent 75%),
-    linear-gradient(145deg, var(--glass-highlight), transparent 70%),
-    color-mix(in srgb, var(--surface) 84%, transparent);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
   backdrop-filter: blur(14px);
   box-shadow: inset 0 1px 0 var(--glass-highlight), 0 4px 12px #0a23300b;
   color: var(--ink);
