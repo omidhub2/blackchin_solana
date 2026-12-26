@@ -1,7 +1,7 @@
 import {createHmac,timingSafeEqual} from 'node:crypto';
 import {canonical,digest,protocolError as fail} from '../../core/networks/canonical.js';
 
-const chains=Object.freeze({'bsc-mainnet':'56','ethereum-mainnet':'1','polygon-mainnet':'137','tron-mainnet':'tron-mainnet'});
+const chains=Object.freeze({'bsc-mainnet':'56','ethereum-mainnet':'1','polygon-mainnet':'137','tron-mainnet':'tron-mainnet','ton-mainnet':'-239'});
 const integer=value=>typeof value==='string'&&/^(0|[1-9]\d{0,77})$/.test(value);
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 const reject=()=>{throw fail('WALWEL_TRANSFER_PROOF_REJECTED');};
@@ -32,7 +32,7 @@ export function createWalwelTransferProof({key,tenantId,now=()=>Date.now()}){
 // Runs only inside the private review service. Business API and workers never
 // receive the HMAC key. A persisted exact context and live credential are required.
 export async function authorizeWalwelTransfer({db,business,context,codec,authorize,prefix,now=()=>Date.now()}){
-  if(!['evm','tron'].includes(prefix)||!codec||!authorize||!business)reject();
+  if(!['evm','tron','ton'].includes(prefix)||!codec||!authorize||!business)reject();
   const rows=(await db.query(`SELECT context_hash,status,reviewer,expires_at FROM ${prefix}_authority_requests WHERE network_id=$1 AND tenant_id=$2 AND id=$3`,[context.networkId,context.tenantId,context.id])).rows;
   const row=rows[0];if(!row||row.context_hash!==digest(context))reject();
   const already=row.status==='approved'&&row.reviewer?.startsWith('walwel_user:');

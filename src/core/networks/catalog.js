@@ -16,7 +16,8 @@ export const NETWORKS = freeze([
   { id: 'ethereum-mainnet', name: 'Ethereum', family: 'evm', environment: 'mainnet', symbol: 'ETH', decimals: 18, identity: { chainId: '1' }, implementation: 'planned' },
   { id: 'bitcoin-mainnet', name: 'Bitcoin', family: 'bitcoin', environment: 'mainnet', symbol: 'BTC', decimals: 8, identity: null, implementation: 'planned' },
   { id: 'dogecoin-mainnet', name: 'Dogecoin', family: 'dogecoin', environment: 'mainnet', symbol: 'DOGE', decimals: 8, identity: null, implementation: 'planned' },
-  { id: 'tron-mainnet', name: 'TRON', family: 'tron', environment: 'mainnet', symbol: 'TRX', decimals: 6, identity: null, implementation: 'planned' }
+  { id: 'tron-mainnet', name: 'TRON', family: 'tron', environment: 'mainnet', symbol: 'TRX', decimals: 6, identity: null, implementation: 'planned' },
+  { id: 'ton-mainnet', name: 'TON', family: 'ton', environment: 'mainnet', symbol: 'GRAM', decimals: 9, identity: {chainId:'-239'}, implementation: 'planned' }
 ]);
 
 export function networkById(id) {

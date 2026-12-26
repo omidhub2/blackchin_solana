@@ -2,6 +2,7 @@ import { readDemoReceipts } from '../../infrastructure/webhooks/demo-reader.js';
 import { registerDashboardNetworkRoutes } from './network-foundation.routes.js';
 import { registerDashboardEvmRoutes } from './evm.routes.js';
 import { registerDashboardTronRoutes } from './tron.routes.js';
+import { registerDashboardTonRoutes } from './ton.routes.js';
 import { emitEvent } from '../../infrastructure/database/webhook-outbox.repository.js';
 import { randomUUID } from 'node:crypto';
 import { dashboardNotifications, NOTIFICATION_CATEGORIES } from '../../infrastructure/database/dashboard-notifications.repository.js';
@@ -108,6 +109,7 @@ export async function dashboardRoutes(app) {
     secondApprover: requireSecondApprover, limiter: mutationLimiter, services });
   registerDashboardEvmRoutes(app,{auth:authHook,operator:operatorGuard,limiter:mutationLimiter});
   registerDashboardTronRoutes(app,{auth:authHook,operator:operatorGuard,limiter:mutationLimiter});
+  registerDashboardTonRoutes(app,{auth:authHook,operator:operatorGuard,limiter:mutationLimiter});
 
   // -------------------------------------------------------------------------
   // Authentication

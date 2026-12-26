@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Address,beginCell} from '@ton/core';
+import {createTonRpc} from '../rpc.mjs';
+const owner=new Address(0,Buffer.alloc(32,1)).toRawString();
+const json=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
+test('TON RPC pins Mainnet identity and rejects a different provider response id',async()=>{
+  let mismatch=false;
+  const rpc=createTonRpc({expectedZerostateRootHash:'pinned-root',intervalMs:0,fetchImpl:async(_url,options)=>{
+    const body=JSON.parse(options.body);return json({id:mismatch?'other-id':body.id,ok:true,result:{init:{root_hash:'pinned-root'},last:{workchain:-1,seqno:42}}});
+  }});
+  assert.equal((await rpc.head()).last.seqno,42);mismatch=true;
+  await assert.rejects(rpc.head(),{code:'TON_RPC_RESPONSE_ID_MISMATCH'});
+  const foreign=createTonRpc({expectedZerostateRootHash:'wrong-root',fetchImpl:async(_url,options)=>json({id:JSON.parse(options.body).id,ok:true,result:{init:{root_hash:'pinned-root'},last:{workchain:-1,seqno:42}}})});
+  await assert.rejects(foreign.head(),{code:'TON_CHAIN_IDENTITY_INVALID'});
+});
+test('TON RPC never retries a broadcast after HTTP 429 or an uncertain network response and never leaks provider errors',async()=>{
+  let calls=0;
+  const rpc=createTonRpc({apiKey:'private-token-for-test-only',expectedZerostateRootHash:'pinned-root',intervalMs:0,fetchImpl:async(_url,options)=>{
+    calls++;assert.equal(options.redirect,'error');assert.equal(options.headers['X-API-Key'],'private-token-for-test-only');return new Response('private provider response',{status:429});
+  }});
+  const boc=beginCell().storeUint(0,1).endCell().toBoc().toString('base64');
+  await assert.rejects(rpc.broadcast(boc),error=>error.code==='TON_RPC_RATE_LIMITED'&&!error.message.includes('private'));
+  assert.equal(calls,1);
+  const unavailable=createTonRpc({intervalMs:0,fetchImpl:async()=>{calls++;throw Error('private credential must never surface');}});
+  await assert.rejects(unavailable.broadcast(boc),error=>error.code==='TON_RPC_UNAVAILABLE'&&!error.message.includes('private'));
+  assert.equal(calls,2);
+});
+test('TON historical pagination rejects incomplete cursors and malformed/provider oversized responses',async()=>{
+  let calls=0;
+  const rpc=createTonRpc({intervalMs:0,fetchImpl:async()=>{calls++;return new Response('not JSON');}});
+  await assert.rejects(rpc.transactions(owner,{lt:'100'}),{code:'TON_PAGE_CURSOR_INVALID'});
+  await assert.rejects(rpc.transactions(owner,{hash:'ab'.repeat(32)}),{code:'TON_PAGE_CURSOR_INVALID'});
+  assert.equal(calls,0);
+  await assert.rejects(rpc.balance(owner),{code:'TON_RPC_RESPONSE_INVALID'});
+  const large=createTonRpc({intervalMs:0,fetchImpl:async()=>new Response(' '.repeat(4194305))});
+  await assert.rejects(large.balance(owner),{code:'TON_RPC_RESPONSE_TOO_LARGE'});
+});

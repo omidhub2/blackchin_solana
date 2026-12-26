@@ -6,6 +6,7 @@ import { dashboardRoutes } from './routes/dashboard.routes.js';
 import { trustedProxies } from './trusted-proxies.js';
 import { registerEvmAuthorization } from '../infrastructure/security/evm-bridge.js';
 import { registerTronAuthorization } from '../infrastructure/security/tron-bridge.js';
+import { registerTonAuthorization } from '../infrastructure/security/ton-bridge.js';
 
 const OPEN_PATHS = new Set(['/health', '/health/ready']);
 
@@ -144,6 +145,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
   app.register(dashboardRoutes, { prefix: '/api/v1/dashboard' });
   registerEvmAuthorization(app);
   registerTronAuthorization(app);
+  registerTonAuthorization(app);
 
   // Fastify's own client errors (invalid JSON, oversized payload) keep their
   // 4xx status instead of being masked as an internal server error.
