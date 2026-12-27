@@ -46,3 +46,35 @@ for table in tables:
     else:
         emit(table,items=query("SELECT coalesce(json_agg(r),'[]') FROM (SELECT * FROM "+table+" LIMIT 20) r;"))
 print('Read-only checks finished. No transaction submitted. No credentials printed.')
+
+accounts=query("""SELECT coalesce(json_agg(r),'[]') FROM (
+ SELECT a.tenant_id,a.root_id,a.id,a.account_index::text,a.address,a.status,r.label,r.status AS root_status
+ FROM evm_accounts a JOIN evm_roots r ON r.network_id=a.network_id AND r.tenant_id=a.tenant_id AND r.id=a.root_id
+ WHERE a.network_id='bsc-mainnet' AND a.account_index IN(0,1)
+ ORDER BY a.tenant_id,a.root_id,a.account_index LIMIT 40) r;""")
+balance_code = """
+import {readFileSync} from 'node:fs';
+const input=JSON.parse(readFileSync(0,'utf8'));
+const {rpcFor}=await import(input.module);
+try {
+ const rpc=rpcFor(input.config);
+ await rpc.verifyNetworkIdentity();
+ for(const account of input.accounts){
+  try{
+   const balance=await rpc.getBalance(account.address,{kind:'native'});
+   console.log(JSON.stringify({check:'bsc_child_balance',...account,balanceWei:balance}));
+  }catch{console.log(JSON.stringify({check:'bsc_child_balance',...account,error:'BALANCE_UNAVAILABLE'}));}
+ }
+}catch{console.log(JSON.stringify({check:'bsc_child_balances',error:'RPC_UNAVAILABLE'}));process.exitCode=1;}
+"""
+try:
+    probe=subprocess.run(['/usr/bin/node','--input-type=module','-e',balance_code],
+        input=json.dumps({'module':(release/'services/evm/config.mjs').as_uri(),'config':config,'accounts':accounts}),
+        text=True,capture_output=True,timeout=120)
+    for line in probe.stdout.splitlines():
+        try:
+            row=json.loads(line)
+            if row.get('check') in ('bsc_child_balance','bsc_child_balances'):print(json.dumps(row),flush=True)
+        except ValueError:pass
+except Exception:
+    emit('bsc_child_balances',error='PROBE_UNAVAILABLE')
