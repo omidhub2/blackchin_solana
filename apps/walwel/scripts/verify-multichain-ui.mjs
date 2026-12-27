@@ -17,6 +17,7 @@ const output=new URL('../../../build/walwel-multichain-ui/',import.meta.url);awa
 const browser=await chromium.launch({headless:true,channel:process.env.WALWEL_BROWSER_CHANNEL??'msedge'});
 try{
  const page=await browser.newPage({viewport:{width:1440,height:1100}});let signedIn=false;const writes=[],errors=[],preferences=new Map();let confirmationPolls=0;let liveDeposit=false;const balanceReads=new Map();
+ const selectBalance=async value=>{await page.getByRole('button',{name:'Wallet and Child account',exact:true}).click();await page.locator('.mw-wallet-choice[data-value="'+value+'"]').click();};
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/walwel/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname.slice('/api/walwel'.length),method=req.method();let body=req.postDataJSON(),result={};
@@ -63,11 +64,24 @@ try{
  await page.screenshot({path:'build/walwel-persian-desktop.png',fullPage:true});
  await page.setViewportSize({width:390,height:844});
  await page.screenshot({path:'build/walwel-persian-mobile.png',fullPage:true});
+ await page.locator('.mw-balance-picker-trigger').click();await page.locator('.mw-wallet-popover').waitFor();await page.screenshot({path:'build/walwel-picker-persian-mobile.png',animations:'disabled'});assert.ok(await page.evaluate(()=>{const r=document.querySelector('.mw-wallet-popover').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}));await page.locator('.mw-wallet-popover-heading .icon-button').click();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.locator('.language-picker select').selectOption('en');
  await page.waitForFunction(()=>document.documentElement.dir==='ltr');
  await page.setViewportSize({width:1440,height:1100});
  await page.getByRole('button',{name:'Manage tokens',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Ethereum',exact:true}).click();
+ const picker=page.getByRole('button',{name:'Wallet and Child account',exact:true});
+ await picker.click();await page.getByRole('combobox',{name:'Search wallets'}).fill('Child 1');
+ assert.equal(await page.getByRole('listbox',{name:'Wallet and Child account',exact:true}).getByRole('option').count(),1);
+ await page.getByRole('combobox',{name:'Search wallets'}).press('Enter');
+ assert.match(await picker.innerText(),/Child 1/);
+ await selectBalance('account:child-0-ethereum-mainnet');
+ await picker.press('ArrowDown');await page.getByRole('combobox',{name:'Search wallets'}).press('ArrowDown');await page.getByRole('combobox',{name:'Search wallets'}).press('ArrowUp');await page.getByRole('combobox',{name:'Search wallets'}).press('Escape');
+ assert.equal(await picker.getAttribute('aria-expanded'),'false');assert.equal(await picker.evaluate(element=>element===document.activeElement),true);
+ await picker.click();await page.getByRole('combobox',{name:'Search wallets'}).fill('not-a-wallet-123');await page.getByText('No wallets found.',{exact:true}).waitFor();await page.getByRole('heading',{name:'Welcome back, Omid.'}).click();assert.equal(await picker.getAttribute('aria-expanded'),'false');
+ await picker.click();await page.getByRole('combobox',{name:'Search wallets'}).press('Tab');assert.equal(await picker.getAttribute('aria-expanded'),'false');assert.equal(await page.locator('.mw-wallet-popover').count(),0);
+
  for(const n of walletNetworks){await page.getByRole('button',{name:n.name,exact:true}).click();await page.locator('.mw-network-switch').filter({hasText:n.name}).waitFor();await page.locator('.mw-asset-row').filter({hasText:n.symbol}).first().waitFor();await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();const image=page.locator('.mw-main-amount .mw-token-mark img');await image.waitFor();assert.equal(await image.getAttribute('src'),tokenIconCatalog[n.id][usdtContracts[n.id]]);await page.waitForFunction(()=>document.querySelector('.mw-main-amount .mw-token-mark img')?.naturalWidth>0);await page.locator('.mw-asset-row').filter({hasText:n.symbol}).first().click();await page.getByRole('button',{name:'My wallets',exact:true}).first().click();assert.match(await page.locator('.mw-wallet-group').first().innerText(),/Child 0[\s\S]*Child 1/);await page.getByRole('button',{name:'Overview',exact:true}).first().click();}
  await page.getByRole('button',{name:'BNB Smart Chain',exact:true}).click();
 
@@ -88,7 +102,7 @@ try{
  await page.getByRole('button',{name:'BNB Smart Chain',exact:true}).click();
  assert.equal(await page.getByRole('switch',{name:'Hide zero balances',exact:true}).isChecked(),true);
  const readKey='bsc-mainnet:child-0-bsc-mainnet',beforeReads=balanceReads.get(readKey);
- await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-1-bsc-mainnet');
+ await selectBalance('account:child-1-bsc-mainnet');
  await page.waitForTimeout(100);
  assert.equal(await page.locator('.mw-asset-row').filter({hasText:'ZERO'}).count(),0);
  await page.waitForTimeout(600);
@@ -97,7 +111,7 @@ try{
  assert.equal(await page.getByLabel('Recipient address',{exact:true}).inputValue(),'0x60e03bb594f081bb827b5704d99a6575ecc35430');
  await page.getByText('Child accounts can only send to Child 0 of the same HD wallet.',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Close dialog',exact:true}).click();
- await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-0-bsc-mainnet');
+ await selectBalance('account:child-0-bsc-mainnet');
  await page.waitForTimeout(250);
  assert.equal(balanceReads.get(readKey),beforeReads,'Switching to cached Child must not read its balances again');
  await page.waitForTimeout(11000);
@@ -108,10 +122,12 @@ try{
  await page.getByRole('button',{name:'Notifications',exact:true}).click();
  await page.getByRole('switch',{name:'Hide zero balances',exact:true}).uncheck();
  await page.locator('.mw-asset-row').filter({hasText:'ZERO'}).waitFor();
- await page.getByRole('button',{name:'Polygon',exact:true}).click();await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('all');await page.waitForFunction(()=>document.querySelector('.mw-main-amount')?.textContent?.includes('2.5'));assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-0-polygon-mainnet');await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();await page.waitForTimeout(300);
+ await page.getByRole('button',{name:'Polygon',exact:true}).click();await selectBalance('all');await page.waitForFunction(()=>document.querySelector('.mw-main-amount')?.textContent?.includes('2.5'));assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);await selectBalance('account:child-0-polygon-mainnet');await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();await page.waitForTimeout(300);
  await page.screenshot({path:new URL('desktop-light.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
+ await picker.click();await page.screenshot({path:'build/walwel-picker-desktop-light.png',animations:'disabled'});await page.getByRole('button',{name:'Close wallet selector',exact:true}).click();
  await page.getByLabel('Color theme',{exact:true}).selectOption('dark');await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
  await page.screenshot({path:new URL('desktop-dark.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
+ await picker.click();await page.screenshot({path:'build/walwel-picker-desktop-dark.png',animations:'disabled'});await page.getByRole('button',{name:'Close wallet selector',exact:true}).click();
  await page.getByRole('button',{name:'Manage tokens',exact:true}).click();await page.getByLabel('Search tokens').fill('USDC');
  await page.getByRole('switch',{name:'Show USDC on Polygon'}).check();await page.getByRole('button',{name:'Close dialog',exact:true}).click();assert.equal(preferences.get('polygon-mainnet:usdc'),true);
  await page.getByRole('button',{name:'Send',exact:true}).click();await page.getByLabel('Recipient address',{exact:true}).fill('0x'+'3'.repeat(40));await page.getByLabel(/^Amount in /).fill('0.000001');await page.getByRole('button',{name:'Review transfer',exact:true}).click();
@@ -119,6 +135,7 @@ try{
  const prepared=writes.find(r=>r.path==='/transfers/prepare');assert.equal(prepared.body.networkId,'polygon-mainnet');assert.equal(prepared.body.assetId,'polygon-mainnet:usdt');assert.equal(prepared.body.amount,'0.000001');
  await page.getByRole('button',{name:'Close dialog',exact:true}).click();await page.getByRole('button',{name:'Receive',exact:true}).click();await page.getByText('Token contract',{exact:false}).waitFor();assert.match(await page.locator('dialog').innerText(),/Polygon/);await page.getByRole('button',{name:'Close dialog',exact:true}).click();
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(200);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile horizontal overflow');await page.screenshot({path:new URL('mobile-dark.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
+ await picker.click();await page.screenshot({path:'build/walwel-picker-mobile-dark.png',animations:'disabled'});assert.ok(await page.evaluate(()=>{const r=document.querySelector('.mw-wallet-popover').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}));await page.getByRole('button',{name:'Close wallet selector',exact:true}).click();
  await page.getByLabel('Color theme',{exact:true}).selectOption('light');await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await page.screenshot({path:new URL('mobile-light.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
  assert.deepEqual(errors,[]);assert.equal(writes.filter(r=>r.path.endsWith('/confirm')).length,1);console.log('Walwel browser checks passed: six network scopes and token logos, Child labels, tokens, exact transfer review, automatic authorization, receive QR, dark/light and mobile. No real request submitted.');
 }finally{await browser.close();}
