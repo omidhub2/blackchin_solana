@@ -1,7 +1,7 @@
 'use client';
 import {useI18n} from './i18n';
 import {useCallback,useEffect,useId,useRef,useState,type ReactNode} from 'react';
-import {ArrowUpRight,ArrowDownLeft,ArrowRight,Plus,Copy,Check,ChevronDown,ChevronRight,ShieldCheck,Wallet,LayoutGrid,Activity,LogOut,ScanLine,X,RefreshCw,Eye,EyeOff,Globe,Lock,LoaderCircle,ExternalLink,CheckCircle2,AlertCircle,Search,SlidersHorizontal,Coins,Layers} from 'lucide-react';
+import {ArrowUpRight,ArrowDownLeft,ArrowRight,Plus,Copy,Check,ChevronDown,ChevronRight,ShieldCheck,Wallet,LayoutGrid,Activity,LogOut,ScanLine,X,RefreshCw,Eye,EyeOff,Globe,Lock,LoaderCircle,ExternalLink,CheckCircle2,AlertCircle,Search,SlidersHorizontal,Coins,Layers,Bell} from 'lucide-react';
 import {QRCodeSVG} from 'qrcode.react';
 import {walletNetworks,transactionLink} from '../shared/networks.mjs';
 import {friendlyTonAddress} from '../../../src/core/networks/ton-address.js';
@@ -108,6 +108,59 @@ export function WalletWorkspace({user,request,onLogout}:{user:{id:string;name:st
   try{localStorage.setItem('walwel:hide-zero:'+user.id,JSON.stringify(next));}catch{}
  };
 
+ const accountCache=useRef(new Map<string,{items:Asset[];time:number}>());
+ const networkCache=useRef(new Map<string,{overview:Overview;catalog:Asset[];actions:RequestItem[]}>());
+ const activityCache=useRef(new Map<string,Event[]>());
+ const dirtyAccounts=useRef(new Set<string>());
+ const assetRequests=useRef(new Map<string,Promise<Asset[]>>());
+ const [notifications,setNotifications]=useState<{id:string;message:string}[]>([]);
+ const [notificationOpen,setNotificationOpen]=useState(false);
+ const [browserNotifications,setBrowserNotifications]=useState(false);
+ const currentSelection=useRef({networkId,accountId});
+ currentSelection.current={networkId,accountId};
+ const cacheKey=(network:string,account:string)=>network+':'+account;
+ const loadAccountAssets=useCallback(async(network:string,id:string,force=false)=>{
+  const key=network+':'+id,cached=accountCache.current.get(key);
+  if(!force&&cached&&Date.now()-cached.time<300000)return cached.items;
+  let pending=assetRequests.current.get(key);
+  if(force&&pending){await pending.catch(()=>{});pending=assetRequests.current.get(key);}
+  if(!pending){
+   pending=request('/accounts/'+id+'/assets?networkId='+network).then(result=>{
+    if(result.networkId!==network||result.accountId!==id||!Array.isArray(result.items))throw Error('Balance identity mismatch.');
+    accountCache.current.set(key,{items:result.items,time:Date.now()});
+    const native=result.items.find((a:Asset)=>a.kind==='native');
+    const saved=networkCache.current.get(network);
+    if(saved&&native)saved.overview={...saved.overview,accounts:saved.overview.accounts.map(a=>a.id===id?{...a,balanceAtomic:native.amountAtomic}:a)};
+    return result.items as Asset[];
+   }).finally(()=>assetRequests.current.delete(key));
+   assetRequests.current.set(key,pending);
+  }
+  return pending;
+ },[request]);
+ const enableNotifications=async()=>{
+  if(!('Notification' in window)){notify(t('Browser notifications are unavailable.'));return;}
+  const permission=await Notification.requestPermission();
+  setBrowserNotifications(permission==='granted');
+  try{localStorage.setItem('walwel:notifications:'+user.id,String(permission==='granted'));}catch{}
+  notify(t(permission==='granted'?'Browser notifications enabled.':'Allow notifications in browser site settings.'));
+ };
+ useEffect(()=>{
+  try{setBrowserNotifications('Notification' in window&&Notification.permission==='granted'&&localStorage.getItem('walwel:notifications:'+user.id)==='true');}catch{}
+ },[user.id]);
+ useEffect(()=>{
+  let alive=true;
+  const preload=async()=>{
+   for(const network of networks){
+    if(!alive)return;
+    if(network.id===networkId||!network.runtimeAvailable||networkCache.current.has(network.id))continue;
+    try{
+     const [overview,catalog,pending]=await Promise.all([request('/wallets?networkId='+network.id),request('/assets?networkId='+network.id),request('/actions?networkId='+network.id)]);
+     if(alive&&overview.networkId===network.id&&catalog.networkId===network.id&&!networkCache.current.has(network.id))networkCache.current.set(network.id,{overview,catalog:catalog.items,actions:pending.items});
+    }catch{}
+   }
+  };
+  preload();return()=>{alive=false;};
+ },[networks,networkId,request]);
  const [refreshVersion,setRefreshVersion]=useState(0);const scope=useRef(0),notification=useRef<ReturnType<typeof setTimeout>|null>(null);
  const receiveAddress=(value:string)=>{try{return networkId==='ton-mainnet'?friendlyTonAddress(value):value;}catch{return value;}};
  const network=networks.find(n=>n.id===networkId)??{...walletNetworks[0],runtimeAvailable:false};
@@ -119,22 +172,88 @@ export function WalletWorkspace({user,request,onLogout}:{user:{id:string;name:st
  const notify=(message:string)=>{setNotice(message);if(notification.current)clearTimeout(notification.current);notification.current=setTimeout(()=>setNotice(''),2200);};
  useEffect(()=>()=>{if(notification.current)clearTimeout(notification.current);},[]);
  useEffect(()=>{let alive=true;const load=()=>request('/networks').then(r=>{if(alive)setNetworks(r.items.filter((n:Network)=>walletNetworks.some(item=>item.id===n.id)));}).catch(e=>{if(alive)setError(e.message);});load();const timer=setInterval(load,30000);return()=>{alive=false;clearInterval(timer);};},[request]);
- const refresh=useCallback(async()=>{
+ const refresh=useCallback(async(force=true)=>{
   const generation=++scope.current;setLoading(true);
-  try{const [overview,catalog,pending]=await Promise.all([request('/wallets?networkId='+networkId),request('/assets?networkId='+networkId),request('/actions?networkId='+networkId)]);
+  try{
+   let saved=force?undefined:networkCache.current.get(networkId);
+   if(!saved){
+    const [overview,catalog,pending]=await Promise.all([request('/wallets?networkId='+networkId),request('/assets?networkId='+networkId),request('/actions?networkId='+networkId)]);
+    if(generation!==scope.current)return;
+    if(overview.networkId!==networkId||catalog.networkId!==networkId)throw Error('Network response mismatch. Refresh before continuing.');
+    saved={overview,catalog:catalog.items,actions:pending.items};
+    networkCache.current.set(networkId,saved);
+    if(force)for(const key of accountCache.current.keys())if(key.startsWith(networkId+':'))accountCache.current.delete(key);
+   }
    if(generation!==scope.current)return;
-   if(overview.networkId!==networkId||catalog.networkId!==networkId)throw Error('Network response mismatch. Refresh before continuing.');
-   setData(overview);setAssets(current=>catalog.items.map((a:Asset)=>({...(current.find(r=>r.id===a.id)??{}),...a})));
-   setActions(pending.items);setAccountId(current=>overview.accounts.some((a:Account)=>a.id===current)?current:overview.accounts[0]?.id??'');setAssetId(current=>catalog.items.some((a:Asset)=>a.id===current&&a.visible)?current:networkId+':native');setRefreshVersion(v=>v+1);
+   setData(saved.overview);
+   const selected=saved.overview.accounts.find(a=>a.id===currentSelection.current.accountId)??saved.overview.accounts[0];
+   const cached=selected?accountCache.current.get(cacheKey(networkId,selected.id)):undefined;
+   setAssets(current=>force?current:cached?.items??[]);
+   setActions(saved.actions);setAccountId(current=>saved.overview.accounts.some((a:Account)=>a.id===current)?current:saved.overview.accounts[0]?.id??'');
+   setAssetId(current=>saved.catalog.some((a:Asset)=>a.id===current&&a.visible)?current:networkId+':native');setRefreshVersion(v=>v+1);
   }catch(e){if(generation===scope.current)setError(e instanceof Error?e.message:'Wallet unavailable.');}finally{if(generation===scope.current)setLoading(false);}
  },[networkId,request]);
- useEffect(()=>{setData(null);setAccountId('');setAssets([]);setEvents([]);setActions([]);setAssetId(networkId+':native');setBalanceScope('account');setModal(null);setTransfer(null);setCode('');setTo('');setAmount('');setError('');refresh();return()=>{scope.current++;};},[refresh,networkId]);
+ useEffect(()=>{setData(null);setAccountId('');setAssets([]);setEvents([]);setActions([]);setAssetId(networkId+':native');setBalanceScope('account');setModal(null);setTransfer(null);setCode('');setTo('');setAmount('');setError('');refresh(false);return()=>{scope.current++;};},[refresh,networkId]);
  useEffect(()=>{
-  if(!accountId)return;let alive=true;setBalanceLoading(true);
-  request('/accounts/'+accountId+'/assets?networkId='+networkId).then(r=>{if(alive&&r.networkId===networkId&&r.accountId===accountId)setAssets(r.items);}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setBalanceLoading(false);});
-  request('/accounts/'+accountId+'/activity?networkId='+networkId).then(r=>{if(alive)setEvents(r.items);}).catch(()=>{if(alive)setEvents([]);});
+  if(!accountId)return;let alive=true;
+  const cached=accountCache.current.get(cacheKey(networkId,accountId));
+  setAssets(cached?.items??[]);
+  setBalanceLoading(!cached);
+  setEvents(activityCache.current.get(cacheKey(networkId,accountId))??[]);
+  if(!activityCache.current.has(cacheKey(networkId,accountId)))request('/accounts/'+accountId+'/activity?networkId='+networkId).then(result=>{
+   if(!alive||!Array.isArray(result.items))return;
+   activityCache.current.set(cacheKey(networkId,accountId),result.items);setEvents(result.items);
+  }).catch(()=>{});
+
+  loadAccountAssets(networkId,accountId).then(items=>{if(alive){setAssets(items);const saved=networkCache.current.get(networkId);if(saved)setData({...saved.overview});}}).catch(e=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setBalanceLoading(false);});
   return()=>{alive=false;};
- },[accountId,networkId,request,refreshVersion]);
+ },[accountId,networkId,loadAccountAssets,refreshVersion]);
+ useEffect(()=>{
+  let alive=true,running=false;
+  const eventKey=(event:Event)=>JSON.stringify([event.hash??event.createdAt,event.direction,event.symbol]);
+  const poll=async()=>{
+   if(running)return;running=true;
+   try{
+    for(const [network,saved] of networkCache.current){
+     for(const account of saved.overview.accounts){
+      if(!alive)return;
+      const key=cacheKey(network,account.id);
+      try{
+       const result=await request('/accounts/'+account.id+'/activity?networkId='+network);
+       if(!alive||!Array.isArray(result.items))continue;
+       const before=activityCache.current.get(key),items=result.items as Event[];
+       activityCache.current.set(key,items);
+       const changes=before?items.filter(event=>!before.some(old=>eventKey(old)===eventKey(event)&&old.status===event.status)):[];
+       if(changes.length){
+        for(const event of changes){
+         const message=t(event.direction==='deposit'?'Received':'Sent')+' '+(event.amount??'')+' '+event.symbol+' ? '+account.label+' / '+t('Child')+' '+account.index+' ? '+network+' ? '+t(event.status.replaceAll('_',' '));
+         setNotifications(list=>{const id=key+':'+eventKey(event)+':'+event.status;return [{id,message},...list.filter(item=>item.id!==id)].slice(0,30);});
+         notify(message);
+         if(browserNotifications&&'Notification' in window&&Notification.permission==='granted'){
+          try{new Notification('Walwel',{body:message,icon:'/brand/symbol.png',tag:key+':'+eventKey(event)});}catch{}
+         }
+        }
+        dirtyAccounts.current.add(key);
+       }
+       if(dirtyAccounts.current.has(key)){
+        accountCache.current.delete(key);
+        const updated=await loadAccountAssets(network,account.id,true);
+        dirtyAccounts.current.delete(key);
+        if(!alive)return;
+        if(currentSelection.current.networkId===network&&currentSelection.current.accountId===account.id)setAssets(updated);
+        if(currentSelection.current.networkId===network)setData({...saved.overview});
+       }
+       if(currentSelection.current.networkId===network&&currentSelection.current.accountId===account.id)setEvents(items);
+      }catch{}
+     }
+    }
+   }finally{running=false;}
+  };
+  poll();const timer=setInterval(poll,10000);
+  const focused=()=>{poll();const selected=currentSelection.current;const cached=accountCache.current.get(cacheKey(selected.networkId,selected.accountId));if(cached&&Date.now()-cached.time>=300000)loadAccountAssets(selected.networkId,selected.accountId,true).then(items=>{if(alive&&currentSelection.current.accountId===selected.accountId&&currentSelection.current.networkId===selected.networkId)setAssets(items);}).catch(()=>{});};
+  window.addEventListener('focus',focused);
+  return()=>{alive=false;clearInterval(timer);window.removeEventListener('focus',focused);};
+ },[request,loadAccountAssets,browserNotifications,t]);
  useEffect(()=>{if(!actions.some(a=>inProgress(a.state)))return;let alive=true;const timer=setInterval(()=>request('/actions?networkId='+networkId).then(r=>{if(!alive)return;setActions(r.items);if(actions.some(a=>inProgress(a.state)&&r.items.some((b:RequestItem)=>b.id===a.id&&b.state==='completed')))refresh();}).catch(()=>{}),5000);return()=>{alive=false;clearInterval(timer);};},[actions,networkId,request,refresh]);
  useEffect(()=>{
   if(!transfer||!inProgress(transfer.state))return;let alive=true;
@@ -144,19 +263,26 @@ export function WalletWorkspace({user,request,onLogout}:{user:{id:string;name:st
  const run=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'Request failed.');}finally{setBusy(false);}};
  const open=(name:typeof modal)=>{if(busy)return;setError('');setCode('');setTransfer(null);setModal(name);if(name==='tokens')setSearch('');};
  const chooseNetwork=(id:string)=>{if(busy)return;if(id===networkId){setModal(null);return;}scope.current++;setData(null);setAssets([]);setAccountId('');setEvents([]);setNetworkId(id);setPage('Overview');setModal(null);setNotice('');};
- const chooseAccount=(id:string)=>{if(busy)return;setBalanceScope('account');if(id===accountId){setRefreshVersion(v=>v+1);return;}setAccountId(id);setAssets(current=>current.map(a=>({...a,amount:null,amountAtomic:null,error:null})));setEvents([]);};
+ const chooseAccount=(id:string)=>{
+  if(busy)return;
+  setBalanceScope('account');
+  if(id===accountId)return;
+  const cached=accountCache.current.get(cacheKey(networkId,id));
+  setAccountId(id);setAssets(cached?.items??[]);setBalanceLoading(!cached);
+  setEvents(activityCache.current.get(cacheKey(networkId,id))??[]);
+ };
  const chooseBalance=(value:string)=>{if(value.startsWith('account:'))chooseAccount(value.slice(8));else{setBalanceScope(value);setAssetId(nativeId);}};
  const copy=async(value:string)=>{try{await navigator.clipboard.writeText(value);notify('Address copied.');}catch{setError('Copy failed. Select and copy the address manually.');}};
- const toggle=async(a:Asset)=>run(async()=>{setAssets(list=>list.map(r=>r.id===a.id?{...r,visible:!a.visible}:r));try{await request('/assets/visibility',{networkId,assetId:a.id,visible:!a.visible});if(a.id===assetId&&a.visible)setAssetId(nativeId);setRefreshVersion(v=>v+1);}catch(e){setAssets(list=>list.map(r=>r.id===a.id?{...r,visible:a.visible}:r));throw e;}});
+ const toggle=async(a:Asset)=>run(async()=>{for(const key of accountCache.current.keys())if(key.startsWith(networkId+':'))accountCache.current.delete(key);const saved=networkCache.current.get(networkId);if(saved)saved.catalog=saved.catalog.map(item=>item.id===a.id?{...item,visible:!a.visible}:item);setAssets(list=>list.map(r=>r.id===a.id?{...r,visible:!a.visible}:r));try{await request('/assets/visibility',{networkId,assetId:a.id,visible:!a.visible});if(a.id===assetId&&a.visible)setAssetId(nativeId);setRefreshVersion(v=>v+1);}catch(e){setAssets(list=>list.map(r=>r.id===a.id?{...r,visible:a.visible}:r));throw e;}});
  const nav=[{name:'Overview',icon:LayoutGrid},{name:'My wallets',icon:Wallet},{name:'Activity',icon:Activity},{name:'Security',icon:ShieldCheck}];
  const visible=assets.filter(a=>a.visible),found=assets.filter(a=>(a.symbol+' '+caption(a.symbol)+' '+(a.contract??'')).toLowerCase().includes(search.toLowerCase()));
- const displayedAssets=visible.filter(a=>!hideZero||balanceLoading||a.error||a.amountAtomic==null||!/^0+$/.test(a.amountAtomic));
+ const displayedAssets=visible.filter(a=>!hideZero||a.error||a.amountAtomic==null||!/^0+$/.test(a.amountAtomic));
  const hash=transfer?.hash??transfer?.signature,explorer=transactionLink(networkId,hash??'');
  const friendly=(state:string)=>({under_review:'Processing',executing:'Processing',completed:'Completed',failed:'Failed',prepared:'Ready to confirm'}[state]??state.replaceAll('_',' '));
  const recordList=(items:Event[])=>items.length?<div className="mw-activity-list">{items.map((e,i)=><div className="mw-activity-row" key={(e.hash??'pending')+i}><span className={'mw-direction '+(e.direction==='deposit'?'incoming':'')} >{e.direction==='deposit'?<ArrowDownLeft size={20}/>:<ArrowUpRight size={20}/>}</span><span className="mw-row-main"><strong>{e.direction==='deposit'?t('Received'):t('Sent')} {e.symbol}</strong><small>{e.counterparty?short(e.counterparty):network.name} · {e.createdAt?new Date(e.createdAt).toLocaleDateString():t('Pending')}</small></span><span className="mw-row-value"><strong>{e.direction==='deposit'?'+':'−'}{display(e.amount)}</strong><small>{e.status.replaceAll('_',' ')}</small></span>{e.explorerUrl?<a className="icon-button" aria-label={t("View transaction on explorer")} href={e.explorerUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/></a>:<span className="mw-pending-dot"/>}</div>)}</div>:<Empty title={t("Your next move starts here.")}>{t("Your deposits and transfers on")}{" "}{network.name} {t("will appear here.")}</Empty>;
  return <div className="app-shell wallet-workspace"><a className="skip-link" href="#wallet-content">{t("Skip to wallet content")}</a>
   <aside className="sidebar"><Brand/><div className="mw-personal"><span className="avatar tiny">{user.name.slice(0,1).toUpperCase()}</span><div><strong>{t("Personal wallet")}</strong><small>{user.name}</small></div><ShieldCheck size={16}/></div><nav aria-label={t("Main navigation")}>{nav.map(n=><button key={n.name} className={'nav-item '+(page===n.name?'active':'')} aria-current={page===n.name?'page':undefined} onClick={()=>setPage(n.name)}><n.icon size={20}/>{t(n.name)}{n.name==='Activity'&&actions.some(a=>inProgress(a.state))&&<span className="mw-count">{actions.filter(a=>inProgress(a.state)).length}</span>}</button>)}</nav><div className="sidebar-bottom"><div className="mw-sidebar-note"><Layers size={21}/><strong>{t("One space. More possibilities.")}</strong><p>{t("Your networks and assets, clearly connected.")}</p><span><span className="mw-live-dot"/>{networks.filter(n=>n.runtimeAvailable).length} {t("networks available")}</span></div><button className="nav-item" onClick={onLogout} disabled={busy}><LogOut size={18}/>{t("Sign out")}</button></div></aside>
-  <div className="main-shell"><header className="topbar"><div className="breadcrumb">{t("Personal space")}{" "}<ChevronRight size={14}/><strong>{t(page)}</strong></div><div className="topbar-right"><ThemePicker/><button className="mw-network-switch" onClick={()=>open('networks')} disabled={busy} aria-label={t("Choose wallet network")}><NetworkIcon id={networkId}/><span>{network.name}</span><ChevronDown size={16}/></button><button className="avatar" onClick={()=>setPage('Security')} aria-label={t("Account settings")}>{user.name.slice(0,1).toUpperCase()}</button></div></header>
+  <div className="main-shell"><header className="topbar"><div className="breadcrumb">{t("Personal space")}{" "}<ChevronRight size={14}/><strong>{t(page)}</strong></div><div className="topbar-right"><ThemePicker/><div className="mw-notifications"><button type="button" className="icon-button" aria-label={t("Notifications")} aria-expanded={notificationOpen} onClick={()=>setNotificationOpen(v=>!v)}><Bell size={20}/>{notifications.length>0&&<span className="mw-count">{notifications.length}</span>}</button>{notificationOpen&&<section className="mw-notification-panel" aria-label={t("Notifications")}><div><strong>{t("Notifications")}</strong><button className="mw-text-link" onClick={()=>setNotifications([])}>{t("Clear")}</button></div><button className="secondary" onClick={enableNotifications}>{t(browserNotifications?'Browser notifications enabled.':'Enable browser notifications')}</button>{notifications.length?notifications.map(item=><p key={item.id}>{item.message}</p>):<p>{t("No new notifications.")}</p>}</section>}</div><button className="mw-network-switch" onClick={()=>open('networks')} disabled={busy} aria-label={t("Choose wallet network")}><NetworkIcon id={networkId}/><span>{network.name}</span><ChevronDown size={16}/></button><button className="avatar" onClick={()=>setPage('Security')} aria-label={t("Account settings")}>{user.name.slice(0,1).toUpperCase()}</button></div></header>
    <main className="content mw-content" id="wallet-content"><div className="page-heading"><div><span className="eyebrow">{t("YOUR EVERYDAY WALLET")}</span><h1>{page==='Overview'?t(`Welcome back, ${user.name.split(' ')[0]}.`):page==='My wallets'?t('A home for every wallet.'):page==='Activity'?t('Every move, in view.'):t('A little peace of mind.')}</h1><p className="muted">{page==='Overview'?t('Your assets. Your networks. All in one clear view.'):page==='My wallets'?t('HD wallets and their Child accounts, organised by network.'):page==='Activity'?t('Follow deposits, transfers and pending requests.'):t('Keep your account and your way back protected.')}</p></div><button className="icon-button" aria-label={t("Refresh wallet balances")} onClick={()=>run(refresh)} disabled={busy||loading}><RefreshCw size={19} className={loading?'spin':''}/></button></div>
     {error&&<div className="alert" role="alert"><AlertCircle size={18}/><span>{t(error)}</span><button className="icon-button" aria-label={t("Dismiss error")} onClick={()=>setError('')}><X size={16}/></button></div>}
     {!network.runtimeAvailable&&networks.length>0&&<div className="notice" role="status"><AlertCircle size={18}/> {network.name} {t("is temporarily unavailable. Balances may be delayed; check again before sending.")}</div>}
@@ -164,7 +290,7 @@ export function WalletWorkspace({user,request,onLogout}:{user:{id:string;name:st
     {page==='Overview'&&<>
      <div className="mw-overview-grid"><section className="mw-balance-card"><div className="mw-balance-top"><span className="eyebrow">{t("YOUR BALANCE")}</span><button className="icon-button" aria-label={hidden?t('Show balances'):t('Hide balances')} aria-pressed={hidden} onClick={()=>setHidden(v=>!v)}>{hidden?<EyeOff size={19}/>:<Eye size={19}/>}</button></div><label className="mw-account-picker"><Wallet size={16}/><select aria-label={t("Wallet and Child account")} value={balanceScope==='account'?'account:'+accountId:balanceScope} onChange={e=>chooseBalance(e.target.value)} disabled={busy||!data?.accounts.length}>{!data?.accounts.length&&<option value="account:">{t("No wallet selected")}</option>}<option value="all">{t("All")}{" "}{network.name} {t("wallets")}</option>{data?.roots.map(root=><optgroup key={root.id} label={root.label}><option value={'root:'+root.id}>{root.label} {t("/ All children")}</option>{data.accounts.filter(a=>a.rootId===root.id).map(a=><option key={a.id} value={'account:'+a.id}>{a.label} {t("/ Child")}{" "}{a.index}{a.kind==='hot'?t(' / Hot wallet'):''}</option>)}</optgroup>)}</select></label><div className="mw-main-amount" title={heroAmount??''}>{hidden?'••••••':(balanceScope==='account'?balanceLoading:loading)?<span className="mw-balance-skeleton"/>:display(heroAmount)}<span>{balanceScope==='account'?selectedAsset?.symbol??network.symbol:network.symbol}</span></div><div className="mw-balance-caption"><NetworkIcon id={networkId} size="tiny"/>{network.name}<span>·</span><span>{balanceScope==='all'?t('All wallets'):balanceScope.startsWith('root:')?t('All children'):account?t('Child')+' '+account.index:t('Mainnet')}</span></div><div className="mw-primary-actions"><button onClick={()=>open('send')} disabled={balanceScope!=='account'||!account||!available||!selectedAsset?.transferSupported||network.withdrawalsEnabled===false}><ArrowUpRight size={20}/>{t("Send")}</button><button onClick={()=>open('receive')} disabled={balanceScope!=='account'||!account||!network.runtimeAvailable}><ArrowDownLeft size={20}/>{t("Receive")}</button><button onClick={()=>open('create')} disabled={!available}><Plus size={20}/>{t("New wallet")}</button></div></section>
       <section className="mw-address-card"><div className="mw-card-heading"><span className="mw-soft-icon"><ScanLine size={23}/></span><span className="mw-mainnet"><span className="mw-live-dot"/>{t("Mainnet")}</span></div><span className="eyebrow">{t("YOUR RECEIVING ADDRESS")}</span><h2>{account?account.label:t('Make room for your next move.')}</h2>{account?<><p className="mw-address" title={receiveAddress(account.address)}>{short(account.address)}<button className="icon-button" aria-label={t("Copy receiving address")} onClick={()=>copy(receiveAddress(account.address))}><Copy size={17}/></button></p><p className="muted">{t("Child")}{" "}{account.index} · {network.name}<br/>{t("Use this address for supported assets on this network.")}</p><button className="mw-text-link" onClick={()=>open('receive')}>{t("Show address &amp; QR")}{" "}<ArrowRight size={16}/></button></>:<><p className="muted">{t("Create a wallet on")}{" "}{network.name} {t("to receive its native currency and supported tokens.")}</p><button className="secondary" disabled={!available} onClick={()=>open('create')}>{t("Create wallet")}<ArrowRight size={16}/></button></>}</section></div>
-     <div className="mw-detail-grid"><section className="mw-panel"><div className="mw-panel-title"><h2>{t("Your assets")}{" "}<span>{displayedAssets.length}</span>{account&&<small className="mw-assets-account">{t("Child")}{" "}{account.index}</small>}</h2><button className="mw-text-link" onClick={()=>open('tokens')}><SlidersHorizontal size={17}/>{t("Manage tokens")}</button></div><label className="mw-zero-filter"><input type="checkbox" role="switch" checked={hideZero} onChange={toggleZero} aria-label={t("Hide zero balances")}/><span>{t("Hide zero balances")}</span></label><div className="mw-assets-list">{loading&&!assets.length?<Empty title={t("Loading your assets…")}><LoaderCircle className="spin" size={20}/></Empty>:displayedAssets.length===0&&hideZero?<Empty title={t("No non-zero balances")}>{t("Turn off the filter to show zero balances.")}</Empty>:displayedAssets.map(a=><button key={a.id} className={'mw-asset-row '+(assetId===a.id?'active':'')} onClick={()=>{setBalanceScope('account');setAssetId(a.id);}} aria-pressed={assetId===a.id}><AssetIcon asset={a} networkId={networkId}/><span className="mw-row-main"><strong>{a.symbol}<span className="mw-network-tag">{network.name}</span></strong><small>{a.kind==='native'?network.name:caption(a.symbol)}{!a.transferSupported?t(' · Receive only'):''}</small></span><span className="mw-row-value"><strong title={a.amount??''}>{hidden?'••••':balanceLoading?'…':display(a.amount??(account?null:'0'))}</strong><small>{a.error??a.symbol}</small></span><ChevronRight size={16}/></button>)}</div><button className="mw-add-token" onClick={()=>open('tokens')}><Plus size={17}/>{t("Add a token")}</button></section>
+     <div className="mw-detail-grid"><section className="mw-panel"><div className="mw-panel-title"><h2>{t("Your assets")}{" "}<span>{displayedAssets.length}</span>{account&&<small className="mw-assets-account">{t("Child")}{" "}{account.index}</small>}</h2><button className="mw-text-link" onClick={()=>open('tokens')}><SlidersHorizontal size={17}/>{t("Manage tokens")}</button></div><label className="mw-zero-filter"><input type="checkbox" role="switch" checked={hideZero} onChange={toggleZero} aria-label={t("Hide zero balances")}/><span>{t("Hide zero balances")}</span></label><div className="mw-assets-list">{(loading||balanceLoading)&&!assets.length?<Empty title={t("Loading your assets…")}><LoaderCircle className="spin" size={20}/></Empty>:displayedAssets.length===0&&hideZero?<Empty title={t("No non-zero balances")}>{t("Turn off the filter to show zero balances.")}</Empty>:displayedAssets.map(a=><button key={a.id} className={'mw-asset-row '+(assetId===a.id?'active':'')} onClick={()=>{setBalanceScope('account');setAssetId(a.id);}} aria-pressed={assetId===a.id}><AssetIcon asset={a} networkId={networkId}/><span className="mw-row-main"><strong>{a.symbol}<span className="mw-network-tag">{network.name}</span></strong><small>{a.kind==='native'?network.name:caption(a.symbol)}{!a.transferSupported?t(' · Receive only'):''}</small></span><span className="mw-row-value"><strong title={a.amount??''}>{hidden?'••••':balanceLoading?'…':display(a.amount??(account?null:'0'))}</strong><small>{a.error??a.symbol}</small></span><ChevronRight size={16}/></button>)}</div><button className="mw-add-token" onClick={()=>open('tokens')}><Plus size={17}/>{t("Add a token")}</button></section>
       <section className="mw-panel"><div className="mw-panel-title"><h2>{t("Recent activity")}</h2><button className="mw-text-link" onClick={()=>setPage('Activity')}>{t("View all")}<ArrowRight size={16}/></button></div>{recordList(events.slice(0,4))}<div className="mw-secure-line"><ShieldCheck size={17}/>{t("Protected with two-step verification")}</div></section></div>
     </>}
     {page==='My wallets'&&<><div className="mw-panel-title"><h2>{network.name} {t("wallets")}{" "}<span>{data?.roots.length??0}</span></h2><button className="primary" disabled={!available} onClick={()=>open('create')}><Plus size={18}/>{t("New wallet")}</button></div>{!data?.roots.length?<section className="mw-panel"><Empty title={t("Your first wallet awaits.")}>{t("Create an HD wallet on")}{" "}{network.name}{t(", then add Child accounts as you need them.")}</Empty><button className="primary mw-empty-action" disabled={!available} onClick={()=>open('create')}>{t("Create wallet")}<ArrowRight size={17}/></button></section>:data.roots.map(r=><section className="mw-panel mw-wallet-group" key={r.id}><div className="mw-wallet-heading"><span className="mw-soft-icon"><Wallet size={24}/></span><div><h2>{r.label}</h2><p>{network.name} · {r.state==='active'?t('Ready'):t('Setting up your wallet')}</p></div><button className="secondary" disabled={!available||r.state!=='active'||data.accounts.some(a=>a.rootId===r.id&&a.kind==='hot')} onClick={()=>{setRootId(r.id);open('child');}}><Plus size={16}/>{t("Add Child")}</button></div>{data.accounts.filter(a=>a.rootId===r.id).sort((a,b)=>a.index-b.index).map(a=><div className="mw-wallet-account" key={a.id}><NetworkIcon id={networkId}/><span className="mw-row-main"><strong>{t("Child")}{" "}{a.index}{a.kind==='hot'?t(' · Hot wallet'):''}</strong><small><code>{short(receiveAddress(a.address))}</code><button className="icon-button" aria-label={'Copy Child '+a.index+' address'} onClick={()=>copy(receiveAddress(a.address))}><Copy size={15}/></button></small></span><span className="mw-row-value"><strong>{hidden?'••••':display(formatAtomic(a.balanceAtomic,network.decimals))} {network.symbol}</strong><small>{a.error??network.name}</small></span><button className="icon-button" aria-label={'Open Child '+a.index} onClick={()=>{chooseAccount(a.id);setPage('Overview');}}><Eye size={18}/></button><button className="icon-button" aria-label={'Receive to Child '+a.index} onClick={()=>{chooseAccount(a.id);open('receive');}}><ScanLine size={18}/></button></div>)}</section>)}</>}

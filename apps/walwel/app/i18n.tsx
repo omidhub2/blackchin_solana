@@ -4,6 +4,10 @@ import {Languages} from 'lucide-react';
 
 type Locale = 'en' | 'fa';
 const persian: Record<string, string> = {
+  'Notifications':'اعلان‌ها', 'Clear':'پاک کردن', 'Enable browser notifications':'فعال‌سازی اعلان مرورگر',
+  'No new notifications.':'اعلان جدیدی ندارید.', 'Browser notifications enabled.':'اعلان مرورگر فعال شد.',
+  'Browser notifications are unavailable.':'اعلان مرورگر در دسترس نیست.',
+  'Allow notifications in browser site settings.':'اعلان را در تنظیمات این سایت در مرورگر مجاز کنید.',
   'Hide zero balances':'پنهان کردن موجودی‌های صفر',
   'No non-zero balances':'موجودی غیرصفر ندارید',
   'Turn off the filter to show zero balances.':'برای نمایش موجودی‌های صفر، فیلتر را خاموش کنید.',

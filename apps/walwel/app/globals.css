@@ -698,3 +698,11 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{border-color:var(--
 .mw-zero-filter input:checked{background:var(--accent);border-color:var(--accent)}
 .mw-zero-filter input:checked:before{transform:translateX(14px);background:var(--surface)}
 @media(prefers-reduced-motion:reduce){.mw-zero-filter input:before{transition:none}}
+
+.mw-notifications{position:relative}
+.mw-notifications>.icon-button{position:relative}
+.mw-notifications .mw-count{position:absolute;top:-3px;inset-inline-end:-5px;font-size:9px;min-width:17px}
+.mw-notification-panel{position:absolute;inset-inline-end:0;top:52px;z-index:60;width:min(330px,calc(100vw - 32px));max-height:430px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:16px;display:grid;gap:14px}
+.mw-notification-panel>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mw-notification-panel>p{font-size:12px;line-height:1.7;border-top:1px solid var(--line);padding-top:12px;overflow-wrap:anywhere}
+@media(max-width:550px){.mw-notification-panel{position:fixed;inset-inline:16px;top:120px;width:auto}}

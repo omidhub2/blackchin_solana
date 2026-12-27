@@ -7,7 +7,7 @@ const origin=process.env.WALWEL_UI_ORIGIN??'http://127.0.0.1:3103';
 const output=new URL('../../../build/walwel-multichain-ui/',import.meta.url);await mkdir(output,{recursive:true});
 const browser=await chromium.launch({headless:true,channel:process.env.WALWEL_BROWSER_CHANNEL??'msedge'});
 try{
- const page=await browser.newPage({viewport:{width:1440,height:1100}});let signedIn=false;const writes=[],errors=[],preferences=new Map();let confirmationPolls=0;
+ const page=await browser.newPage({viewport:{width:1440,height:1100}});let signedIn=false;const writes=[],errors=[],preferences=new Map();let confirmationPolls=0;let liveDeposit=false;const balanceReads=new Map();
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/walwel/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname.slice('/api/walwel'.length),method=req.method();let body=req.postDataJSON(),result={};
@@ -17,6 +17,11 @@ try{
   const accountId='child-0-'+n.id;const nativeAtomic=(125n*10n**BigInt(n.decimals-2)).toString();
   const tokens=[{id:n.id+':native',symbol:n.symbol,name:n.name,kind:'native',decimals:n.decimals,contract:null,visible:true,transferSupported:true,amount:'1.25',amountAtomic:nativeAtomic},...(n.family==='solana'?[]:[{id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:n.family==='tron'?'trc20':'erc20',decimals:6,contract:n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'b'.repeat(40),visible:true,transferSupported:true,amount:'25.5',amountAtomic:'25500000'},{id:n.id+':usdc',symbol:'USDC',name:'USD Coin',kind:'erc20',decimals:6,contract:'0x'+'c'.repeat(40),visible:preferences.get(n.id+':usdc')??false,transferSupported:true,amount:'0',amountAtomic:'0'}])];
   if(n.family!=='solana')tokens.push({id:n.id+':zero',symbol:'ZERO',name:'Zero balance fixture',kind:'erc20',decimals:6,contract:'0x'+'d'.repeat(40),visible:true,transferSupported:true,amount:'0',amountAtomic:'0'});
+  if(path.endsWith('/assets')&&path.startsWith('/accounts/')){
+   const key=n.id+':'+path.split('/')[2];balanceReads.set(key,(balanceReads.get(key)??0)+1);
+   if(liveDeposit&&n.id==='bsc-mainnet'&&path.includes('child-0-')){tokens[0].amount='2';tokens[0].amountAtomic='2000000000000000000';}
+   if(n.id==='bsc-mainnet'&&path.includes('child-1-'))await new Promise(r=>setTimeout(r,500));
+  }
   if(path==='/auth/session')await new Promise(r=>setTimeout(r,1400));
   if(path==='/auth/session')result={user:signedIn?{id:'fixture-user',name:'Omid',email:'fixture@example.com',status:'active',mfaEnabled:true}:null,csrf:'fixture-only',signupEnabled:true};
   else if(path==='/networks')result={currentNetworkId:'solana-mainnet',items:walletNetworks.map(r=>({...r,runtimeAvailable:true,withdrawalsEnabled:true}))};
@@ -31,6 +36,7 @@ try{
   else if(path.startsWith('/actions/')){confirmationPolls++;result={id:'fixture-transfer',state:confirmationPolls>1?'completed':'under_review',result:{networkId:n.id,status:confirmationPolls>1?'completed':'awaiting_authority',hash:'0x'+'a'.repeat(64)}};}
   else if(path==='/auth/logout'){signedIn=false;result={ok:true};}
   else throw Error('Unhandled fixture request '+method+' '+path);
+  if(liveDeposit&&n.id==='bsc-mainnet'&&path.endsWith('/activity')&&path.includes('child-0-'))result.items.unshift({networkId:n.id,direction:'deposit',symbol:'BNB',amount:'0.75',hash:'0x'+'e'.repeat(64),status:'confirmed',createdAt:'2026-12-27T09:30:00Z'});
   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(result)});
  });
  await page.emulateMedia({colorScheme:'light'});
@@ -61,6 +67,20 @@ try{
  assert.equal(await page.getByRole('switch',{name:'Hide zero balances',exact:true}).isChecked(),false);
  await page.getByRole('button',{name:'BNB Smart Chain',exact:true}).click();
  assert.equal(await page.getByRole('switch',{name:'Hide zero balances',exact:true}).isChecked(),true);
+ const readKey='bsc-mainnet:child-0-bsc-mainnet',beforeReads=balanceReads.get(readKey);
+ await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-1-bsc-mainnet');
+ await page.waitForTimeout(100);
+ assert.equal(await page.locator('.mw-asset-row').filter({hasText:'ZERO'}).count(),0);
+ await page.waitForTimeout(600);
+ await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-0-bsc-mainnet');
+ await page.waitForTimeout(250);
+ assert.equal(balanceReads.get(readKey),beforeReads,'Switching to cached Child must not read its balances again');
+ await page.waitForTimeout(11000);
+ liveDeposit=true;
+ await page.waitForFunction(()=>document.querySelector('.mw-main-amount')?.textContent?.includes('2'),{},{timeout:20000});
+ await page.getByRole('button',{name:'Notifications',exact:true}).click();
+ await page.locator('.mw-notification-panel').getByText(/0.75 BNB/).waitFor();
+ await page.getByRole('button',{name:'Notifications',exact:true}).click();
  await page.getByRole('switch',{name:'Hide zero balances',exact:true}).uncheck();
  await page.locator('.mw-asset-row').filter({hasText:'ZERO'}).waitFor();
  await page.getByRole('button',{name:'Polygon',exact:true}).click();await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('all');await page.waitForFunction(()=>document.querySelector('.mw-main-amount')?.textContent?.includes('2.5'));assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-0-polygon-mainnet');await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();await page.waitForTimeout(300);
