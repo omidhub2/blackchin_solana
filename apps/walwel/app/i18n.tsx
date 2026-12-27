@@ -4,6 +4,9 @@ import {Languages} from 'lucide-react';
 
 type Locale = 'en' | 'fa';
 const persian: Record<string, string> = {
+  'This network already has an HD wallet. Add a Child account instead.':'این شبکه از قبل کیف پول HD دارد. حساب فرزند اضافه کنید.',
+  'Wait for wallet setup to complete.':'منتظر تکمیل راه‌اندازی کیف پول بمانید.',
+  'One HD wallet per network. Add Child accounts to this wallet.':'هر شبکه یک کیف پول HD دارد. حساب‌های فرزند را زیر همین کیف پول اضافه کنید.',
   'Notifications':'اعلان‌ها', 'Clear':'پاک کردن', 'Enable browser notifications':'فعال‌سازی اعلان مرورگر',
   'No new notifications.':'اعلان جدیدی ندارید.', 'Browser notifications enabled.':'اعلان مرورگر فعال شد.',
   'Browser notifications are unavailable.':'اعلان مرورگر در دسترس نیست.',

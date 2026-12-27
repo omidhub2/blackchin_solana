@@ -76,7 +76,11 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
   try{
    await client.query('BEGIN');await current(client,user);
    if((await client.query("SELECT id FROM walwel_actions WHERE user_id=$1 AND kind IN('create_wallet','create_account') AND state IN('executing','under_review')",[user.id])).rows.length)throw fail('A wallet setup is already in progress. Check its status first.','SETUP_IN_PROGRESS',409);
-   if(!root&&(await client.query('SELECT count(*)::int AS n FROM walwel_roots WHERE user_id=$1 AND network=$2',[user.id,n.id])).rows[0].n>=5)throw fail('You can create up to five HD wallets per network.','WALLET_LIMIT',409);
+   if(!root){
+    const existing=await client.query("SELECT r.id FROM walwel_roots r WHERE r.user_id=$1 AND r.network=$2 AND NOT EXISTS (SELECT 1 FROM walwel_accounts a WHERE a.root_id=r.id AND a.kind='hot') LIMIT 1",[user.id,n.id]);
+    if(existing.rows.length)throw fail('This network already has an HD wallet. Add a Child account instead.','HD_WALLET_EXISTS',409);
+    if((await client.query('SELECT count(*)::int AS n FROM walwel_roots WHERE user_id=$1 AND network=$2',[user.id,n.id])).rows[0].n>=5)throw fail('Wallet root limit reached.','WALLET_LIMIT',409);
+   }
    const step=await auth.consumeMfa(client,user,input.totp),id=randomUUID(),rootId=root?.id??randomUUID();
    const request={networkId:n.id,rootId,label:input.label,kind:input.kind??'hd_child',index:root?null:0,deriveStarted:false};
    if(!root)await client.query('INSERT INTO walwel_roots(id,user_id,label,chain,network) VALUES($1,$2,$3,$4,$5)',[rootId,user.id,input.label,n.family,n.id]);

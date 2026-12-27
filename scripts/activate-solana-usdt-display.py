@@ -14,7 +14,7 @@ import urllib.request
 
 FILES = {
  'blackchin-api': ['src/infrastructure/dependencies.js','src/core/balance/hd-balance.service.js','src/api/routes/tenant-wallet.routes.js'],
- 'walwel-api': ['apps/walwel/server/multichain.mjs']
+ 'walwel-api': ['apps/walwel/server/multichain.mjs','apps/walwel/server/wallets.mjs']
 }
 def run(*args):
     return subprocess.run(args,check=True,timeout=120,capture_output=True,text=True)
@@ -48,7 +48,8 @@ def main():
                 for name in names:
                     old=hashlib.sha256((root/name).read_bytes()).hexdigest()
                     new=hashlib.sha256((source/name).read_bytes()).hexdigest()
-                    if old not in (baseline[name],new):
+                    accepted=baseline[name] if isinstance(baseline[name],list) else [baseline[name]]
+                    if old not in (*accepted,new):
                         raise RuntimeError('Runtime source has changed: '+name)
             if args.check_only:
                 print('Source checksums and effective runtime baselines verified.')
@@ -96,6 +97,6 @@ def main():
                     else:drop.write_bytes(data);drop.chmod(0o644)
                 run('systemctl','daemon-reload');run('systemctl','restart',*FILES)
                 raise
-            print('Solana USDT balance catalog and read adapter active. USDT sending remains unavailable.')
+            print('Walwel single-HD creation policy and balance adapters active.')
 if __name__=='__main__':
     main()

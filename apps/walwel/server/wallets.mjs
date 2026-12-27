@@ -22,6 +22,14 @@ function createLegacyWalwelWallets({ db, core, auth, proofCodec, tenantId, netwo
             const pending = await client.query("SELECT id FROM walwel_actions WHERE user_id=$1 AND kind IN ('create_wallet','create_account') AND state IN ('executing','under_review')", [user.id]);
             if (pending.rowCount)
                 throw fail('An account setup request needs review before another can start.', 'SETUP_IN_PROGRESS', 409);
+            if (kind === 'create_wallet') {
+                const existing = await client.query(
+                    "SELECT r.id FROM walwel_roots r WHERE r.user_id=$1 AND r.chain='solana' AND r.network=$2 AND NOT EXISTS (SELECT 1 FROM walwel_accounts a WHERE a.root_id=r.id AND a.kind='hot') LIMIT 1",
+                    [user.id, network]
+                );
+                if (existing.rows.length)
+                    throw fail('This network already has an HD wallet. Add a Child account instead.', 'HD_WALLET_EXISTS', 409);
+            }
             const step = await auth.consumeMfa(client, user, code);
             const id = randomUUID();
             await client.query('INSERT INTO walwel_actions(id,user_id,kind,request,mfa_step,auth_version,state) VALUES($1,$2,$3,$4::jsonb,$5,$6,\'executing\')', [id, user.id, kind, JSON.stringify(request), step, user.auth_version]);

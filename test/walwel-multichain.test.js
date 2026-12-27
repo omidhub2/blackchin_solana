@@ -33,7 +33,7 @@ async function fixture(t){
   if(route==='/assets')return {items:assetRows(n)};
   if(route==='/hd-wallets'&&method==='POST'){const r={id:randomUUID(),owner_id:body.ownerId,tenant_id:'2',network_id:n.id,status:'active',kind:body.kind,next_index:0};roots.push(r);if(ambiguousCreate){ambiguousCreate=false;throw Object.assign(Error(),{code:'CORE_OUTCOME_UNKNOWN'});}return {rootId:r.id,operationId:randomUUID()};}
   if(route==='/hd-wallets')return {items:roots.filter(r=>r.network_id===n.id)};
-  if(route.startsWith('/hd-wallets/')&&route.endsWith('/accounts')){const root=roots.find(r=>r.id===segments[4]&&r.network_id===n.id);assert.ok(root);const index=root.next_index++;const id=randomUUID();accounts.push({network_id:n.id,tenant_id:'2',id,root_id:root.id,account_index:String(index),address:n.family==='ton'?'0:'+(index===0?'1':'2').repeat(64):n.family==='tron'?'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7':'0x'+(index===0?'1':'2').repeat(40),status:'active'});if(ambiguousDerive){ambiguousDerive=false;throw Object.assign(Error(),{code:'CORE_OUTCOME_UNKNOWN'});}return {rootId:root.id,operations:[{operationId:randomUUID(),accountIndex:index}]};}
+  if(route.startsWith('/hd-wallets/')&&route.endsWith('/accounts')){const root=roots.find(r=>r.id===segments[4]&&r.network_id===n.id);assert.ok(root);const index=root.next_index++;const digit=(roots.filter(r=>r.network_id===n.id).indexOf(root)*4+index+1).toString(16);const id=randomUUID();accounts.push({network_id:n.id,tenant_id:'2',id,root_id:root.id,account_index:String(index),address:n.family==='ton'?'0:'+digit.repeat(64):n.family==='tron'?'T'+digit.repeat(33):'0x'+digit.repeat(40),status:'active'});if(ambiguousDerive){ambiguousDerive=false;throw Object.assign(Error(),{code:'CORE_OUTCOME_UNKNOWN'});}return {rootId:root.id,operations:[{operationId:randomUUID(),accountIndex:index}]};}
   if(route==='/accounts')return {items:accounts.filter(a=>a.network_id===n.id&&a.root_id===url.searchParams.get('rootId'))};
   if(route.startsWith('/accounts/')&&route.endsWith('/balance')){const selected=assetRows(n).find(a=>a.id===url.searchParams.get('assetId'));return {networkId:n.id,accountId:segments[4],assetId:selected.id,symbol:selected.symbol,decimals:selected.decimals,amountAtomic:'1000000'};}
   if(route==='/withdrawals/estimate'){const selected=assetRows(n).find(a=>a.id===body.assetId);return {networkId:n.id,assetId:selected.id,symbol:selected.symbol,decimals:selected.decimals,amountAtomic:parseAtomic(body.amount,selected.decimals),maxFeeAtomic:'10000'};}
@@ -110,4 +110,23 @@ test('Solana USDT balances preserve atomic precision, owner access and token vis
  assert.equal((await f.wallets.assets(f.a,'solana-mainnet')).items.find(a=>a.symbol==='USDT').visible,false);
  assert.equal((await f.wallets.assets(f.b,'solana-mainnet')).items.find(a=>a.symbol==='USDT').visible,true);
  await assert.rejects(f.wallets.prepare(f.a,{networkId:'solana-mainnet',accountId:f.solAccount,assetId:token.id,amount:'1'}),{code:'ASSET_NOT_FOUND'});
+});
+
+
+test('One HD wallet per user and network blocks duplicates before MFA and core calls, and permits children',async t=>{
+ const f=await fixture(t);
+ const before=f.calls.length,mfa=f.mfa();
+ await assert.rejects(f.wallets.createRoot(f.a,{networkId:'solana-mainnet',label:'Second Solana',totp:'123456'}),{code:'HD_WALLET_EXISTS'});
+ assert.equal(f.calls.length,before);assert.equal(f.mfa(),mfa);
+ for(const network of walletNetworks.filter(n=>n.family!=='solana')){
+  const first=await f.wallets.createRoot(f.a,{networkId:network.id,label:'First',totp:'123456'});
+  const calls=f.calls.length,codes=f.mfa();
+  await assert.rejects(f.wallets.createRoot(f.a,{networkId:network.id,label:'Second',totp:'123456'}),{code:'HD_WALLET_EXISTS'});
+  assert.equal(f.calls.length,calls);assert.equal(f.mfa(),codes);
+  await assert.rejects(f.wallets.createRoot(f.a,{networkId:network.id,label:'Bypass',kind:'hot',totp:'123456'}),{code:'HD_WALLET_EXISTS'});
+  const child=await f.wallets.createAccount(f.a,first.rootId,{networkId:network.id,totp:'123456'});
+  assert.equal(child.state,'completed');
+  assert.equal((await f.wallets.overview(f.a,network.id)).accounts.length,2);
+  assert.equal((await f.wallets.createRoot(f.b,{networkId:network.id,label:'Other user',totp:'123456'})).state,'completed');
+ }
 });
