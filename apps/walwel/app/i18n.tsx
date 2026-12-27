@@ -4,6 +4,9 @@ import {Languages} from 'lucide-react';
 
 type Locale = 'en' | 'fa';
 const persian: Record<string, string> = {
+  'Hide zero balances':'پنهان کردن موجودی‌های صفر',
+  'No non-zero balances':'موجودی غیرصفر ندارید',
+  'Turn off the filter to show zero balances.':'برای نمایش موجودی‌های صفر، فیلتر را خاموش کنید.',
   'Language':'زبان', 'System':'سیستم', 'Light':'روشن', 'Dark':'تیره', 'Color theme':'تم رنگی',
   'Loading':'در حال بارگذاری', 'Authenticator code':'کد برنامه احراز هویت', 'Opening your wallet…':'در حال باز کردن کیف پول…',
   'A LITTLE SIMPLER. A LOT MORE YOU.':'ساده‌تر، برای شما', 'Your crypto.':'دارایی شما.', 'A clearer':'نگاهی', 'perspective.':'روشن‌تر.',
