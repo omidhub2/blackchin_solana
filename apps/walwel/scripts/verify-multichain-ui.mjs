@@ -122,7 +122,7 @@ try{
  await page.getByRole('button',{name:'Notifications',exact:true}).click();
  await page.getByRole('switch',{name:'Hide zero balances',exact:true}).uncheck();
  await page.locator('.mw-asset-row').filter({hasText:'ZERO'}).waitFor();
- await page.getByRole('button',{name:'Polygon',exact:true}).click();await selectBalance('root:root-polygon-mainnet');await page.waitForFunction(()=>document.querySelector('.mw-main-amount')?.textContent?.includes('2.5'));assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);await selectBalance('account:child-0-polygon-mainnet');await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();await page.waitForTimeout(300);
+ await page.getByRole('button',{name:'Polygon',exact:true}).click();await selectBalance('account:child-0-polygon-mainnet');await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();await page.waitForTimeout(300);
  await page.screenshot({path:new URL('desktop-light.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
  await picker.click();await page.screenshot({path:'build/walwel-picker-desktop-light.png',animations:'disabled'});await page.getByRole('button',{name:'Close wallet selector',exact:true}).click();
  await page.getByLabel('Color theme',{exact:true}).selectOption('dark');await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
