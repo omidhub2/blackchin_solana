@@ -5,8 +5,8 @@ const chains=Object.freeze({'bsc-mainnet':'56','ethereum-mainnet':'1','polygon-m
 const integer=value=>typeof value==='string'&&/^(0|[1-9]\d{0,77})$/.test(value);
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 const reject=()=>{throw fail('WALWEL_TRANSFER_PROOF_REJECTED');};
-// Reading this untrusted ceiling can only tighten policy. The private Authority
-// authenticates the complete proof before any signer capability can be issued.
+// The API reads the user's reviewed fee ceiling before private verification.
+// Only the private Authority can authenticate the proof and issue signing permission.
 export function walwelTransferFeeCeiling(token){
   try {if(typeof token!=='string'||token.length>8192)reject();const body=JSON.parse(Buffer.from(token.split('.')[0],'base64url'));if(!integer(body.feeLimitAtomic)||BigInt(body.feeLimitAtomic)<=0n)reject();return body.feeLimitAtomic;}catch{reject();}
 }

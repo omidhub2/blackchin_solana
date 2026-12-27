@@ -97,14 +97,14 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
       const atomic = await rpc.getBalance(owned.address, selected);
       return { networkId, accountId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals, amountAtomic: atomic, amount: formatAtomic(atomic, selected.decimals) };
     },
-    async estimate(tenantId, input) {
+    async estimate(tenantId, input, requester = null) {
       const owned = await account(tenantId, input.accountId), selected = await asset(input.assetId);
       if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
       const atomic = amount(parseAtomic(input.amount, selected.decimals));
       const { sponsorship, ...estimate } = await estimateTransfer(tenantId, owned, selected, address(input.to), atomic);
       return { networkId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals,
         ...estimate, ...(sponsorship ? { feePayer: sponsorship.payer, feeSponsored: true } : {}),
-        ...(networkPolicy?{usdQuote:await networkPolicy.quote(selected,atomic)}:{}) };
+        ...(networkPolicy&&requester?.purpose!=='walwel'?{usdQuote:await networkPolicy.quote(selected,atomic)}:{}) };
     },
     async submit(tenantId, key, input, requester = null) {
       if (!withdrawalsEnabled) throw fail('WITHDRAWALS_DISABLED', 'This network is in receive-only mode.', 403);
@@ -119,7 +119,8 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         const owned = await account(tenantId, input.accountId, client, true);
         if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
         let policy;
-        if(networkPolicy)policy=await networkPolicy.check(client,tenantId,selected,atomic);
+        if(requester?.purpose==='walwel')policy={max_fee:walwelTransferFeeCeiling(requester.walwelProof)};
+        else if(networkPolicy)policy=await networkPolicy.check(client,tenantId,selected,atomic);
         else {
         // Serialize quota reservations without granting the API policy UPDATE permission.
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [networkId+':quota:'+tenantId+':'+selected.id]);
@@ -137,7 +138,7 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         if (input.expectedFeeSponsored !== undefined && input.expectedFeeSponsored !== Boolean(estimate.sponsorship)) {
           throw fail('WALWEL_FEE_REVIEW_REQUIRED', 'The network fee payer changed. Review the transfer again.', 409);
         }
-        if (BigInt(estimate.maxFeeAtomic) > BigInt(policy.max_fee)) throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
+        if (requester?.purpose!=='walwel' && BigInt(estimate.maxFeeAtomic) > BigInt(policy.max_fee)) throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
         if(requester?.purpose==='walwel') {
           const ceiling=walwelTransferFeeCeiling(requester.walwelProof);
           if(BigInt(estimate.maxFeeAtomic)>BigInt(ceiling))throw fail('WALWEL_FEE_REVIEW_REQUIRED');
@@ -147,11 +148,11 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         const context = { id: withdrawalId, operation: 'sign', networkId, chainId: config.chainId, tenantId, rootId: owned.root_id,
           accountIndex: Number(owned.account_index), from: owned.address, to, asset: selected, amountAtomic: atomic,
           ...(requester?.purpose==='walwel'?{accountId:owned.id,idempotencyKey:key}:{}),
-          ...(networkPolicy?{usdQuote:policy.usdQuote}:{}), ...(estimate.sponsorship ? { sponsorship: estimate.sponsorship } : {}),
+          ...(requester?.purpose==='walwel'?{walwelUserPolicy:true}:networkPolicy?{usdQuote:policy.usdQuote}:{}), ...(estimate.sponsorship ? { sponsorship: estimate.sponsorship } : {}),
           unsigned: estimate.unsigned, unsignedHash: estimate.unsignedHash, maxFeeAtomic: String(policy.max_fee), requester, expiresAt };
         const row = (await client.query(`INSERT INTO evm_withdrawals(network_id,tenant_id,id,idempotency_key,request_hash,account_id,asset_id,destination,amount_atomic,nonce,unsigned_tx,unsigned_hash,max_fee_atomic,expires_at,signing_context)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb) RETURNING *`, [networkId, tenantId, withdrawalId, key, requestHash, owned.id, selected.id, to, atomic, estimate.nonce, estimate.unsigned, estimate.unsignedHash, policy.max_fee, new Date(expiresAt), JSON.stringify(context)])).rows[0];
-        if(networkPolicy)await networkPolicy.record(client,tenantId,withdrawalId,policy.usdQuote);
+        if(networkPolicy&&requester?.purpose!=='walwel')await networkPolicy.record(client,tenantId,withdrawalId,policy.usdQuote);
         await client.query('INSERT INTO evm_nonce_reservations(network_id,tenant_id,account_id,nonce,withdrawal_id) VALUES($1,$2,$3,$4,$5)', [networkId, tenantId, owned.id, estimate.nonce, withdrawalId]);
         await emit(client, networkId, tenantId, 'withdrawal.awaiting_authority', { ...publicWithdrawal(row), context });
         return { ...publicWithdrawal(row), requiresAuthorityApproval: requester?.purpose!=='walwel' };
@@ -245,7 +246,10 @@ export function createEvmWorker({ db, engine, signer, authority, authorize = asy
               const grant = await authority.grant(context);
               if (grant.status === 'rejected') { await transaction(db, c => finishUnsigned(c, row, 'rejected', 'AUTHORITY_REJECTED')); continue; }
               if (grant.status !== 'approved') continue;
-              if(engine.networkPolicy){
+              if(context.walwelUserPolicy===true&&grant.walwelAuthorized===true){
+                const liveAccount=(await client.query("SELECT a.id FROM evm_accounts a JOIN evm_roots r ON r.network_id=a.network_id AND r.tenant_id=a.tenant_id AND r.id=a.root_id WHERE a.network_id=$1 AND a.tenant_id=$2 AND a.id=$3 AND a.status='active' AND r.status='active'",[networkId,row.tenant_id,row.account_id])).rows.length===1;
+                if(!asset.enabled||!liveAccount)continue;
+              }else if(engine.networkPolicy){
                 await client.query('SELECT pg_advisory_lock(hashtext($1)::bigint)',[networkId+':network-usd-quota:'+row.tenant_id]);budgetLocked=true;
                 if(!asset.enabled||!await engine.networkPolicy.authorize(client,row))continue;
               }else{

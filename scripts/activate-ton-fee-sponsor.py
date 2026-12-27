@@ -36,7 +36,7 @@ def main():
             raise RuntimeError('Artifact checksum mismatch')
         verified.seek(0)
         with tempfile.TemporaryDirectory() as temporary,tarfile.open(fileobj=verified,mode='r:gz') as archive:
-            allowed={'BASELINES.json',*TON_FILES,'apps/walwel/server/multichain.mjs'}
+            allowed={'BASELINES.json',*(name for names in FILES.values() for name in names)}
             members=archive.getmembers()
             if len(members)!=len(allowed) or {m.name for m in members}!=allowed or any(not m.isfile() or m.size>2000000 for m in members):
                 raise RuntimeError('Invalid source archive')
@@ -46,15 +46,15 @@ def main():
             roots={}
             for unit,names in FILES.items():
                 root=Path(run('systemctl','show',unit,'-p','WorkingDirectory','--value').stdout.strip()).resolve(strict=True)
-                if root.parent not in [Path('/opt/blackchin-ton/releases'),Path('/opt/blackchin-production/releases'),Path('/opt/walwel/releases')]:
+                if root.parent not in [Path('/opt/blackchin-ton/releases'),Path('/opt/blackchin-production/releases'),Path('/opt/walwel/releases'),Path('/opt/blackchin-evm/releases'),Path('/opt/blackchin-tron/releases')]:
                     raise RuntimeError('Unexpected effective release')
                 roots[unit]=root
                 for name in names:
-                    old=hashlib.sha256((root/name).read_bytes()).hexdigest()
+                    old=hashlib.sha256((root/name).read_bytes()).hexdigest() if (root/name).exists() else None
                     new=hashlib.sha256((source/name).read_bytes()).hexdigest()
                     if old not in [baselines[unit][name],new]:
                         raise RuntimeError('Runtime source changed')
-            print('Source baselines verified for TON and Walwel.',flush=True)
+            print('Source baselines verified for all selected service runtimes.',flush=True)
             if not args.activate:
                 print('Check completed. Add --activate to install.')
                 return
@@ -70,7 +70,7 @@ def main():
                             shutil.copytree(root,app,symlinks=True,copy_function=os.link)
                             for name in names:
                                 destination=app/name
-                                destination.unlink()
+                                destination.unlink(missing_ok=True)
                                 shutil.copyfile(source/name,destination)
                                 destination.chmod(0o644)
                                 run('/usr/bin/node','--check',str(destination))
@@ -92,8 +92,12 @@ def main():
                             str(targets['blackchin-ton-api']/'services/ton/check.mjs'),
                             '--health','/etc/blackchin-ton/ton_mainnet/api.json')
                         run('systemctl','is-active','--quiet',*FILES)
+                        if 'blackchin-api' in FILES:
+                            import urllib.request
+                            with urllib.request.urlopen('http://127.0.0.1:3000/health/ready',timeout=5) as response:
+                                if not json.load(response).get('ready'):raise RuntimeError('Core readiness failed')
                         break
-                    except subprocess.CalledProcessError:
+                    except (subprocess.CalledProcessError,OSError):
                         if attempt==24:raise
                         time.sleep(2)
             except BaseException:
@@ -103,7 +107,7 @@ def main():
                 run('systemctl','daemon-reload')
                 run('systemctl','restart',*FILES)
                 raise
-            print('TON V5 Child-to-Child-0 fee sponsorship active. No payment submitted.')
+            print('Selected runtime update active. No payment submitted.')
 
 if __name__=='__main__':
     try:main()

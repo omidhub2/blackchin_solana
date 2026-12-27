@@ -92,23 +92,23 @@ export function createTonEngine({db,rpc,executionEnabled=false,withdrawalsEnable
         if (rootPending.some(row=>row.signing_context?.feeSponsor)) throw fail('TON_SPONSOR_WITHDRAWAL_IN_PROGRESS');
         const pending=(await client.query("SELECT id FROM ton_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND account_id=$3 AND status NOT IN('confirmed','failed','expired')",[TON.id,tenantId,owned.id])).rows;
         if(pending.length)throw fail('WALLET_WITHDRAWAL_IN_PROGRESS');
-        const budget=await policy.check(client,tenantId,asset,amountAtomic,to,requester);
+        const budget=requester?.purpose==='walwel'?{max_fee:walwelTransferFeeCeiling(requester.walwelProof)}:await policy.check(client,tenantId,asset,amountAtomic,to,requester);
         const prepared=await prepareTransfer({account:owned,asset,to,amountAtomic,comment});
         if (prepared.feeSponsor && rootPending.length) throw fail('TON_SPONSOR_WITHDRAWAL_IN_PROGRESS');
         if (input.expectedFeeSponsored!==undefined && input.expectedFeeSponsored!==Boolean(prepared.feeSponsor)) throw fail('WALWEL_FEE_REVIEW_REQUIRED');
-        if(BigInt(prepared.maxFeeAtomic)>BigInt(budget.max_fee))throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
+        if(requester?.purpose!=='walwel'&&BigInt(prepared.maxFeeAtomic)>BigInt(budget.max_fee))throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
         // Only protocol fields from the trusted adapter enter the signed context.
         // User input cannot supply seqno, source state, Jetton identity or expiry.
         const {seqno,sourceState,recipientState,jettonWallet,jettonWalletVerified,attachedNativeAtomic,queryId}=prepared;
         const ceiling=requester?.purpose==='walwel'?walwelTransferFeeCeiling(requester.walwelProof):String(budget.max_fee);
         if(BigInt(prepared.maxFeeAtomic)>BigInt(ceiling))throw fail('WALWEL_FEE_REVIEW_REQUIRED');
         const maxFee=BigInt(ceiling)<BigInt(budget.max_fee)?ceiling:String(budget.max_fee);
-        const context={networkId:TON.id,chainId:TON.chainId,id:randomUUID(),operation:'sign',tenantId,rootId:owned.root_id,accountId:owned.id,accountIndex:Number(owned.account_index),idempotencyKey:key,from:owned.address,to,asset,amountAtomic,comment,maxFeeAtomic:maxFee,seqno,sourceState,recipientState,validUntil:Math.floor(now()/1000)+900,expiresAt:now()+900000,requester,usdQuote:budget.usdQuote};
+        const context={networkId:TON.id,chainId:TON.chainId,id:randomUUID(),operation:'sign',tenantId,rootId:owned.root_id,accountId:owned.id,accountIndex:Number(owned.account_index),idempotencyKey:key,from:owned.address,to,asset,amountAtomic,comment,maxFeeAtomic:maxFee,seqno,sourceState,recipientState,validUntil:Math.floor(now()/1000)+900,expiresAt:now()+900000,requester,...(requester?.purpose==='walwel'?{walwelUserPolicy:true}:{usdQuote:budget.usdQuote})};
         if(asset.kind==='jetton')Object.assign(context,{jettonWallet,jettonWalletVerified,attachedNativeAtomic,queryId});
         if(prepared.feeSponsor)context.feeSponsor=prepared.feeSponsor;
         const row=(await client.query(`INSERT INTO ton_withdrawals(network_id,tenant_id,id,account_id,idempotency_key,request_hash,asset_id,destination,amount_atomic,max_fee_atomic,status,signing_context)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'awaiting_authority',$11::jsonb) RETURNING *`,[TON.id,tenantId,context.id,owned.id,key,requestHash,asset.id,to,amountAtomic,maxFee,JSON.stringify(context)])).rows[0];
-        await policy.record(client,tenantId,context.id,budget.usdQuote);
+        if(requester?.purpose!=='walwel')await policy.record(client,tenantId,context.id,budget.usdQuote);
         await emit(client,tenantId,'withdrawal.awaiting_authority',{...publicWithdrawal(row)});
         return {...publicWithdrawal(row),requiresAuthorityApproval:requester?.purpose!=='walwel'};
       });

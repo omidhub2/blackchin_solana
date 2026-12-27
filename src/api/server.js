@@ -93,6 +93,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
     if (/^\/api\/v1\/internal\/evm\/[a-z-]+\/authorize$/.test(request.url)) return; // Separate network-bound HMAC authentication.
     // This exact POST authenticates its own network/audience/body-bound proof.
     if (request.method === 'POST' && request.url === '/api/v1/internal/ton/ton-mainnet/authorize') return;
+    if (request.method === 'POST' && request.url === '/api/v1/internal/tron/tron-mainnet/authorize') return;
     return requireApiKey(request, reply);
   });
 

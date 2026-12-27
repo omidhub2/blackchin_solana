@@ -29,7 +29,7 @@ export function createEvmApi({ db, networkId, key, engine, webhooks }) {
         case 'createRoot': return engine.createRoot(tenantId,input,actor);
         case 'derive': return engine.derive(tenantId,input.rootId,input.count,actor);
         case 'balance': return engine.balance(tenantId,input.accountId,input.assetId);
-        case 'estimate': return engine.estimate(tenantId,input);
+        case 'estimate': return engine.estimate(tenantId,input,actor);
         case 'submit': return engine.submit(tenantId,input.idempotencyKey,input,actor);
         case 'withdrawal': return engine.withdrawal(tenantId,input.idempotencyKey);
         case 'list': return engine.list(tenantId,input.resource);

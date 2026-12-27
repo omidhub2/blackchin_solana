@@ -87,12 +87,12 @@ export function createTronEngine({ db, networkId, rpc, executionEnabled = false,
       const atomic=info.amountAtomic;
       return { networkId, accountId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals, amountAtomic: atomic, amount: formatAtomic(atomic, selected.decimals),...(typeof info.activated==='boolean'?{activated:info.activated}:{}) };
     },
-    async estimate(tenantId, input) {
+    async estimate(tenantId, input, requester = null) {
       const owned = await account(tenantId, input.accountId), selected = await asset(input.assetId);
       if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
       const atomic = amount(parseAtomic(input.amount, selected.decimals));
       return { networkId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals,
-        ...await rpc.estimate({ from: owned.address, to: address(input.to), asset: selected, amountAtomic: atomic }), ...(networkPolicy?{usdQuote:await networkPolicy.quote(selected,atomic)}:{}) };
+        ...await rpc.estimate({ from: owned.address, to: address(input.to), asset: selected, amountAtomic: atomic }), ...(networkPolicy&&requester?.purpose!=='walwel'?{usdQuote:await networkPolicy.quote(selected,atomic)}:{}) };
     },
     async submit(tenantId, key, input, requester = null) {
       if (!withdrawalsEnabled) throw fail('WITHDRAWALS_DISABLED', 'This network is in receive-only mode.', 403);
@@ -107,7 +107,8 @@ export function createTronEngine({ db, networkId, rpc, executionEnabled = false,
         const owned = await account(tenantId, input.accountId, client, true);
         if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
         let policy;
-        if(networkPolicy)policy=await networkPolicy.check(client,tenantId,selected,atomic);
+        if(requester?.purpose==='walwel')policy={max_fee:walwelTransferFeeCeiling(requester.walwelProof)};
+        else if(networkPolicy)policy=await networkPolicy.check(client,tenantId,selected,atomic);
         else {
         // Serialize quota reservations without granting the API policy UPDATE permission.
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [networkId+':quota:'+tenantId+':'+selected.id]);
@@ -122,7 +123,7 @@ export function createTronEngine({ db, networkId, rpc, executionEnabled = false,
         const pending = (await client.query("SELECT id FROM tron_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND account_id=$3 AND status IN('awaiting_authority','signing','signed','broadcast','under_review')", [networkId, tenantId, owned.id])).rows;
         if (pending.length) throw fail('WALLET_WITHDRAWAL_IN_PROGRESS');
         const estimate = await rpc.estimate({ from: owned.address, to, asset: selected, amountAtomic: atomic });
-        if (BigInt(estimate.maxFeeAtomic) > BigInt(policy.max_fee)) throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
+        if (requester?.purpose!=='walwel' && BigInt(estimate.maxFeeAtomic) > BigInt(policy.max_fee)) throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
         if(requester?.purpose==='walwel') {
           const ceiling=walwelTransferFeeCeiling(requester.walwelProof);
           if(BigInt(estimate.maxFeeAtomic)>BigInt(ceiling))throw fail('WALWEL_FEE_REVIEW_REQUIRED');
@@ -132,10 +133,10 @@ export function createTronEngine({ db, networkId, rpc, executionEnabled = false,
         const context = { id: withdrawalId, operation: 'sign', networkId, chainId: config.chainId, tenantId, rootId: owned.root_id,
           accountIndex: Number(owned.account_index), from: owned.address, to, asset: selected, amountAtomic: atomic,
           ...(requester?.purpose==='walwel'?{accountId:owned.id,idempotencyKey:key}:{}),
-          ...(networkPolicy?{usdQuote:policy.usdQuote}:{}), genesisBlockId:config.genesisBlockId,txId:estimate.unsignedHash,transactionExpiresAt:estimate.transactionExpiresAt,energyFeeLimitSun:estimate.energyFeeLimitSun,maxFeeSun:String(policy.max_fee), unsigned: estimate.unsigned, unsignedHash: estimate.unsignedHash, maxFeeAtomic: String(policy.max_fee), requester, expiresAt };
+          ...(requester?.purpose==='walwel'?{walwelUserPolicy:true}:networkPolicy?{usdQuote:policy.usdQuote}:{}), genesisBlockId:config.genesisBlockId,txId:estimate.unsignedHash,transactionExpiresAt:estimate.transactionExpiresAt,energyFeeLimitSun:estimate.energyFeeLimitSun,maxFeeSun:String(policy.max_fee), unsigned: estimate.unsigned, unsignedHash: estimate.unsignedHash, maxFeeAtomic: String(policy.max_fee), requester, expiresAt };
         const row = (await client.query(`INSERT INTO tron_withdrawals(network_id,tenant_id,id,idempotency_key,request_hash,account_id,asset_id,destination,amount_atomic,nonce,unsigned_tx,unsigned_hash,max_fee_atomic,expires_at,signing_context)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb) RETURNING *`, [networkId, tenantId, withdrawalId, key, requestHash, owned.id, selected.id, to, atomic, estimate.nonce, estimate.unsigned, estimate.unsignedHash, policy.max_fee, new Date(expiresAt), JSON.stringify(context)])).rows[0];
-        if(networkPolicy)await networkPolicy.record(client,tenantId,withdrawalId,policy.usdQuote);
+        if(networkPolicy&&requester?.purpose!=='walwel')await networkPolicy.record(client,tenantId,withdrawalId,policy.usdQuote);
         await client.query('INSERT INTO tron_nonce_reservations(network_id,tenant_id,account_id,nonce,withdrawal_id) VALUES($1,$2,$3,$4,$5)', [networkId, tenantId, owned.id, estimate.nonce, withdrawalId]);
         await emit(client, networkId, tenantId, 'withdrawal.awaiting_authority', { ...publicWithdrawal(row), context });
         return { ...publicWithdrawal(row), requiresAuthorityApproval: requester?.purpose!=='walwel' };
@@ -235,7 +236,11 @@ export function createTronWorker({ db, engine, signer, authority, authorize = as
               if(grant.status==='rejected'){await transaction(db,c=>finishUnsigned(c,live,'rejected','AUTHORITY_REJECTED'));continue;}
               if(grant.status!=='approved')continue;
               await client.query('SELECT pg_advisory_lock(hashtext($1)::bigint)',[networkId+':network-usd-quota:'+live.tenant_id]);budgetLocked=true;
-              if(!engine.networkPolicy||!await engine.networkPolicy.authorize(client,live))continue;
+              if(!(context.walwelUserPolicy===true&&grant.walwelAuthorized===true)&&(!engine.networkPolicy||!await engine.networkPolicy.authorize(client,live)))continue;
+              if(context.walwelUserPolicy===true&&grant.walwelAuthorized===true){
+                const active=(await client.query("SELECT a.id FROM tron_accounts a JOIN tron_roots r ON r.network_id=a.network_id AND r.tenant_id=a.tenant_id AND r.id=a.root_id JOIN tron_assets s ON s.network_id=a.network_id AND s.id=$4 WHERE a.network_id=$1 AND a.tenant_id=$2 AND a.id=$3 AND a.status='active' AND r.status='active' AND s.enabled=true",[networkId,live.tenant_id,live.account_id,live.asset_id])).rows;
+                if(active.length!==1)continue;
+              }
               if(!await authorize(context))throw fail('REQUESTER_AUTHORIZATION_REVOKED');
               try{await rpc.preflight(context);}catch(error){
                 if(!['INSUFFICIENT_BALANCE','NETWORK_FEE_LIMIT_EXCEEDED','TOKEN_IDENTITY_CHANGED','TRON_TRANSACTION_EXPIRED'].includes(error.code))throw error;
