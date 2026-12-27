@@ -17,8 +17,45 @@ FILES = {unit: TON_FILES for unit in ['blackchin-ton-api','blackchin-ton-worker'
           'blackchin-ton-signer','blackchin-dashboard-authority-review']}
 FILES['walwel-api'] = ['apps/walwel/server/multichain.mjs']
 
+RELEASE_PARENTS = tuple(Path('/opt') / product / 'releases' for product in
+    ['blackchin-ton', 'blackchin-production', 'walwel', 'blackchin-evm', 'blackchin-tron'])
+
+def copy_overlay_file(app, name, source, allowed_roots=RELEASE_PARENTS):
+    """Break parent directory symlinks and file hardlinks before replacing a file."""
+    relative = Path(name)
+    if relative.is_absolute() or '..' in relative.parts or not relative.parts:
+        raise RuntimeError('Invalid overlay path')
+    directory = app
+    for part in relative.parts[:-1]:
+        directory = directory / part
+        if directory.is_symlink():
+            original = directory.resolve(strict=True)
+            if not original.is_dir() or not any(original.is_relative_to(base.resolve()) for base in allowed_roots):
+                raise RuntimeError('Overlay directory link leaves release storage')
+            with tempfile.TemporaryDirectory(prefix='.materialize-', dir=directory.parent) as stage:
+                replacement = Path(stage) / 'directory'
+                shutil.copytree(original, replacement, symlinks=True, copy_function=os.link)
+                directory.unlink()
+                replacement.rename(directory)
+        else:
+            directory.mkdir(exist_ok=True)
+    destination = app / relative
+    destination.unlink(missing_ok=True)
+    shutil.copyfile(source, destination)
+    destination.chmod(0o644)
+    return destination
+
+
 def run(*args):
     return subprocess.run(args,check=True,text=True,capture_output=True,timeout=120,cwd='/')
+
+def review_listeners():
+    pid=run('systemctl','show','blackchin-dashboard-authority-review','-p','MainPID','--value').stdout.strip()
+    if not pid.isdecimal() or pid=='0':
+        return set()
+    sockets=run('ss','-lntpH').stdout.splitlines()
+    return {line.split()[3] for line in sockets if len(line.split())>=4 and 'pid='+pid+',' in line}
+
 
 def main():
     parser=argparse.ArgumentParser()
@@ -46,7 +83,7 @@ def main():
             roots={}
             for unit,names in FILES.items():
                 root=Path(run('systemctl','show',unit,'-p','WorkingDirectory','--value').stdout.strip()).resolve(strict=True)
-                if root.parent not in [Path('/opt/blackchin-ton/releases'),Path('/opt/blackchin-production/releases'),Path('/opt/walwel/releases'),Path('/opt/blackchin-evm/releases'),Path('/opt/blackchin-tron/releases')]:
+                if root.parent not in RELEASE_PARENTS:
                     raise RuntimeError('Unexpected effective release')
                 roots[unit]=root
                 for name in names:
@@ -60,6 +97,10 @@ def main():
                 return
             drops={}
             targets={}
+            review_unit='blackchin-dashboard-authority-review'
+            required_listeners=review_listeners() if review_unit in FILES else set()
+            if review_unit in FILES and 'services/ton/execution.mjs' in FILES[review_unit]:
+                required_listeners.add('127.0.0.1:3503')
             try:
                 for unit,names in FILES.items():
                     root=roots[unit]
@@ -69,15 +110,19 @@ def main():
                             app=Path(stage)/'release'
                             shutil.copytree(root,app,symlinks=True,copy_function=os.link)
                             for name in names:
-                                destination=app/name
-                                destination.parent.mkdir(parents=True,exist_ok=True)
-                                destination.unlink(missing_ok=True)
-                                shutil.copyfile(source/name,destination)
-                                destination.chmod(0o644)
+                                destination=copy_overlay_file(app,name,source/name)
                                 run('/usr/bin/node','--check',str(destination))
                             app.rename(target)
                     elif target!=root:
                         raise RuntimeError('Existing staged runtime requires inspection')
+                    if unit == 'blackchin-dashboard-authority-review' and 'services/ton/execution.mjs' in names:
+                        # Syntax checks cannot detect a missing relative import through a directory symlink.
+                        service_user=run('systemctl','show',unit,'-p','User','--value').stdout.strip()
+                        if service_user != 'blackchin-authority-review':
+                            raise RuntimeError('Unexpected review service identity')
+                        run('/usr/sbin/runuser','-u',service_user,'--','/usr/bin/node',
+                            '--input-type=module','-e','await import(process.argv[1]);',
+                            (target/'services/ton/review.mjs').as_uri())
                     targets[unit]=target
                     drop=Path('/etc/systemd/system')/(unit+'.service.d/zzzzzzzzzzzzzz-ton-sponsor.conf')
                     if drop.is_symlink():raise RuntimeError('Unexpected symlink')
@@ -90,15 +135,17 @@ def main():
                 for attempt in range(25):
                     try:
                         run('/usr/sbin/runuser','-u','ton_mainnet_api','--','/usr/bin/node',
-                            str(targets['blackchin-ton-api']/'services/ton/check.mjs'),
+                            str(Path(run('systemctl','show','blackchin-ton-api','-p','WorkingDirectory','--value').stdout.strip())/'services/ton/check.mjs'),
                             '--health','/etc/blackchin-ton/ton_mainnet/api.json')
                         run('systemctl','is-active','--quiet',*FILES)
+                        if required_listeners and not required_listeners.issubset(review_listeners()):
+                            raise RuntimeError('Private network review listeners are not all ready')
                         if 'blackchin-api' in FILES:
                             import urllib.request
                             with urllib.request.urlopen('http://127.0.0.1:3000/health/ready',timeout=5) as response:
                                 if not json.load(response).get('ready'):raise RuntimeError('Core readiness failed')
                         break
-                    except (subprocess.CalledProcessError,OSError):
+                    except (subprocess.CalledProcessError,OSError,RuntimeError):
                         if attempt==24:raise
                         time.sleep(2)
             except BaseException:
