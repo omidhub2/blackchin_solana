@@ -16,6 +16,7 @@ try{
   const address=n.family==='solana'?'E65AeeGhoAuyPnSD1Sz5tjWT89XKTm48EH7LRbo1kSv6':n.family==='tron'?'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7':'0x60e03bb594f081bb827b5704d99a6575ecc35430';
   const accountId='child-0-'+n.id;const nativeAtomic=(125n*10n**BigInt(n.decimals-2)).toString();
   const tokens=[{id:n.id+':native',symbol:n.symbol,name:n.name,kind:'native',decimals:n.decimals,contract:null,visible:true,transferSupported:true,amount:'1.25',amountAtomic:nativeAtomic},...(n.family==='solana'?[]:[{id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:n.family==='tron'?'trc20':'erc20',decimals:6,contract:n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'b'.repeat(40),visible:true,transferSupported:true,amount:'25.5',amountAtomic:'25500000'},{id:n.id+':usdc',symbol:'USDC',name:'USD Coin',kind:'erc20',decimals:6,contract:'0x'+'c'.repeat(40),visible:preferences.get(n.id+':usdc')??false,transferSupported:true,amount:'0',amountAtomic:'0'}])];
+  if(path==='/auth/session')await new Promise(r=>setTimeout(r,1400));
   if(path==='/auth/session')result={user:signedIn?{id:'fixture-user',name:'Omid',email:'fixture@example.com',status:'active',mfaEnabled:true}:null,csrf:'fixture-only',signupEnabled:true};
   else if(path==='/networks')result={currentNetworkId:'solana-mainnet',items:walletNetworks.map(r=>({...r,runtimeAvailable:true,withdrawalsEnabled:true}))};
   else if(path==='/wallets')result={networkId:n.id,executionEnabled:true,roots:[{id:rootId,label:'Everyday wallet',state:'active'},{id:'savings-'+n.id,label:'Savings',state:'active'}],accounts:[0,1].map(index=>({id:'child-'+index+'-'+n.id,rootId,label:'Everyday wallet',networkId:n.id,network:n.family==='solana'?'mainnet-beta':n.id,chain:n.family,address,index,kind:'hd_child',balanceAtomic:nativeAtomic,error:null}))};
@@ -32,9 +33,23 @@ try{
   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(result)});
  });
  await page.emulateMedia({colorScheme:'light'});
- const response=await page.goto(origin);await page.getByRole('heading',{name:'Welcome back.'}).waitFor();
+ const response=await page.goto(origin);await page.locator('.wallet-splash').waitFor();await page.screenshot({path:'build/walwel-splash.png'});await page.getByRole('heading',{name:'Welcome back.'}).waitFor();
  assert.match(response.headers()['content-security-policy'],/nonce-/);assert.doesNotMatch(response.headers()['content-security-policy'],/script-src[^;]*unsafe-inline/);
  signedIn=true;await page.reload();await page.getByRole('heading',{name:'Welcome back, Omid.'}).waitFor();
+
+
+ await page.getByLabel('Language',{exact:true}).selectOption('fa');
+ await page.waitForFunction(()=>document.documentElement.dir==='rtl');
+ assert.match(await page.locator('h1').innerText(),/[\u0600-\u06ff]/);
+ assert.match(await page.locator('.sidebar nav').innerText(),/[\u0600-\u06ff]/);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.screenshot({path:'build/walwel-persian-desktop.png',fullPage:true});
+ await page.setViewportSize({width:390,height:844});
+ await page.screenshot({path:'build/walwel-persian-mobile.png',fullPage:true});
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.locator('.language-picker select').selectOption('en');
+ await page.waitForFunction(()=>document.documentElement.dir==='ltr');
+ await page.setViewportSize({width:1440,height:1100});
  await page.getByRole('button',{name:'Manage tokens',exact:true}).waitFor();
  for(const n of walletNetworks){await page.getByRole('button',{name:n.name,exact:true}).click();await page.locator('.mw-network-switch').filter({hasText:n.name}).waitFor();await page.locator('.mw-asset-row').filter({hasText:n.symbol}).first().waitFor();await page.getByRole('button',{name:'My wallets',exact:true}).first().click();assert.match(await page.locator('.mw-wallet-group').first().innerText(),/Child 0[\s\S]*Child 1/);await page.getByRole('button',{name:'Overview',exact:true}).first().click();}
  await page.getByRole('button',{name:'Polygon',exact:true}).click();await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('all');await page.waitForFunction(()=>document.querySelector('.mw-main-amount')?.textContent?.includes('2.5'));assert.equal(await page.getByRole('button',{name:'Send',exact:true}).isDisabled(),true);await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-0-polygon-mainnet');await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();await page.waitForTimeout(300);

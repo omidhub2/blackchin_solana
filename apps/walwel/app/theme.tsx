@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
+import {LanguagePicker, useI18n} from './i18n';
 
 type Theme = 'system' | 'light' | 'dark';
 const storageKey = 'walwel:theme';
@@ -49,14 +50,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
 export function ThemePicker({ floating = false }: { floating?: boolean }) {
     const { theme, setTheme } = useContext(ThemeContext);
+    const {t} = useI18n();
     const Icon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
-    return <label className={'theme-picker' + (floating ? ' theme-picker-floating' : '')}>
+    return <div className={'appearance-controls' + (floating ? ' appearance-controls-floating' : '')}><label className="theme-picker">
         <Icon size={17} aria-hidden="true" />
-        <span className="sr-only">Color theme</span>
-        <select aria-label="Color theme" value={theme} onChange={event => setTheme(validTheme(event.target.value))}>
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
+        <span className="sr-only">{t('Color theme')}</span>
+        <select aria-label={t('Color theme')} value={theme} onChange={event => setTheme(validTheme(event.target.value))}>
+            <option value="system">{t('System')}</option>
+            <option value="light">{t('Light')}</option>
+            <option value="dark">{t('Dark')}</option>
         </select>
-    </label>;
+    </label><LanguagePicker/></div>;
 }

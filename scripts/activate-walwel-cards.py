@@ -57,7 +57,7 @@ def main():
             members = archive.getmembers()
             for member in members:
                 path = PurePosixPath(member.name)
-                if (path.parts[:1] != ('.next',) and path.parts[:2] != ('public', 'networks')) or '..' in path.parts or not (member.isfile() or member.isdir()):
+                if (path.parts[:1] != ('.next',) and path.parts[:2] != ('public', 'networks') and path.as_posix() != 'public/theme-init.js') or '..' in path.parts or not (member.isfile() or member.isdir()):
                     raise RuntimeError('Unexpected artifact member.')
             if '.next/BUILD_ID' not in {member.name for member in members}:
                 raise RuntimeError('Missing Next.js build.')
