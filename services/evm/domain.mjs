@@ -31,9 +31,17 @@ export function transferCall(asset, to, atomic) {
 export function assertSignedIntent(raw, context) {
   const tx = Transaction.from(raw);
   const expected = transferCall(context.asset, context.to, context.amountAtomic);
+  const sponsorship = context.sponsorship;
+  const validGasPrice = sponsorship
+    ? context.networkId === 'bsc-mainnet' && context.chainId === '56' &&
+      context.accountIndex > 0 && context.asset.kind === 'erc20' &&
+      sponsorship.provider === 'megafuel' && sponsorship.payer === address(context.to) &&
+      /^[0-9a-f]{64}$/.test(sponsorship.policyBinding ?? '') &&
+      tx.type === 0 && tx.gasPrice === 0n
+    : (tx.gasPrice ?? tx.maxFeePerGas ?? 0n) > 0n;
   if (tx.chainId.toString() !== context.chainId || address(tx.to) !== expected.to || tx.value.toString() !== expected.value ||
       tx.data.toLowerCase() !== expected.data.toLowerCase() || tx.unsignedHash !== context.unsignedHash ||
-      ![0, 2].includes(tx.type) || tx.gasLimit <= 0n || (tx.gasPrice ?? tx.maxFeePerGas ?? 0n) <= 0n ||
+      ![0, 2].includes(tx.type) || tx.gasLimit <= 0n || !validGasPrice ||
       tx.gasLimit * (tx.gasPrice ?? tx.maxFeePerGas) > BigInt(context.maxFeeAtomic) ||
       tx.accessList?.length || tx.authorizationList?.length || tx.blobs?.length) throw fail('SIGNING_INTENT_MISMATCH');
   if (tx.isSigned() && address(tx.from) !== address(context.from)) throw fail('SIGNER_ADDRESS_MISMATCH');

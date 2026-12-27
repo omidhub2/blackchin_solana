@@ -65,6 +65,7 @@ const persian: Record<string, string> = {
   'A new Child gets its own address under this HD wallet.':'حساب فرزند جدید، آدرس مستقلی زیر این کیف پول HD دارد.', 'Wallet name':'نام کیف پول', 'Wallet type':'نوع کیف پول',
   'HD wallet · multiple Child accounts':'کیف پول HD · چند حساب فرزند', 'Hot wallet · one dedicated account':'کیف پول گرم · یک حساب اختصاصی', 'Use a fresh code if you just signed in.':'اگر تازه وارد شده‌اید، از کد جدید استفاده کنید.',
   'From Child account':'حساب فرزند مبدأ', 'Asset':'دارایی', 'Recipient address':'آدرس گیرنده', 'Amount':'مبلغ', 'Available:':'موجودی قابل استفاده', '. Network fees are paid in':'کارمزد شبکه پرداخت می‌شود با',
+  'Fee paid by Child 0':'پرداخت کارمزد از Child 0',
   'from this same Child account.':'از همین حساب فرزند.', 'Review transfer':'بررسی انتقال', 'Network':'شبکه', 'From':'مبدأ', 'Recipient':'گیرنده', 'Estimated network fee':'کارمزد تخمینی شبکه',
   "Review the full recipient address and network. Final network fees may change. Approval follows this network's transfer policy.":'آدرس کامل گیرنده و شبکه را بررسی کنید. کارمزد نهایی ممکن است تغییر کند. تأیید طبق سیاست انتقال شبکه انجام می‌شود.',
   'Confirm transfer':'تأیید انتقال', 'This request did not complete.':'این درخواست تکمیل نشد.', 'Authorizing your transfer.':'در حال تأیید انتقال شما.', 'Setting up your wallet…':'در حال راه‌اندازی کیف پول…',

@@ -1,11 +1,14 @@
 import { ERC20, Transaction, address, amount, fail, network, transferCall } from './domain.mjs';
 import { keccak256, decodeBytes32String } from 'ethers';
 import {createReadRpcPolicy} from './rpc-read-policy.mjs';
+import {createBscPaymaster} from './bsc-paymaster.mjs';
 
 function integer(value) { if (typeof value !== 'string' || !/^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(value)) throw fail('INVALID_RPC_INTEGER'); return BigInt(value); }
 const hex = value => '0x' + BigInt(value).toString(16);
-export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000, minRequestIntervalMs = 0, readRetryLimit=0, scannerLogRangeEnabled=false }) {
+export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash, fetchImpl = fetch, confirmations = 20, maxGasLimit = 500000n, timeoutMs = 10000, minRequestIntervalMs = 0, readRetryLimit=0, scannerLogRangeEnabled=false, bscFeeSponsorship }) {
   const config = network(networkId), endpoint = new URL(url);
+  if (bscFeeSponsorship && networkId !== 'bsc-mainnet') throw Error('MegaFuel requires BSC Mainnet');
+  const paymaster = bscFeeSponsorship && createBscPaymaster(bscFeeSponsorship, fetchImpl);
   const logsEndpoint = tokenLogsUrl ? new URL(tokenLogsUrl) : null;
   if (logsEndpoint && (logsEndpoint.protocol !== 'https:' || logsEndpoint.username || logsEndpoint.password || logsEndpoint.hash)) throw Error('Verified HTTPS token log RPC required');
   if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.hash || !/^0x[0-9a-f]{64}$/i.test(expectedGenesisHash) ||
@@ -110,18 +113,17 @@ export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash
     }
     return depth;
   }
-  async function estimate({ from, to, asset, amountAtomic, nonce }) {
+  async function estimate({ from, to, asset, amountAtomic, nonce, sponsorEligible = false }) {
     await verifyNetworkIdentity();
     if (asset.kind === 'erc20') {
       const verified = await verifyToken(asset.contract_address,asset.decimals);
       if (verified.codeHash !== asset.code_hash) throw fail('TOKEN_IDENTITY_CHANGED');
     }
     const transfer = transferCall(asset, to, amountAtomic);
-    const gas = integer(await call('eth_estimateGas', [{ from: address(from), to: transfer.to, value: hex(transfer.value), data: transfer.data }]));
+    const request = { from: address(from), to: transfer.to, value: hex(transfer.value), data: transfer.data };
+    const gas = integer(await call('eth_estimateGas', [request]));
     const gasLimit = (gas * 120n + 99n) / 100n;
     if (gasLimit > BigInt(maxGasLimit)) throw fail('GAS_LIMIT_EXCEEDED');
-    const nextNonce = nonce === undefined ? integer(await call('eth_getTransactionCount', [address(from), 'pending'])) : BigInt(nonce);
-    if (nextNonce > BigInt(Number.MAX_SAFE_INTEGER)) throw fail('NONCE_OUT_OF_RANGE');
     const fee = {};
     if (config.feeMode === 'eip1559') {
       const block = await call('eth_getBlockByNumber', ['latest', false]);
@@ -132,17 +134,36 @@ export function createEvmRpc({ networkId, url, tokenLogsUrl, expectedGenesisHash
     } else { fee.gasPrice = integer(await call('eth_gasPrice')); fee.type = 0; }
     const maxFeeAtomic = gasLimit * (fee.gasPrice ?? fee.maxFeePerGas);
     amount(maxFeeAtomic.toString());
-    const tx = Transaction.from({ ...transfer, value: BigInt(transfer.value), chainId: BigInt(config.chainId), nonce: Number(nextNonce), gasLimit, ...fee });
     const native = { kind: 'native' };
     const [available, nativeAvailable] = await Promise.all([getBalance(from, asset), getBalance(from, native)]);
-    if (BigInt(available) < BigInt(amountAtomic) || BigInt(nativeAvailable) < maxFeeAtomic + (asset.kind === 'native' ? BigInt(amountAtomic) : 0n)) throw fail('INSUFFICIENT_BALANCE', 'Insufficient asset balance or native currency for gas');
-    return { unsigned: tx.unsignedSerialized, unsignedHash: tx.unsignedHash, nonce: tx.nonce, gasLimit: gasLimit.toString(), maxFeeAtomic: maxFeeAtomic.toString(), amountAtomic, availableAtomic: available, nativeAvailableAtomic: nativeAvailable };
+    const shortOfGas = BigInt(nativeAvailable) < maxFeeAtomic + (asset.kind === 'native' ? BigInt(amountAtomic) : 0n);
+    const sponsored = shortOfGas && sponsorEligible && paymaster && asset.kind === 'erc20' && address(to) === paymaster.sponsorship.payer;
+    if (BigInt(available) < BigInt(amountAtomic) || shortOfGas && !sponsored) throw fail('INSUFFICIENT_BALANCE', 'Insufficient asset balance or native currency for gas');
+    let nextNonce;
+    if (sponsored) {
+      nextNonce = integer(await paymaster.nonce({ ...request, gas: hex(gasLimit) }));
+      fee.gasPrice = 0n;
+    } else {
+      nextNonce = nonce === undefined ? integer(await call('eth_getTransactionCount', [address(from), 'pending'])) : BigInt(nonce);
+    }
+    if (nextNonce > BigInt(Number.MAX_SAFE_INTEGER)) throw fail('NONCE_OUT_OF_RANGE');
+    const tx = Transaction.from({ ...transfer, value: BigInt(transfer.value), chainId: BigInt(config.chainId), nonce: Number(nextNonce), gasLimit, ...fee });
+    return { unsigned: tx.unsignedSerialized, unsignedHash: tx.unsignedHash, nonce: tx.nonce, gasLimit: gasLimit.toString(), maxFeeAtomic: maxFeeAtomic.toString(), amountAtomic, availableAtomic: available, nativeAvailableAtomic: nativeAvailable,
+      ...(sponsored ? { sponsorship: paymaster.sponsorship } : {}) };
   }
-  return Object.freeze({ networkId, family: 'evm', chainId: config.chainId, call, verifyNetworkIdentity, getBalance, verifyToken, inspectToken, probeTokenLogs, estimate,...(scannerLogRangeEnabled?{scanTransferLogsRange}:{}),
+  return Object.freeze({ networkId, family: 'evm', chainId: config.chainId, call, verifyNetworkIdentity, getBalance, verifyToken, inspectToken, probeTokenLogs, estimate, sponsorAddress: paymaster?.sponsorship.payer,...(scannerLogRangeEnabled?{scanTransferLogsRange}:{}),
     async head() { return integer(await call('eth_blockNumber')); },
     finalizedHeight,
     async receipt(hash) { return call('eth_getTransactionReceipt', [hash]); },
-    async broadcast(raw) { await verifyNetworkIdentity(); const tx = Transaction.from(raw); if (!tx.isSigned() || tx.chainId.toString() !== config.chainId) throw fail('INVALID_SIGNED_TRANSACTION');
-      const hash = await call('eth_sendRawTransaction', [raw]); if (hash?.toLowerCase() !== tx.hash.toLowerCase()) throw fail('BROADCAST_HASH_MISMATCH'); return hash; }
+    async broadcast(raw, sponsorship) {
+      await verifyNetworkIdentity();
+      const tx = Transaction.from(raw);
+      if (!tx.isSigned() || tx.chainId.toString() !== config.chainId) throw fail('INVALID_SIGNED_TRANSACTION');
+      if (sponsorship && (!paymaster || tx.type !== 0 || tx.gasPrice !== 0n)) throw fail('BSC_PAYMASTER_POLICY_MISMATCH');
+      if (!sponsorship && tx.type === 0 && tx.gasPrice === 0n) throw fail('BSC_PAYMASTER_POLICY_MISMATCH');
+      const hash = sponsorship ? await paymaster.broadcast(raw, sponsorship) : await call('eth_sendRawTransaction', [raw]);
+      if (typeof hash !== 'string' || hash.toLowerCase() !== tx.hash.toLowerCase()) throw fail('BROADCAST_HASH_MISMATCH');
+      return hash;
+    }
   });
 }

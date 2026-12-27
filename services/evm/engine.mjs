@@ -25,6 +25,20 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
     if (!row) throw fail('ACCOUNT_NOT_FOUND', 'Account not found', 404);
     return row;
   }
+  async function sponsorEligible(tenantId, owned, selected, to, executor = db) {
+    if (networkId !== 'bsc-mainnet' || rpc.sponsorAddress !== to || selected.kind !== 'erc20' ||
+        Number(owned.account_index) <= 0 || owned.is_hot) return false;
+    const result = await executor.query(
+      "SELECT id FROM evm_accounts WHERE network_id=$1 AND tenant_id=$2 AND root_id=$3 AND account_index=0 AND address=$4 AND status='active' AND NOT is_hot",
+      [networkId, tenantId, owned.root_id, to]);
+    return result.rows.length === 1;
+  }
+  async function estimateTransfer(tenantId, owned, selected, to, atomic, executor = db) {
+    return rpc.estimate({
+      from: owned.address, to, asset: selected, amountAtomic: atomic,
+      sponsorEligible: await sponsorEligible(tenantId, owned, selected, to, executor)
+    });
+  }
   const publicWithdrawal = row => ({ id: row.id, networkId, idempotencyKey: row.idempotency_key, status: row.status,
     accountId: row.account_id, assetId: row.asset_id, to: row.destination, amountAtomic: row.amount_atomic,
     hash: row.tx_hash, ...(row.signing_context?.usdQuote?{usdValue:formatAtomic(row.signing_context.usdQuote.usdMicro,6),usdPriceTimestamp:row.signing_context.usdQuote.timestamp}:{}), errorCode: row.error_code, expiresAt: row.expires_at, createdAt: row.created_at });
@@ -87,8 +101,10 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
       const owned = await account(tenantId, input.accountId), selected = await asset(input.assetId);
       if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
       const atomic = amount(parseAtomic(input.amount, selected.decimals));
+      const { sponsorship, ...estimate } = await estimateTransfer(tenantId, owned, selected, address(input.to), atomic);
       return { networkId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals,
-        ...await rpc.estimate({ from: owned.address, to: address(input.to), asset: selected, amountAtomic: atomic }), ...(networkPolicy?{usdQuote:await networkPolicy.quote(selected,atomic)}:{}) };
+        ...estimate, ...(sponsorship ? { feePayer: sponsorship.payer, feeSponsored: true } : {}),
+        ...(networkPolicy?{usdQuote:await networkPolicy.quote(selected,atomic)}:{}) };
     },
     async submit(tenantId, key, input, requester = null) {
       if (!withdrawalsEnabled) throw fail('WITHDRAWALS_DISABLED', 'This network is in receive-only mode.', 403);
@@ -117,7 +133,10 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         }
         const pending = (await client.query("SELECT id FROM evm_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND account_id=$3 AND status IN('awaiting_authority','signing','signed','broadcast','under_review')", [networkId, tenantId, owned.id])).rows;
         if (pending.length) throw fail('WALLET_WITHDRAWAL_IN_PROGRESS');
-        const estimate = await rpc.estimate({ from: owned.address, to, asset: selected, amountAtomic: atomic });
+        const estimate = await estimateTransfer(tenantId, owned, selected, to, atomic, client);
+        if (input.expectedFeeSponsored !== undefined && input.expectedFeeSponsored !== Boolean(estimate.sponsorship)) {
+          throw fail('WALWEL_FEE_REVIEW_REQUIRED', 'The network fee payer changed. Review the transfer again.', 409);
+        }
         if (BigInt(estimate.maxFeeAtomic) > BigInt(policy.max_fee)) throw fail('NETWORK_FEE_LIMIT_EXCEEDED');
         if(requester?.purpose==='walwel') {
           const ceiling=walwelTransferFeeCeiling(requester.walwelProof);
@@ -128,7 +147,8 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         const context = { id: withdrawalId, operation: 'sign', networkId, chainId: config.chainId, tenantId, rootId: owned.root_id,
           accountIndex: Number(owned.account_index), from: owned.address, to, asset: selected, amountAtomic: atomic,
           ...(requester?.purpose==='walwel'?{accountId:owned.id,idempotencyKey:key}:{}),
-          ...(networkPolicy?{usdQuote:policy.usdQuote}:{}), unsigned: estimate.unsigned, unsignedHash: estimate.unsignedHash, maxFeeAtomic: String(policy.max_fee), requester, expiresAt };
+          ...(networkPolicy?{usdQuote:policy.usdQuote}:{}), ...(estimate.sponsorship ? { sponsorship: estimate.sponsorship } : {}),
+          unsigned: estimate.unsigned, unsignedHash: estimate.unsignedHash, maxFeeAtomic: String(policy.max_fee), requester, expiresAt };
         const row = (await client.query(`INSERT INTO evm_withdrawals(network_id,tenant_id,id,idempotency_key,request_hash,account_id,asset_id,destination,amount_atomic,nonce,unsigned_tx,unsigned_hash,max_fee_atomic,expires_at,signing_context)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb) RETURNING *`, [networkId, tenantId, withdrawalId, key, requestHash, owned.id, selected.id, to, atomic, estimate.nonce, estimate.unsigned, estimate.unsignedHash, policy.max_fee, new Date(expiresAt), JSON.stringify(context)])).rows[0];
         if(networkPolicy)await networkPolicy.record(client,tenantId,withdrawalId,policy.usdQuote);
@@ -254,7 +274,8 @@ export function createEvmWorker({ db, engine, signer, authority, authorize = asy
           const receipt = await rpc.receipt(row.tx_hash);
           if (!receipt) {
             // Same raw bytes only. Unknown broadcasts retain their source/nonce reservation.
-            try { await rpc.broadcast(row.signed_tx); await client.query("UPDATE evm_withdrawals SET status='broadcast',updated_at=now() WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id]); }
+            if (context.sponsorship && row.status === 'broadcast') continue;
+            try { await rpc.broadcast(row.signed_tx, context.sponsorship); await client.query("UPDATE evm_withdrawals SET status='broadcast',updated_at=now() WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id]); }
             catch { await client.query("UPDATE evm_withdrawals SET status='under_review',error_code='BROADCAST_OUTCOME_UNKNOWN',updated_at=now() WHERE network_id=$1 AND tenant_id=$2 AND id=$3", [networkId, row.tenant_id, row.id]); }
             continue;
           }
