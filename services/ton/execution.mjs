@@ -26,7 +26,7 @@ export function createExecution({rpc,db,policy,quotePrice=null,attachedJettonNat
     const payerCandidate=asset.kind==='jetton'&&Number(account.account_index)>0&&!account.is_hot&&account.tenant_id&&account.root_id
       ? (await db.query("SELECT * FROM ton_accounts WHERE network_id=$1 AND tenant_id=$2 AND root_id=$3 AND account_index=0 AND address=$4 AND status='active' AND NOT is_hot",
           [TON.id,account.tenant_id,account.root_id,address(to)])).rows[0] : null;
-    if (context?.feeSponsor || payerCandidate || BigInt(info.balance)<maximum+(asset.kind==='native'?atomic(amountAtomic):0n)) {
+    if (context?.feeSponsor || payerCandidate&&!context || BigInt(info.balance)<maximum+(asset.kind==='native'?atomic(amountAtomic):0n)) {
       if (asset.kind !== 'jetton' || Number(account.account_index) <= 0 || account.is_hot ||
           !account.tenant_id || !account.root_id) throw fail('INSUFFICIENT_BALANCE_FOR_AMOUNT_AND_FEE');
       const payer=payerCandidate;
