@@ -32,6 +32,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
               'req.headers["x-api-key"]',
               'req.headers["idempotency-key"]',
               'req.headers["x-evm-proof"]',
+              'req.headers["x-ton-proof"]',
               'req.body.token',
               'req.body.password',
               'req.body.totp',
@@ -90,6 +91,8 @@ export function buildServer({ services, logger = true, health = null, metrics = 
     // partner API key. The dashboard plugin enforces its own session + CSRF.
     if (request.url.startsWith('/api/v1/dashboard/')) return;
     if (/^\/api\/v1\/internal\/evm\/[a-z-]+\/authorize$/.test(request.url)) return; // Separate network-bound HMAC authentication.
+    // This exact POST authenticates its own network/audience/body-bound proof.
+    if (request.method === 'POST' && request.url === '/api/v1/internal/ton/ton-mainnet/authorize') return;
     return requireApiKey(request, reply);
   });
 
