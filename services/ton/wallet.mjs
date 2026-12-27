@@ -76,6 +76,7 @@ export function externalMessageHash(message) {
 }
 
 export function signIntent(seed, context, now = Date.now()) {
+  if (context.accountIndex > 0 && address(context.to) !== walletAddress(seed, 0)) throw fail('CHILD_DESTINATION_RESTRICTED');
   if (context.networkId !== TON.id || context.chainId !== TON.chainId || context.operation !== 'sign' ||
       !Number.isSafeInteger(context.seqno) || context.seqno < 0 || context.seqno > 0xffffffff ||
       !Number.isSafeInteger(context.validUntil) || context.validUntil <= Math.floor(now / 1000) || context.validUntil > Math.floor(now / 1000) + 900 ||

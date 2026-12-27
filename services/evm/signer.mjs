@@ -73,6 +73,7 @@ export function createEvmSigner({ db, networkId, authorityPublicKey, cipher, now
           const wallet = HDNodeWallet.fromPhrase(plain.toString(), '', `m/44'/60'/0'/0/${context.accountIndex}`);
           if (context.operation === 'derive') result = { rootId: context.rootId, accountIndex: context.accountIndex, address: address(wallet.address), derivationPath: wallet.path };
           else {
+            if (context.accountIndex > 0 && address(context.to) !== address(HDNodeWallet.fromPhrase(plain.toString(), '', "m/44'/60'/0'/0/0").address)) throw fail('CHILD_DESTINATION_RESTRICTED');
             if (address(wallet.address) !== address(context.from)) throw fail('SIGNER_ADDRESS_MISMATCH');
             const tx = assertSignedIntent(context.unsigned, context);
             if (tx.isSigned()) throw fail('EXPECTED_UNSIGNED_TRANSACTION');

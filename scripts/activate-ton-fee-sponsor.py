@@ -70,6 +70,7 @@ def main():
                             shutil.copytree(root,app,symlinks=True,copy_function=os.link)
                             for name in names:
                                 destination=app/name
+                                destination.parent.mkdir(parents=True,exist_ok=True)
                                 destination.unlink(missing_ok=True)
                                 shutil.copyfile(source/name,destination)
                                 destination.chmod(0o644)

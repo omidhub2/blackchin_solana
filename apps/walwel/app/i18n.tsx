@@ -6,6 +6,7 @@ type Locale = 'en' | 'fa';
 const persian: Record<string, string> = {
   'This network already has an HD wallet. Add a Child account instead.':'این شبکه از قبل کیف پول HD دارد. حساب فرزند اضافه کنید.',
   'Wait for wallet setup to complete.':'منتظر تکمیل راه‌اندازی کیف پول بمانید.',
+  'Child accounts can only send to Child 0 of the same HD wallet.':'حساب‌های فرزند فقط می‌توانند به Child 0 همین کیف پول HD ارسال کنند.',
   'One HD wallet per network. Add Child accounts to this wallet.':'هر شبکه یک کیف پول HD دارد. حساب‌های فرزند را زیر همین کیف پول اضافه کنید.',
   'Notifications':'اعلان‌ها', 'Clear':'پاک کردن', 'Enable browser notifications':'فعال‌سازی اعلان مرورگر',
   'No new notifications.':'اعلان جدیدی ندارید.', 'Browser notifications enabled.':'اعلان مرورگر فعال شد.',

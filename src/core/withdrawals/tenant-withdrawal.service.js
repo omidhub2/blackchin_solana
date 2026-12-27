@@ -1,3 +1,4 @@
+import {assertHdDestination} from '../wallets/child-destination.js';
 import { notifyWithdrawal, withdrawalProgress } from './withdrawal-progress.js';
 import { assertRecipientFunding } from './recipient-funding.js';
 import { PreSignerFailure } from '../../infrastructure/security/remote-wallet-signer.js';
@@ -7,6 +8,7 @@ import { PreSignerFailure } from '../../infrastructure/security/remote-wallet-si
  */
 import { badRequest, conflict, notFound, serviceUnavailable } from '../errors.js';
 import {
+  findAccountAtIndexForTenant,
   findAccountByPublicKeyForTenant,
   findHdWalletByIdForTenant
 } from '../../infrastructure/database/tenant-wallet.repository.js';
@@ -90,6 +92,12 @@ export function createTenantWithdrawalService({
       accountIndex: account.accountIndex,
       network: account.network
     };
+  }
+
+  async function destinationRule(tenantId, wallet, to) {
+    if (Number(wallet.accountIndex) === 0) return;
+    const zero = await findAccountAtIndexForTenant(db, tenantId, wallet.hdWalletId, 0);
+    assertHdDestination({index:wallet.accountIndex,to,childZero:zero?.status==='active'&&zero.network===network?zero.publicKey:null,error:(message,code)=>conflict(message,code)});
   }
 
   async function reserve({ tenantId, credentialId, approvalReference, idempotencyKey, requestHash, walletPublicKey, toPublicKey, amountLamports, resumeOnly = false }) {
@@ -229,7 +237,8 @@ export function createTenantWithdrawalService({
     },
     async estimate({ tenantId, fromPublicKey, toPublicKey, amountSol }) {
       tenantId = assertTenantId(tenantId);
-      await requireWallet(tenantId, fromPublicKey);
+      const wallet = await requireWallet(tenantId, fromPublicKey);
+      await destinationRule(tenantId, wallet, toPublicKey);
       const amountLamports = parseAmountLamports(amountSol);
       const recipientFunding = await assertRecipientFunding({ rpc, network, toPublicKey, amountLamports });
       const estimate = await rpc.estimateTransfer({
@@ -253,6 +262,7 @@ export function createTenantWithdrawalService({
       }
 
       const wallet = await requireWallet(tenantId, fromPublicKey);
+      await destinationRule(tenantId, wallet, toPublicKey);
       const amountLamports = parseAmountLamports(amountSol);
 
       // A designated hot wallet must be active, signing-enabled and within its

@@ -77,6 +77,7 @@ export function createTronSigner({ db, networkId, authorityPublicKey, cipher, no
           const wallet = HDNodeWallet.fromPhrase(plain.toString(), '', `m/44'/195'/0'/0/${context.accountIndex}`);
           if (context.operation === 'derive') result = { rootId: context.rootId, accountIndex: context.accountIndex, address: address(TronWeb.address.fromPrivateKey(wallet.privateKey)), derivationPath: wallet.path };
           else {
+            if (context.accountIndex > 0 && address(context.to) !== address(TronWeb.address.fromPrivateKey(HDNodeWallet.fromPhrase(plain.toString(), '', "m/44'/195'/0'/0/0").privateKey))) throw fail('CHILD_DESTINATION_RESTRICTED');
             if (address(TronWeb.address.fromPrivateKey(wallet.privateKey)) !== address(context.from)) throw fail('SIGNER_ADDRESS_MISMATCH');
             const unsigned=JSON.parse(context.unsigned);
             const signed=await signTransfer(unsigned,context,wallet.privateKey,{now:now()});

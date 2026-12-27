@@ -1,3 +1,4 @@
+import {assertNetworkChildDestination} from '../../src/core/wallets/child-destination.js';
 import {randomUUID} from 'node:crypto';
 import {TON,address,atomic,fail} from './domain.mjs';
 import {parseAtomic,formatAtomic} from '../../src/core/networks/amounts.js';
@@ -13,6 +14,7 @@ export function createTonEngine({db,rpc,executionEnabled=false,withdrawalsEnable
   const query=(sql,args=[])=>db.query(sql,[TON.id,...args]);
   function execution(){if(!executionEnabled)throw fail('TON_EXECUTION_DISABLED','TON execution is not activated',503);}
   async function selectedAsset(id,client=db){const row=(await client.query('SELECT * FROM ton_assets WHERE network_id=$1 AND id=$2 AND enabled=true',[TON.id,id])).rows[0];if(!row)throw fail('ASSET_NOT_ENABLED');return row;}
+  const destinationRule = (tenantId, owned, to, executor = db) => assertNetworkChildDestination({db:executor,table:'ton_accounts',networkId:TON.id,tenantId,account:owned,to,normalize:address,error:(message,code,status)=>fail(code,message,status)});
   async function account(tenantId,accountId,client=db,lock=false){
     const row=(await client.query(`SELECT a.*,r.status AS root_status FROM ton_accounts a JOIN ton_roots r ON r.network_id=a.network_id AND r.tenant_id=a.tenant_id AND r.id=a.root_id WHERE a.network_id=$1 AND a.tenant_id=$2 AND a.id=$3${lock?' FOR UPDATE OF a':''}`,[TON.id,tenant(tenantId),uuid(accountId)])).rows[0];
     if(!row)throw fail('ACCOUNT_NOT_FOUND','Account not found',404);if(row.status!=='active'||row.root_status!=='active')throw fail('WALLET_INACTIVE');return row;
@@ -70,7 +72,7 @@ export function createTonEngine({db,rpc,executionEnabled=false,withdrawalsEnable
     async estimate(tenantId,input){
       if(!prepareTransfer)throw fail('TON_FEE_ADAPTER_NOT_READY','TON fee validation is not activated',503);
       const owned=await account(tenantId,input.accountId),asset=await selectedAsset(input.assetId),amountAtomic=parseAtomic(input.amount,asset.decimals);atomic(amountAtomic);
-      const to=address(input.to);if(to===owned.address)throw fail('SELF_TRANSFER_REJECTED');
+      const to=address(input.to);await destinationRule(tenantId,owned,to);if(to===owned.address)throw fail('SELF_TRANSFER_REJECTED');
       const prepared=await prepareTransfer({account:owned,asset,to,amountAtomic,comment:input.comment??''});
       await rpc.verifyNetworkIdentity();return {networkId:TON.id,assetId:asset.id,symbol:asset.symbol,decimals:asset.decimals,...prepared,
         ...(prepared.feeSponsor?{feeSponsored:true,feePayer:prepared.feeSponsor.from}:{})};
@@ -86,7 +88,7 @@ export function createTonEngine({db,rpc,executionEnabled=false,withdrawalsEnable
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)',[TON.id+':idempotency:'+tenantId+':'+key]);
         const previous=(await client.query('SELECT * FROM ton_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND idempotency_key=$3',[TON.id,tenantId,key])).rows[0];
         if(previous){if(previous.request_hash!==requestHash)throw fail('IDEMPOTENCY_CONFLICT');return {...publicWithdrawal(previous),replayed:true};}
-        const owned=await account(tenantId,input.accountId,client,true);if(to===owned.address)throw fail('SELF_TRANSFER_REJECTED');
+        const owned=await account(tenantId,input.accountId,client,true);await destinationRule(tenantId,owned,to,client);if(to===owned.address)throw fail('SELF_TRANSFER_REJECTED');
         await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)',[TON.id+':root-withdrawal:'+tenantId+':'+owned.root_id]);
         const rootPending=(await client.query("SELECT w.signing_context FROM ton_withdrawals w JOIN ton_accounts a ON a.network_id=w.network_id AND a.tenant_id=w.tenant_id AND a.id=w.account_id WHERE w.network_id=$1 AND w.tenant_id=$2 AND a.root_id=$3 AND w.status NOT IN('confirmed','failed','expired')",[TON.id,tenantId,owned.root_id])).rows;
         if (rootPending.some(row=>row.signing_context?.feeSponsor)) throw fail('TON_SPONSOR_WITHDRAWAL_IN_PROGRESS');

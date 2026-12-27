@@ -1,3 +1,4 @@
+import {assertWalletDestination} from './child-destination.mjs';
 import { randomUUID } from 'node:crypto';
 import { fail } from './auth.mjs';
 import { solana } from './core.mjs';
@@ -213,6 +214,7 @@ function createLegacyWalwelWallets({ db, core, auth, proofCodec, tenantId, netwo
             const owned = await account(user, accountId);
             if (!solana.validateAddress(to) || to === owned.public_key)
                 throw fail('Enter a different valid Solana destination.');
+            await assertWalletDestination(db,user,owned,to);
             const lamports = solana.lamports(amountSol);
             const estimate = await core.request('POST', '/withdrawals/estimate', { body: { fromPublicKey: owned.public_key, toPublicKey: to, amountSol } });
             if (estimate.network !== network || estimate.from !== owned.public_key || estimate.to !== to || String(estimate.amountLamports) !== lamports || estimate.sufficientBalance !== true)
@@ -259,6 +261,7 @@ function createLegacyWalwelWallets({ db, core, auth, proofCodec, tenantId, netwo
                 const owned = await account(user, r.accountId);
                 if (owned.public_key !== r.from || owned.core_hd_id !== r.coreHdId || owned.account_index !== r.index)
                     throw fail('Wallet binding changed.', 'IDENTITY_MISMATCH', 409);
+                await assertWalletDestination(db,user,owned,r.to);
                 const active = await db.query("SELECT id FROM walwel_users WHERE id=$1 AND auth_version=$2 AND status='active'", [user.id, user.auth_version]);
                 if (active.rowCount !== 1)
                     throw fail('Account authentication changed.', 'AUTH_CHANGED', 409);

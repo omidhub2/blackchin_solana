@@ -26,7 +26,7 @@ test('trusted preparation failure releases only before the signer invocation bou
   }
 });
 
-function walletDb({ account = true, parent = true, activeSweep = false } = {}) {
+function walletDb({ account = true, parent = true, activeSweep = false, accountIndex = 0, childZero = RECIPIENT } = {}) {
   const calls = [];
   const db = {
     calls,
@@ -39,8 +39,8 @@ function walletDb({ account = true, parent = true, activeSweep = false } = {}) {
       if (query.includes('FROM sweep_jobs')) return activeSweep ? { rows: [{ id: '71' }], rowCount: 1 } : { rows: [], rowCount: 0 };
       if (query.includes('FROM wallet_accounts')) {
         return account ? { rows: [{
-          id: '10', tenant_id: '42', hd_wallet_id: '7', public_key: SENDER,
-          account_index: 0, derivation_path: "m/44'/501'/0'/0'",
+          id: '10', tenant_id: '42', hd_wallet_id: '7', public_key: query.includes('account_index = $3') ? childZero : SENDER,
+          account_index: query.includes('account_index = $3') ? 0 : accountIndex, derivation_path: "m/44'/501'/0'/0'",
           wallet_type: 'hd_child', network: 'devnet', status: 'active',
           created_at: new Date(), updated_at: new Date()
         }], rowCount: 1 } : { rows: [], rowCount: 0 };
@@ -376,4 +376,20 @@ test('server continuation stops before Rust when worker loses ownership after Au
     fromPublicKey: SENDER, toPublicKey: RECIPIENT, amountSol: '0.1', approvalReference: 'server-review-003' },
   { assertOwnership() { throw Object.assign(new Error('Worker lock lost'), { code: 'WORKER_LOCK_LOST' }); } }));
   assert.equal(signed, false);
+});
+
+
+test('Solana nonzero child is bound to own Child 0 before funding, approval or reservation', async () => {
+  for (const childZero of [RECIPIENT, 'OtherRootChild0']) {
+    const db=walletDb({accountIndex:1,childZero});let rpcCalls=0;
+    const service=createTenantWithdrawalService({db,network:'devnet',cipher:{},tenantWithdrawalPolicy:{authorize:async()=>{throw Error('Approval reached');}},
+      rpc:{getBalance:async()=>({lamports:'1000000',network:'devnet'}),estimateTransfer:async()=>{rpcCalls++;throw Object.assign(Error('RPC reached'),{code:'RPC_REACHED'});},sendSolWithSigner:async()=>{throw Error('Signing reached');}}});
+    const input={tenantId:'42',fromPublicKey:SENDER,toPublicKey:RECIPIENT,amountSol:'0.1'};
+    if(childZero===RECIPIENT)await assert.rejects(service.estimate(input),{code:'RPC_REACHED'});
+    else {
+      await assert.rejects(service.estimate(input),{code:'CHILD_DESTINATION_RESTRICTED'});
+      await assert.rejects(service.submit({...input,credentialId:'1',idempotencyKey:'child-guard-test-001',approvalReference:'child-guard-approval'}),{code:'CHILD_DESTINATION_RESTRICTED'});
+      assert.equal(rpcCalls,0);assert.equal(db.calls.some(call=>call.query.includes('INSERT INTO api_idempotency_keys')),false);
+    }
+  }
 });

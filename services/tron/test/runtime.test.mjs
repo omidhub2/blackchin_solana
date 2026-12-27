@@ -7,7 +7,7 @@ import {TronWeb} from 'tronweb';
 import {createTronEngine,createTronWorker} from '../engine.mjs';
 import {createTronSigner} from '../signer.mjs';
 import {createTronAuthority} from '../authority.mjs';
-import {createWalletSetupProof,createBridgeCodec} from '../security.mjs';
+import {createWalletSetupProof,createBridgeCodec,issueCapability} from '../security.mjs';
 import {createNetworkPolicy} from '../network-policy.mjs';
 import {createTronApi} from '../server.mjs';
 import {createCipher,createEnvKeyProvider} from '../../../src/infrastructure/security/hd-envelope.js';
@@ -50,6 +50,13 @@ test('TRON durable custody creates three children; approval continues automatica
   await engine.derive('1',root.rootId,3,actor);await worker.setup();
   const accounts=(await engine.accounts('1',root.rootId)).items;assert.deepEqual(accounts.map(a=>String(a.account_index)),['0','1','2']);assert.ok(accounts.every(a=>TronWeb.isAddress(a.address)));assert.equal(new Set(accounts.map(a=>a.address)).size,3);
   assert.equal((await custody.query('SELECT count(*)::int AS n FROM tron_signer_roots')).rows[0].n,1);
+  for(const to of [accounts[2].address,accounts[0].address]) {
+    const estimate=await rpc.estimate({from:accounts[1].address,to,asset:{kind:'native'},amountAtomic:'1000'});
+    const context={id:randomUUID(),operation:'sign',networkId,chainId,tenantId:'1',rootId:root.rootId,accountIndex:1,from:accounts[1].address,to,asset:{kind:'native'},amountAtomic:'1000',unsigned:estimate.unsigned,unsignedHash:estimate.unsignedHash,txId:estimate.unsignedHash,genesisBlockId:GENESIS,transactionExpiresAt:estimate.transactionExpiresAt,energyFeeLimitSun:'0',maxFeeSun:'5000',maxFeeAtomic:'5000',expiresAt:Date.now()+900000};
+    const execute=()=>signer.execute(context,issueCapability(pair.privateKey,context,Date.now()+60000));
+    if(to===accounts[0].address)assert.ok((await execute()).signedTransaction);
+    else await assert.rejects(execute(),{code:'CHILD_DESTINATION_RESTRICTED'});
+  }
   for(const version of [0,1])await policy.configure('second',{tenantId:'1',maxSingleUsd:'10',dailyLimitUsd:'20',maxFeeAtomic:'1000000',expectedVersion:version,frozen:false});
   await db.query("INSERT INTO tron_destinations(network_id,tenant_id,address,label,created_by,status) VALUES($1,'1',$2,'Child 1','first','active')",[networkId,accounts[1].address]);
   const input={accountId:accounts[0].id,assetId:native,to:accounts[1].address,amount:'0.1'};

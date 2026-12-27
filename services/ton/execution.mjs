@@ -1,3 +1,4 @@
+import {assertNetworkChildDestination} from '../../src/core/wallets/child-destination.js';
 import {randomBytes} from 'node:crypto';
 import {TON,address,atomic,fail} from './domain.mjs';
 import {walletFromPublicKey,feeDraft} from './wallet.mjs';
@@ -54,6 +55,7 @@ export function createExecution({rpc,db,policy,quotePrice=null,attachedJettonNat
     const asset=(await db.query('SELECT * FROM ton_assets WHERE network_id=$1 AND id=$2 AND enabled=true',[TON.id,context.asset.id])).rows[0];
     const row=(await db.query('SELECT * FROM ton_withdrawals WHERE network_id=$1 AND tenant_id=$2 AND id=$3',[TON.id,context.tenantId,context.id])).rows[0];
     if(!owned||owned.status!=='active'||owned.root_status!=='active'||owned.root_id!==context.rootId||owned.address!==context.from||Number(owned.account_index)!==context.accountIndex||!asset||asset.kind!==context.asset.kind||asset.decimals!==context.asset.decimals||asset.master_address!==context.asset.master_address||asset.code_hash!==context.asset.code_hash||!row||!(context.walwelUserPolicy===true&&context.requester?.purpose==='walwel')&&!await policy.authorize(db,row))return false;
+    await assertNetworkChildDestination({db,table:'ton_accounts',networkId:TON.id,tenantId:context.tenantId,account:owned,to:context.to,normalize:address,error:(message,code,status)=>fail(code,message,status)});
     if(context.requester?.purpose==='walwel'&&BigInt(context.maxFeeAtomic)>BigInt(walwelTransferFeeCeiling(context.requester.walwelProof)))return false;
     if(context.requester?.purpose!=='walwel'&&!(await db.query("SELECT address FROM ton_destinations WHERE network_id=$1 AND tenant_id=$2 AND address=$3 AND status='active'",[TON.id,context.tenantId,context.to])).rows.length)return false;
     const fresh=await prepare({account:owned,asset,to:context.to,amountAtomic:context.amountAtomic,comment:context.comment,context});

@@ -1,3 +1,4 @@
+import {assertHdDestination} from '../wallets/child-destination.js';
 /**
  * Native SOL withdrawal flow for standalone and HD child wallets.
  *
@@ -129,6 +130,10 @@ export function createWithdrawalService({ db, rpc, network, commitment, cipher }
      */
     async estimate({ fromPublicKey, toPublicKey, amountSol }) {
       const wallet = await resolveWallet(db, fromPublicKey);
+      if (wallet?.walletType === 'hd_child' && Number(wallet.accountIndex) !== 0) {
+        const zero = (await db.query("SELECT public_key FROM wallet_accounts WHERE hd_wallet_id=$1 AND network=$2 AND tenant_id IS NOT DISTINCT FROM $3 AND account_index=0 AND status='active'", [wallet.hdWalletId,wallet.network,wallet.tenantId])).rows;
+        assertHdDestination({index:wallet.accountIndex,to:toPublicKey,childZero:zero.length===1?zero[0].public_key:null,error:(message,code)=>conflict(message,code)});
+      }
 
       if (!wallet) {
         throw notFound('Sender wallet was not found in the wallet database', 'WALLET_NOT_FOUND');
@@ -174,6 +179,10 @@ export function createWithdrawalService({ db, rpc, network, commitment, cipher }
       }
 
       const wallet = await resolveWallet(db, fromPublicKey);
+      if (wallet?.walletType === 'hd_child' && Number(wallet.accountIndex) !== 0) {
+        const zero = (await db.query("SELECT public_key FROM wallet_accounts WHERE hd_wallet_id=$1 AND network=$2 AND tenant_id IS NOT DISTINCT FROM $3 AND account_index=0 AND status='active'", [wallet.hdWalletId,wallet.network,wallet.tenantId])).rows;
+        assertHdDestination({index:wallet.accountIndex,to:toPublicKey,childZero:zero.length===1?zero[0].public_key:null,error:(message,code)=>conflict(message,code)});
+      }
 
       if (!wallet) {
         throw notFound('Sender wallet was not found in the wallet database', 'WALLET_NOT_FOUND');

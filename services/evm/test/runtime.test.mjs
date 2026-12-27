@@ -189,6 +189,17 @@ test('private signer persists root/child and native/token signatures; replay and
     await assert.rejects(execute({ ...context, amountAtomic: '101' }));
     assert.throws(() => assertSignedIntent(signed.signedTransaction, { ...context, chainId: '1' }));
   }
+  const childOne = await execute({...base,id:randomUUID(),operation:'derive',accountIndex:1});
+  for(const kind of ['native','erc20']) {
+    const asset={kind,...(kind==='erc20'?{contract_address:Wallet.createRandom().address.toLowerCase()}:{})};
+    const {transferCall}=await import('../domain.mjs');
+    for(const to of [Wallet.createRandom().address.toLowerCase(),child.address]) {
+      const tx=Transaction.from({...transferCall(asset,to,'100'),chainId:56n,nonce:1,gasLimit:70000n,gasPrice:1000000000n,type:0});
+      const context={...base,id:randomUUID(),operation:'sign',accountIndex:1,from:childOne.address,to,asset,amountAtomic:'100',unsigned:tx.unsignedSerialized,unsignedHash:tx.unsignedHash,maxFeeAtomic:'70000000000000'};
+      if(to===child.address)assert.ok((await execute(context)).signedTransaction);
+      else await assert.rejects(execute(context),{code:'CHILD_DESTINATION_RESTRICTED'});
+    }
+  }
   const cancelled = { ...base, id: randomUUID(), operation: 'derive', accountIndex: 1 };
   await assert.rejects(signer.lookup(cancelled, true));
   now = base.expiresAt + 120001;

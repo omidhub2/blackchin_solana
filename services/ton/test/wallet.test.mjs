@@ -25,3 +25,13 @@ test('Signed TON external message is addressed to its custody wallet and expiry/
   assert.throws(() => signIntent(seed, { ...context, validUntil: now / 1000 }, now));
   assert.throws(() => signIntent(seed, { ...context, chainId: '-3' }, now));
 });
+
+
+test('private TON signer rejects Child 1 to external or another child while permitting own Child 0',()=>{
+ const now=1800000000000;
+ const context={operation:'sign',networkId:'ton-mainnet',chainId:'-239',accountIndex:1,
+   from:walletAddress(seed,1),to:walletAddress(seed,0),seqno:0,sourceState:'uninitialized',recipientState:'uninitialized',
+   validUntil:now/1000+300,amountAtomic:'1000000',maxFeeAtomic:'100000000',asset:{id:'ton-mainnet:native',kind:'native'}};
+ assert.ok(signIntent(seed,context,now).signedBoc);
+ for(const to of [walletAddress(seed,2),walletAddress(Buffer.alloc(32,8),0)])assert.throws(()=>signIntent(seed,{...context,to},now),{code:'CHILD_DESTINATION_RESTRICTED'});
+});

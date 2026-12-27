@@ -1,3 +1,4 @@
+import {assertNetworkChildDestination} from '../../src/core/wallets/child-destination.js';
 import {walwelTransferFeeCeiling} from '../../src/infrastructure/security/walwel-transfer-proof.js';
 import { amount, address, assetId, digest, fail, formatAtomic, id, network, parseAtomic, randomUUID, assertSignedIntent } from './domain.mjs';
 
@@ -19,6 +20,7 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
     if (!row) throw fail('ASSET_NOT_ENABLED', 'Select a verified enabled asset', 400);
     return row;
   }
+  const destinationRule = (tenantId, owned, to, executor = db) => assertNetworkChildDestination({db:executor,table:'evm_accounts',networkId:networkId,tenantId,account:owned,to,normalize:address,error:(message,code,status)=>fail(code,message,status)});
   async function account(tenantId, accountId, executor = db, lock = false) {
     const row = (await executor.query(`SELECT a.*,r.status AS root_status FROM evm_accounts a JOIN evm_roots r ON r.network_id=a.network_id AND r.tenant_id=a.tenant_id AND r.id=a.root_id
       WHERE a.network_id=$1 AND a.tenant_id=$2 AND a.id=$3${lock ? ' FOR UPDATE OF a' : ''}`, [networkId, tenant(tenantId), accountId])).rows[0];
@@ -100,6 +102,7 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
     async estimate(tenantId, input, requester = null) {
       const owned = await account(tenantId, input.accountId), selected = await asset(input.assetId);
       if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
+      await destinationRule(tenantId, owned, address(input.to));
       const atomic = amount(parseAtomic(input.amount, selected.decimals));
       const { sponsorship, ...estimate } = await estimateTransfer(tenantId, owned, selected, address(input.to), atomic);
       return { networkId, assetId: selected.id, symbol: selected.symbol, decimals: selected.decimals,
@@ -118,6 +121,7 @@ export function createEvmEngine({ db, networkId, rpc, executionEnabled = false, 
         if (existing) { if (existing.request_hash !== requestHash) throw fail('IDEMPOTENCY_CONFLICT'); return { ...publicWithdrawal(existing), replayed: true }; }
         const owned = await account(tenantId, input.accountId, client, true);
         if (owned.status !== 'active' || owned.root_status !== 'active') throw fail('WALLET_INACTIVE');
+        await destinationRule(tenantId, owned, to, client);
         let policy;
         if(requester?.purpose==='walwel')policy={max_fee:walwelTransferFeeCeiling(requester.walwelProof)};
         else if(networkPolicy)policy=await networkPolicy.check(client,tenantId,selected,atomic);
@@ -242,6 +246,15 @@ export function createEvmWorker({ db, engine, signer, authority, authorize = asy
                 if (result.status === 'cancelled') { await transaction(db, c => finishUnsigned(c, row, 'failed', 'UNSIGNED_AUTHORITY_EXPIRED')); continue; }
               }
               if (now() > context.expiresAt) continue;
+              const source=(await client.query('SELECT * FROM evm_accounts WHERE network_id=$1 AND tenant_id=$2 AND id=$3',[networkId,row.tenant_id,row.account_id])).rows[0];
+              try {
+                if(!source)throw fail('ACCOUNT_NOT_FOUND');
+                await assertNetworkChildDestination({db:client,table:'evm_accounts',networkId,tenantId:context.tenantId,account:source,to:context.to,normalize:address,error:(message,code,status)=>fail(code,message,status)});
+              } catch(error) {
+                if(error.code!=='CHILD_DESTINATION_RESTRICTED')throw error;
+                // Existing unsigned requests remain blocked until the durable expiry cancellation.
+                continue;
+              }
               await authority.enqueue(context);
               const grant = await authority.grant(context);
               if (grant.status === 'rejected') { await transaction(db, c => finishUnsigned(c, row, 'rejected', 'AUTHORITY_REJECTED')); continue; }

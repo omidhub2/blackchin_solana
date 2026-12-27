@@ -82,6 +82,11 @@ try{
  await page.waitForTimeout(100);
  assert.equal(await page.locator('.mw-asset-row').filter({hasText:'ZERO'}).count(),0);
  await page.waitForTimeout(600);
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ assert.equal(await page.getByLabel('Recipient address',{exact:true}).getAttribute('readonly'),'');
+ assert.equal(await page.getByLabel('Recipient address',{exact:true}).inputValue(),'0x60e03bb594f081bb827b5704d99a6575ecc35430');
+ await page.getByText('Child accounts can only send to Child 0 of the same HD wallet.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Close dialog',exact:true}).click();
  await page.getByLabel('Wallet and Child account',{exact:true}).selectOption('account:child-0-bsc-mainnet');
  await page.waitForTimeout(250);
  assert.equal(balanceReads.get(readKey),beforeReads,'Switching to cached Child must not read its balances again');
