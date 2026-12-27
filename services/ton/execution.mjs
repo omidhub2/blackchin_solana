@@ -15,15 +15,38 @@ export function createExecution({rpc,db,policy,quotePrice=null,attachedJettonNat
     if(info.state==='active'&&info.codeHash!==wallet.init.code.hash().toString('hex'))throw fail('TON_WALLET_CODE_CHANGED');
     const seqno=await rpc.seqno(from),validUntil=context?.validUntil??Math.floor(now()/1000)+900;
     if(context&&(seqno!==context.seqno||info.state!==context.sourceState||validUntil<=Math.floor(now()/1000)))throw fail('TON_SIGNING_STATE_CHANGED');
-    const draft={networkId:TON.id,chainId:TON.chainId,operation:'sign',from,to:address(to),asset,amountAtomic,seqno,validUntil,sourceState:info.state,recipientState:recipient.state,comment,maxFeeAtomic:context?.maxFeeAtomic??'1000000000000'};
+    const draft={networkId:TON.id,chainId:TON.chainId,operation:'sign',accountIndex:Number(account.account_index??0),from,to:address(to),asset,amountAtomic,seqno,validUntil,sourceState:info.state,recipientState:recipient.state,comment,maxFeeAtomic:context?.maxFeeAtomic??'1000000000000'};
     if(asset.kind==='jetton'){
       const verified=await rpc.inspectToken(asset.master_address);if(verified.codeHash!==asset.code_hash||verified.decimals!==asset.decimals)throw fail('JETTON_ASSET_IDENTITY_CHANGED');
       const jetton=await rpc.jettonWallet(asset.master_address,from);if(BigInt(jetton.amountAtomic)<atomic(amountAtomic))throw fail('INSUFFICIENT_TOKEN_BALANCE');
       Object.assign(draft,{jettonWallet:jetton.address,jettonWalletVerified:true,attachedNativeAtomic:context?.attachedNativeAtomic??attachedJettonNativeAtomic,queryId:context?.queryId??randomBytes(8).readBigUInt64BE().toString()});
     }
     const estimatedFee=BigInt(await rpc.estimateFee(from,await feeDraft(draft,account.public_key)));
-    const maximum=estimatedFee*2n+10000n+(asset.kind==='jetton'?BigInt(draft.attachedNativeAtomic):0n);
-    if(BigInt(info.balance)<maximum+(asset.kind==='native'?atomic(amountAtomic):0n))throw fail('INSUFFICIENT_BALANCE_FOR_AMOUNT_AND_FEE');
+    let maximum=estimatedFee*2n+10000n+(asset.kind==='jetton'?BigInt(draft.attachedNativeAtomic):0n);
+    const payerCandidate=asset.kind==='jetton'&&Number(account.account_index)>0&&!account.is_hot&&account.tenant_id&&account.root_id
+      ? (await db.query("SELECT * FROM ton_accounts WHERE network_id=$1 AND tenant_id=$2 AND root_id=$3 AND account_index=0 AND address=$4 AND status='active' AND NOT is_hot",
+          [TON.id,account.tenant_id,account.root_id,address(to)])).rows[0] : null;
+    if (context?.feeSponsor || payerCandidate || BigInt(info.balance)<maximum+(asset.kind==='native'?atomic(amountAtomic):0n)) {
+      if (asset.kind !== 'jetton' || Number(account.account_index) <= 0 || account.is_hot ||
+          !account.tenant_id || !account.root_id) throw fail('INSUFFICIENT_BALANCE_FOR_AMOUNT_AND_FEE');
+      const payer=payerCandidate;
+      if (!payer) throw fail('TON_FEE_SPONSOR_NOT_FOUND');
+      const payerWallet=walletFromPublicKey(payer.public_key),payerInfo=await rpc.accountInfo(payer.address);
+      if (!['active','uninitialized'].includes(payerInfo.state) || payerWallet.address.toRawString()!==address(payer.address) ||
+          payerInfo.state==='active'&&payerInfo.codeHash!==payerWallet.init.code.hash().toString('hex')) throw fail('TON_FEE_SPONSOR_REJECTED');
+      const payerSeqno=await rpc.seqno(payer.address);
+      draft.feeSponsor={accountId:payer.id,accountIndex:0,from:address(payer.address),publicKey:payer.public_key,
+        seqno:payerSeqno,sourceState:payerInfo.state,amountAtomic:maximum.toString()};
+      if (context?.feeSponsor) {
+        const old=context.feeSponsor;
+        if (old.accountId!==payer.id || old.from!==draft.feeSponsor.from || old.publicKey!==payer.public_key ||
+            old.seqno!==payerSeqno || old.sourceState!==payerInfo.state || BigInt(old.amountAtomic)<maximum) throw fail('TON_SPONSOR_STATE_CHANGED');
+        draft.feeSponsor.amountAtomic=old.amountAtomic;
+      } else if (context) throw fail('TON_FEE_REVIEW_REQUIRED');
+      const sponsorFee=BigInt(await rpc.estimateFee(payer.address,await feeDraft(draft,account.public_key)));
+      maximum=BigInt(draft.feeSponsor.amountAtomic)+sponsorFee*2n+10000n;
+      if (BigInt(payerInfo.balance)<maximum) throw fail('TON_SPONSOR_INSUFFICIENT_BALANCE');
+    }
     return {...draft,estimatedFeeAtomic:estimatedFee.toString(),maxFeeAtomic:maximum.toString(),availableAtomic:info.balance};
   }
   return {prepare,async preflight(context){

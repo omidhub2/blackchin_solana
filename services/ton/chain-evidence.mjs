@@ -38,10 +38,11 @@ export async function jettonCredit(rpc,record,{owner,master,wallet}){
 
 export function createReconciler({rpc,db=null}){
   return async({context,messageHash:rawMessageHash,normalizedMessageHash})=>{
+    const sourceAccountId=context.feeSponsor?.accountId??context.accountId;
     const trace=await rpc.trace(normalizedMessageHash);
     if(!trace){
-      if(db){const cursor=(await db.query("SELECT * FROM ton_scanner_cursors WHERE network_id='ton-mainnet' AND account_id=$1 AND asset_id='ton-mainnet:native' AND status='running' AND caught_up=true",[context.accountId])).rows[0];
-        if(cursor&&Number(cursor.verified_head_time)>context.validUntil+60){const seen=(await db.query("SELECT transaction_hash FROM ton_seen_transactions WHERE network_id='ton-mainnet' AND account_id=$1 AND normalized_external_hash=ANY($2::text[])",[context.accountId,[normalizedMessageHash,rawMessageHash]])).rows;
+      if(db){const cursor=(await db.query("SELECT * FROM ton_scanner_cursors WHERE network_id='ton-mainnet' AND account_id=$1 AND asset_id='ton-mainnet:native' AND status='running' AND caught_up=true",[sourceAccountId])).rows[0];
+        if(cursor&&Number(cursor.verified_head_time)>context.validUntil+60){const seen=(await db.query("SELECT transaction_hash FROM ton_seen_transactions WHERE network_id='ton-mainnet' AND account_id=$1 AND normalized_external_hash=ANY($2::text[])",[sourceAccountId,[normalizedMessageHash,rawMessageHash]])).rows;
           if(!seen.length)return {status:'failed',errorCode:'TON_SIGNED_MESSAGE_EXPIRED_WITHOUT_INCLUSION',finalized:true,complete:true,absenceProven:true,normalizedMessageHash,verifiedHeadSeqno:Number(cursor.verified_head_seqno),verifiedHeadTime:Number(cursor.verified_head_time)};
         }
       }return {status:'processing'};
@@ -53,12 +54,21 @@ export function createReconciler({rpc,db=null}){
     const head=(await rpc.head()).last.seqno;
     if(indexed.some(row=>!Number.isSafeInteger(row.mc_block_seqno)||row.mc_block_seqno>head))return {status:'processing'};
     const records=[];for(const row of indexed)records.push(await verifiedRecord(rpc,row,head));
-    const root=records.find(row=>row.owner===context.from&&row.tx.inMessage?.info.type==='external-in'&&externalMessageHash(row.tx.inMessage)===normalizedMessageHash);
+    const root=records.find(row=>row.owner===(context.feeSponsor?.from??context.from)&&row.tx.inMessage?.info.type==='external-in'&&externalMessageHash(row.tx.inMessage)===normalizedMessageHash);
     if(!root)throw fail('TON_TRACE_SOURCE_MISMATCH');
     const evidence={finalized:true,complete:true,traceId:trace.trace_id,transactionHash:root.hash,masterchainSeqno:Math.max(...records.map(row=>row.mcSeqno)),totalFeeAtomic:records.reduce((sum,row)=>sum+row.tx.totalFees.coins,0n).toString()};
     const desc=root.tx.description;
     if(desc.type!=='generic')return {status:'under_review'};
     if(desc.aborted||desc.actionPhase&&!desc.actionPhase.success||desc.actionPhase?.skippedActions>0)return {status:'failed',errorCode:'TON_SOURCE_EXECUTION_FAILED',...evidence};
+    if(context.feeSponsor){
+      const relays=[...root.tx.outMessages.values()].filter(msg=>msg.info.type==='internal'&&msg.info.dest.toRawString()===context.from&&msg.info.value.coins.toString()===context.feeSponsor.amountAtomic);
+      if(relays.length!==1)return {status:'under_review',errorCode:'TON_SPONSOR_MESSAGE_MISMATCH'};
+      const child=records.find(row=>row.owner===context.from&&row.tx.inMessage?.info.type==='internal'&&messageHash(row.tx.inMessage)===messageHash(relays[0]));
+      if(!child)return {status:'under_review',errorCode:'TON_SPONSOR_CHILD_EVIDENCE_MISSING'};
+      const childDescription=child.tx.description;
+      if(childDescription.type!=='generic'||childDescription.aborted||childDescription.computePhase?.success!==true||
+          childDescription.actionPhase&&!childDescription.actionPhase.success)return {status:'failed',errorCode:'TON_SPONSORED_CHILD_FAILED',...evidence};
+    }
     if(context.asset.kind==='native'){
       const sent=[...root.tx.outMessages.values()].filter(msg=>msg.info.type==='internal'&&msg.info.dest.toRawString()===context.to&&msg.info.value.coins.toString()===context.amountAtomic);
       if(sent.length!==1)return {status:'under_review'};

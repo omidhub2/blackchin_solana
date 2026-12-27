@@ -37,13 +37,32 @@ function outgoingMessage(context) {
   } else throw fail('TON_ASSET_REQUIRED');
   return message;
 }
+function sponsoredMessage(context, child, body) {
+  const payer = context.feeSponsor;
+  if (context.asset?.kind !== 'jetton' || !Number.isInteger(context.accountIndex) || context.accountIndex <= 0 ||
+      payer?.accountIndex !== 0 || address(payer.from) !== address(context.to) ||
+      address(payer.from) === address(context.from) || !Number.isSafeInteger(payer.seqno) || payer.seqno < 0 ||
+      !['active','uninitialized'].includes(payer.sourceState) ||
+      payer.sourceState === 'uninitialized' && payer.seqno !== 0 ||
+      atomic(payer.amountAtomic) > atomic(context.maxFeeAtomic)) throw fail('TON_FEE_SPONSOR_REJECTED');
+  return internal({ to: child.address, value: atomic(payer.amountAtomic), bounce: true,
+    init: context.sourceState === 'uninitialized' ? child.init : undefined, body });
+}
 // Signature placeholder is for read-only fee emulation with ignore_chksig=true.
 // This does not produce an authorized payment and never leaves via broadcast.
 export async function feeDraft(context,publicKey) {
   const wallet=walletFromPublicKey(publicKey);
   if(wallet.address.toRawString()!==address(context.from))throw fail('TON_SIGNER_ADDRESS_MISMATCH');
-  const body=await wallet.createTransfer({seqno:context.seqno,timeout:context.validUntil,signer:async()=>Buffer.alloc(64),authType:'external',sendMode:SendMode.PAY_GAS_SEPARATELY|SendMode.IGNORE_ERRORS,messages:[outgoingMessage(context)]});
-  return {body:body.toBoc().toString('base64'),initCode:context.sourceState==='uninitialized'?wallet.init.code.toBoc().toString('base64'):'',initData:context.sourceState==='uninitialized'?wallet.init.data.toBoc().toString('base64'):''};
+  let sender = wallet, state = context.sourceState;
+  let body=await wallet.createTransfer({seqno:context.seqno,timeout:context.validUntil,signer:async()=>Buffer.alloc(64),authType:context.feeSponsor?'internal':'external',sendMode:SendMode.PAY_GAS_SEPARATELY|SendMode.IGNORE_ERRORS,messages:[outgoingMessage(context)]});
+  if (context.feeSponsor) {
+    const message = sponsoredMessage(context, wallet, body);
+    sender = walletFromPublicKey(context.feeSponsor.publicKey);
+    if (sender.address.toRawString() !== address(context.feeSponsor.from)) throw fail('TON_FEE_SPONSOR_REJECTED');
+    state = context.feeSponsor.sourceState;
+    body = await sender.createTransfer({seqno:context.feeSponsor.seqno,timeout:context.validUntil,signer:async()=>Buffer.alloc(64),authType:'external',sendMode:3,messages:[message]});
+  }
+  return {body:body.toBoc().toString('base64'),initCode:state==='uninitialized'?sender.init.code.toBoc().toString('base64'):'',initData:state==='uninitialized'?sender.init.data.toBoc().toString('base64'):''};
 }
 
 // TEP-467 identity survives validator normalization of src/init/importFee.
@@ -66,8 +85,19 @@ export function signIntent(seed, context, now = Date.now()) {
     if (wallet.address.toRawString() !== address(context.from)) throw fail('TON_SIGNER_ADDRESS_MISMATCH');
     if (address(context.from) === address(context.to)) throw fail('SELF_TRANSFER_REJECTED');
     const message = outgoingMessage(context);
-    const body = wallet.createTransfer({ seqno: context.seqno, timeout: context.validUntil, secretKey: pair.secretKey, authType: 'external', sendMode: SendMode.PAY_GAS_SEPARATELY | SendMode.IGNORE_ERRORS, messages: [message] });
-    const cell = beginCell().store(storeMessage(external({ to: wallet.address, init: context.sourceState === 'uninitialized' ? wallet.init : undefined, body }))).endCell();
+    let body = wallet.createTransfer({ seqno: context.seqno, timeout: context.validUntil, secretKey: pair.secretKey, authType: context.feeSponsor ? 'internal' : 'external', sendMode: SendMode.PAY_GAS_SEPARATELY | SendMode.IGNORE_ERRORS, messages: [message] });
+    let sender = wallet, state = context.sourceState;
+    if (context.feeSponsor) {
+      const relayed = sponsoredMessage(context, wallet, body);
+      body = withWallet(seed, 0, (payer, keys) => {
+        if (payer.address.toRawString() !== address(context.feeSponsor.from) ||
+            keys.publicKey.toString('hex') !== context.feeSponsor.publicKey) throw fail('TON_FEE_SPONSOR_REJECTED');
+        sender = payer;
+        return payer.createTransfer({seqno:context.feeSponsor.seqno,timeout:context.validUntil,secretKey:keys.secretKey,authType:'external',sendMode:3,messages:[relayed]});
+      });
+      state = context.feeSponsor.sourceState;
+    }
+    const cell = beginCell().store(storeMessage(external({ to: sender.address, init: state === 'uninitialized' ? sender.init : undefined, body }))).endCell();
     const signedBoc=cell.toBoc().toString('base64');
     return { signedBoc, messageHash: cell.hash().toString('hex'), normalizedMessageHash:normalizedExternalHash(signedBoc), from: wallet.address.toRawString(), seqno: context.seqno, validUntil: context.validUntil };
   });
