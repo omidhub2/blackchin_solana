@@ -23,7 +23,7 @@ for path in ['/identity','/networks/bsc-mainnet/health','/networks/bsc-mainnet/a
         request=urllib.request.Request(values['WALWEL_CORE_URL']+path,headers={'X-API-Key':values['WALWEL_CORE_API_KEY'],'Accept':'application/json'})
         with urllib.request.urlopen(request,timeout=20) as response:data=json.load(response)
         if path=='/identity':emit('walwel_core_identity',ok=str(data.get('tenantId'))==values['WALWEL_TENANT_ID'] and data.get('purpose')=='walwel')
-        elif path.endswith('health'):emit('bsc_health',ready=data.get('ready'),executionReady=data.get('executionReady'),withdrawalsEnabled=data.get('withdrawalsEnabled'))
+        elif path.endswith('health'):emit('bsc_health',ready=data.get('ready'),executionReady=data.get('executionReady'),withdrawalsEnabled=data.get('withdrawalsEnabled'),policyMode=data.get('policyMode'))
         else:emit('assets',enabled=sum(row.get('enabled') is True for row in data.get('items',[])))
     except urllib.error.HTTPError as error:emit('core'+path,ok=False,httpStatus=error.code)
     except Exception:emit('core'+path,ok=False,error='PROBE_UNAVAILABLE')
