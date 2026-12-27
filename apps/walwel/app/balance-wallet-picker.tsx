@@ -2,12 +2,12 @@
 
 import {useCallback,useEffect,useId,useRef,useState,type CSSProperties,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {Check,ChevronDown,Layers,Search,Wallet,X} from 'lucide-react';
+import {Check,ChevronDown,Search,Wallet,X} from 'lucide-react';
 import {useI18n} from './i18n';
 
 type Account={id:string;rootId:string;label:string;index:number;kind:string;address:string};
 type Root={id:string;label:string};
-type Choice={value:string;title:string;detail:string;group:string|null;all?:boolean;account?:boolean};
+type Choice={value:string;title:string;detail:string;group:string;account?:boolean};
 type Props={networkId:string;networkName:string;roots:Root[];accounts:Account[];value:string;disabled?:boolean;formatAddress:(address:string)=>string;onChange:(value:string)=>void};
 const shorten=(address:string)=>address.length>22?address.slice(0,9)+'…'+address.slice(-7):address;
 
@@ -15,7 +15,7 @@ export function BalanceWalletPicker({networkId,networkName,roots,accounts,value,
  const {t}=useI18n(),id=useId(),trigger=useRef<HTMLButtonElement>(null),popup=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),list=useRef<HTMLDivElement>(null);
  const optionRefs=useRef(new Map<string,HTMLButtonElement>());
  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[active,setActive]=useState(0),[position,setPosition]=useState<CSSProperties>({});
- const choices:Choice[]=[{value:'all',title:t('All wallets'),detail:networkName,group:null,all:true}];
+ const choices:Choice[]=[];
  for(const root of roots){
   const children=accounts.filter(a=>a.rootId===root.id).sort((a,b)=>a.index-b.index);
   choices.push({value:'root:'+root.id,title:t('All children'),detail:children.length+' '+t('accounts'),group:root.id});
@@ -68,7 +68,7 @@ export function BalanceWalletPicker({networkId,networkName,roots,accounts,value,
 
  return <div className="mw-balance-picker">
   <button ref={trigger} type="button" className="mw-balance-picker-trigger" aria-label={t('Wallet and Child account')} aria-haspopup="dialog" aria-expanded={open} aria-controls={open?id:undefined} disabled={disabled} onClick={()=>open?close():expand()} onKeyDown={event=>{if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();expand(event.key==='ArrowUp');}}}>
-   <span className="mw-picker-trigger-icon">{current?.all?<Layers size={19}/>:<Wallet size={19}/>}</span>
+   <span className="mw-picker-trigger-icon"><Wallet size={19}/></span>
    <span className="mw-picker-trigger-copy"><strong>{currentRoot?.label??current?.title??t('No wallet selected')}</strong><small>{current?.account?current.title+' · '+current.detail:currentRoot?t('All children'):networkName}</small></span>
    <ChevronDown size={17} className={open?'is-open':''}/>
   </button>
@@ -79,7 +79,7 @@ export function BalanceWalletPicker({networkId,networkName,roots,accounts,value,
     {filtered.map((choice,index)=><div key={choice.value}>
      {choice.group&&choice.group!==filtered[index-1]?.group&&<div className="mw-wallet-popover-group"><Wallet size={13}/><span>{roots.find(root=>root.id===choice.group)?.label}</span></div>}
      <button ref={node=>{if(node)optionRefs.current.set(choice.value,node);else optionRefs.current.delete(choice.value);}} type="button" role="option" id={id+'-option-'+index} aria-label={choice.title+' · '+choice.detail} aria-selected={value===choice.value} tabIndex={-1} className={'mw-wallet-choice'+(choice.account?' is-child':'')} data-value={choice.value} data-active={index===active} onPointerMove={()=>setActive(index)} onClick={()=>choose(choice)}>
-      <span className="mw-wallet-choice-icon">{choice.all?<Layers size={18}/>:choice.account?<span>{accounts.find(account=>'account:'+account.id===choice.value)?.index}</span>:<Wallet size={18}/>}</span>
+      <span className="mw-wallet-choice-icon">{choice.account?<span>{accounts.find(account=>'account:'+account.id===choice.value)?.index}</span>:<Wallet size={18}/>}</span>
       <span className="mw-wallet-choice-copy"><strong>{choice.title}</strong><small className={choice.account?'is-address':''}>{choice.detail}</small></span>
       {value===choice.value&&<span className="mw-wallet-choice-check"><Check size={15}/></span>}
      </button>
