@@ -3,6 +3,15 @@ import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {walletNetworks} from '../shared/networks.mjs';
+import {tokenIconCatalog} from '../shared/token-icon-catalog.mjs';
+const usdtContracts={
+ 'bsc-mainnet':'0x55d398326f99059ff775485246999027b3197955',
+ 'ethereum-mainnet':'0xdac17f958d2ee523a2206206994597c13d831ec7',
+ 'polygon-mainnet':'0xc2132d05d31c914a87c6611c10748aeb04b58e8f',
+ 'tron-mainnet':'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+ 'ton-mainnet':'0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe',
+ 'solana-mainnet':'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
+};
 const origin=process.env.WALWEL_UI_ORIGIN??'http://127.0.0.1:3103';
 const output=new URL('../../../build/walwel-multichain-ui/',import.meta.url);await mkdir(output,{recursive:true});
 const browser=await chromium.launch({headless:true,channel:process.env.WALWEL_BROWSER_CHANNEL??'msedge'});
@@ -15,7 +24,8 @@ try{
   const n=walletNetworks.find(n=>n.id===(url.searchParams.get('networkId')??body?.networkId))??walletNetworks[0],rootId='root-'+n.id;
   const address=n.family==='solana'?'E65AeeGhoAuyPnSD1Sz5tjWT89XKTm48EH7LRbo1kSv6':n.family==='tron'?'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7':'0x60e03bb594f081bb827b5704d99a6575ecc35430';
   const accountId='child-0-'+n.id;const nativeAtomic=(125n*10n**BigInt(n.decimals-2)).toString();
-  const tokens=[{id:n.id+':native',symbol:n.symbol,name:n.name,kind:'native',decimals:n.decimals,contract:null,visible:true,transferSupported:true,amount:'1.25',amountAtomic:nativeAtomic},...(n.family==='solana'?[]:[{id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:n.family==='tron'?'trc20':'erc20',decimals:6,contract:n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':n.id==='bsc-mainnet'?'0x55d398326f99059ff775485246999027b3197955':'0x'+'b'.repeat(40),visible:true,transferSupported:true,amount:'25.5',amountAtomic:'25500000'},{id:n.id+':usdc',symbol:'USDC',name:'USD Coin',kind:'erc20',decimals:6,contract:'0x'+'c'.repeat(40),visible:preferences.get(n.id+':usdc')??false,transferSupported:true,amount:'0',amountAtomic:'0'}])];
+  const tokens=[{id:n.id+':native',symbol:n.symbol,name:n.name,kind:'native',decimals:n.decimals,contract:null,visible:true,transferSupported:true,amount:'1.25',amountAtomic:nativeAtomic},...(n.family==='solana'?[]:[{id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:n.family==='tron'?'trc20':'erc20',decimals:6,contract:usdtContracts[n.id],visible:true,transferSupported:true,amount:'25.5',amountAtomic:'25500000'},{id:n.id+':usdc',symbol:'USDC',name:'USD Coin',kind:'erc20',decimals:6,contract:'0x'+'c'.repeat(40),visible:preferences.get(n.id+':usdc')??false,transferSupported:true,amount:'0',amountAtomic:'0'}])];
+  if(n.family==='solana')tokens.push({id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:'spl',decimals:6,contract:usdtContracts[n.id],visible:true,transferSupported:false,amount:'25.5',amountAtomic:'25500000'});
   if(n.family!=='solana')tokens.push({id:n.id+':zero',symbol:'ZERO',name:'Zero balance fixture',kind:'erc20',decimals:6,contract:'0x'+'d'.repeat(40),visible:true,transferSupported:true,amount:'0',amountAtomic:'0'});
   if(path.endsWith('/assets')&&path.startsWith('/accounts/')){
    const key=n.id+':'+path.split('/')[2];balanceReads.set(key,(balanceReads.get(key)??0)+1);
@@ -58,7 +68,7 @@ try{
  await page.waitForFunction(()=>document.documentElement.dir==='ltr');
  await page.setViewportSize({width:1440,height:1100});
  await page.getByRole('button',{name:'Manage tokens',exact:true}).waitFor();
- for(const n of walletNetworks){await page.getByRole('button',{name:n.name,exact:true}).click();await page.locator('.mw-network-switch').filter({hasText:n.name}).waitFor();await page.locator('.mw-asset-row').filter({hasText:n.symbol}).first().waitFor();await page.getByRole('button',{name:'My wallets',exact:true}).first().click();assert.match(await page.locator('.mw-wallet-group').first().innerText(),/Child 0[\s\S]*Child 1/);await page.getByRole('button',{name:'Overview',exact:true}).first().click();}
+ for(const n of walletNetworks){await page.getByRole('button',{name:n.name,exact:true}).click();await page.locator('.mw-network-switch').filter({hasText:n.name}).waitFor();await page.locator('.mw-asset-row').filter({hasText:n.symbol}).first().waitFor();await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();const image=page.locator('.mw-main-amount .mw-token-mark img');await image.waitFor();assert.equal(await image.getAttribute('src'),tokenIconCatalog[n.id][usdtContracts[n.id]]);await page.waitForFunction(()=>document.querySelector('.mw-main-amount .mw-token-mark img')?.naturalWidth>0);await page.locator('.mw-asset-row').filter({hasText:n.symbol}).first().click();await page.getByRole('button',{name:'My wallets',exact:true}).first().click();assert.match(await page.locator('.mw-wallet-group').first().innerText(),/Child 0[\s\S]*Child 1/);await page.getByRole('button',{name:'Overview',exact:true}).first().click();}
  await page.getByRole('button',{name:'BNB Smart Chain',exact:true}).click();
 
  const usdtIcon='/networks/tokens/bsc/0x55d398326f99059ff775485246999027b3197955.png';
@@ -110,5 +120,5 @@ try{
  await page.getByRole('button',{name:'Close dialog',exact:true}).click();await page.getByRole('button',{name:'Receive',exact:true}).click();await page.getByText('Token contract',{exact:false}).waitFor();assert.match(await page.locator('dialog').innerText(),/Polygon/);await page.getByRole('button',{name:'Close dialog',exact:true}).click();
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(200);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile horizontal overflow');await page.screenshot({path:new URL('mobile-dark.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
  await page.getByLabel('Color theme',{exact:true}).selectOption('light');await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await page.screenshot({path:new URL('mobile-light.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
- assert.deepEqual(errors,[]);assert.equal(writes.filter(r=>r.path.endsWith('/confirm')).length,1);console.log('Walwel browser checks passed: five network scopes, Child labels, tokens, exact transfer review, automatic authorization, receive QR, dark/light and mobile. No real request submitted.');
+ assert.deepEqual(errors,[]);assert.equal(writes.filter(r=>r.path.endsWith('/confirm')).length,1);console.log('Walwel browser checks passed: six network scopes and token logos, Child labels, tokens, exact transfer review, automatic authorization, receive QR, dark/light and mobile. No real request submitted.');
 }finally{await browser.close();}
