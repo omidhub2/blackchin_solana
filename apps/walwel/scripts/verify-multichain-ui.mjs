@@ -15,7 +15,7 @@ try{
   const n=walletNetworks.find(n=>n.id===(url.searchParams.get('networkId')??body?.networkId))??walletNetworks[0],rootId='root-'+n.id;
   const address=n.family==='solana'?'E65AeeGhoAuyPnSD1Sz5tjWT89XKTm48EH7LRbo1kSv6':n.family==='tron'?'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7':'0x60e03bb594f081bb827b5704d99a6575ecc35430';
   const accountId='child-0-'+n.id;const nativeAtomic=(125n*10n**BigInt(n.decimals-2)).toString();
-  const tokens=[{id:n.id+':native',symbol:n.symbol,name:n.name,kind:'native',decimals:n.decimals,contract:null,visible:true,transferSupported:true,amount:'1.25',amountAtomic:nativeAtomic},...(n.family==='solana'?[]:[{id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:n.family==='tron'?'trc20':'erc20',decimals:6,contract:n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'b'.repeat(40),visible:true,transferSupported:true,amount:'25.5',amountAtomic:'25500000'},{id:n.id+':usdc',symbol:'USDC',name:'USD Coin',kind:'erc20',decimals:6,contract:'0x'+'c'.repeat(40),visible:preferences.get(n.id+':usdc')??false,transferSupported:true,amount:'0',amountAtomic:'0'}])];
+  const tokens=[{id:n.id+':native',symbol:n.symbol,name:n.name,kind:'native',decimals:n.decimals,contract:null,visible:true,transferSupported:true,amount:'1.25',amountAtomic:nativeAtomic},...(n.family==='solana'?[]:[{id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:n.family==='tron'?'trc20':'erc20',decimals:6,contract:n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':n.id==='bsc-mainnet'?'0x55d398326f99059ff775485246999027b3197955':'0x'+'b'.repeat(40),visible:true,transferSupported:true,amount:'25.5',amountAtomic:'25500000'},{id:n.id+':usdc',symbol:'USDC',name:'USD Coin',kind:'erc20',decimals:6,contract:'0x'+'c'.repeat(40),visible:preferences.get(n.id+':usdc')??false,transferSupported:true,amount:'0',amountAtomic:'0'}])];
   if(n.family!=='solana')tokens.push({id:n.id+':zero',symbol:'ZERO',name:'Zero balance fixture',kind:'erc20',decimals:6,contract:'0x'+'d'.repeat(40),visible:true,transferSupported:true,amount:'0',amountAtomic:'0'});
   if(path.endsWith('/assets')&&path.startsWith('/accounts/')){
    const key=n.id+':'+path.split('/')[2];balanceReads.set(key,(balanceReads.get(key)??0)+1);
@@ -60,6 +60,16 @@ try{
  await page.getByRole('button',{name:'Manage tokens',exact:true}).waitFor();
  for(const n of walletNetworks){await page.getByRole('button',{name:n.name,exact:true}).click();await page.locator('.mw-network-switch').filter({hasText:n.name}).waitFor();await page.locator('.mw-asset-row').filter({hasText:n.symbol}).first().waitFor();await page.getByRole('button',{name:'My wallets',exact:true}).first().click();assert.match(await page.locator('.mw-wallet-group').first().innerText(),/Child 0[\s\S]*Child 1/);await page.getByRole('button',{name:'Overview',exact:true}).first().click();}
  await page.getByRole('button',{name:'BNB Smart Chain',exact:true}).click();
+
+ const usdtIcon='/networks/tokens/bsc/0x55d398326f99059ff775485246999027b3197955.png';
+ await page.locator('.mw-asset-row').filter({hasText:'USDT'}).click();
+ const heroIcon=page.locator('.mw-main-amount .mw-token-mark img');
+ await heroIcon.waitFor();
+ assert.equal(await heroIcon.getAttribute('src'),usdtIcon);
+ await page.waitForFunction(()=>document.querySelector('.mw-main-amount .mw-token-mark img')?.naturalWidth>0);
+ assert.match(await page.locator('.mw-main-amount').innerText(),/25.5/);
+ await page.locator('.mw-asset-row').filter({hasText:'BNB'}).first().click();
+ await page.waitForFunction(()=>document.querySelector('.mw-main-amount .mw-token-mark img')?.getAttribute('src')==='/networks/bsc-mainnet.png');
  await page.locator('.mw-asset-row').filter({hasText:'ZERO'}).waitFor();
  await page.getByRole('switch',{name:'Hide zero balances',exact:true}).check();
  await page.waitForFunction(()=>!Array.from(document.querySelectorAll('.mw-asset-row')).some(r=>r.textContent.includes('ZERO')));

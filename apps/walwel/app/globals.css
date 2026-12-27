@@ -706,3 +706,7 @@ input:not([type=checkbox]):focus,textarea:focus,select:focus{border-color:var(--
 .mw-notification-panel>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .mw-notification-panel>p{font-size:12px;line-height:1.7;border-top:1px solid var(--line);padding-top:12px;overflow-wrap:anywhere}
 @media(max-width:550px){.mw-notification-panel{position:fixed;inset-inline:16px;top:120px;width:auto}}
+
+.mw-token-mark>img{display:block;width:100%;height:100%;object-fit:contain;border-radius:50%}
+.mw-main-amount>.mw-asset-icon,.mw-main-amount>.mw-network-icon{align-self:center;letter-spacing:normal}
+.mw-main-amount-value{min-width:0;overflow-wrap:anywhere}
