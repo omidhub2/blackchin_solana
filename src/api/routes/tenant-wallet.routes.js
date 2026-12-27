@@ -203,6 +203,13 @@ export async function tenantWalletRoutes(app) {
     const index = requireSafeInteger(parsed, 'accountIndex', { min: 0, max: 2_147_483_647 });
     return services(request).getAccountAtIndex(tenantId(request), id, index);
   });
+  app.get('/wallets/:publicKey/usdt-balance', {
+    preHandler: requireTenantScope('wallets:read')
+  }, async request => {
+    const publicKey = requirePublicKey(request.params.publicKey, 'publicKey');
+    return appServices(request).balances.getUsdtBalance(publicKey);
+  });
+
   app.get('/wallets/:publicKey/balance', {
     preHandler: requireTenantScope('wallets:read')
   }, async (request) => {

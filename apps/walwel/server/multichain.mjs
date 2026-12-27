@@ -28,7 +28,13 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
  }
  async function update(action,state,result){await db.query('UPDATE walwel_actions SET state=$2,result=$3::jsonb,updated_at=now() WHERE id=$1 AND user_id=$4',[action.id,state,JSON.stringify(result),action.user_id]);}
  async function metadata(user,n){
-  if(n.family==='solana')return [{id:n.id+':native',symbol:'SOL',name:'Solana',kind:'native',decimals:9,contract:null,visible:true,transferSupported:true}];
+  if(n.family==='solana'){
+   const preferences=(await db.query('SELECT asset_id,visible FROM walwel_asset_preferences WHERE user_id=$1 AND network_id=$2',[user.id,n.id])).rows;
+   return [
+    {id:n.id+':native',symbol:'SOL',name:'Solana',kind:'native',decimals:9,contract:null,visible:true,transferSupported:true},
+    {id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:'spl',decimals:6,contract:'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',visible:preferences.find(p=>p.asset_id===n.id+':usdt')?.visible??true,transferSupported:false}
+   ];
+  }
   let saved=catalogs.get(n.id);
   if(!saved||saved.expires<Date.now()){
    const result=await api(n,'/assets',{timeoutMs:10000});
@@ -52,7 +58,12 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
  }
  async function balance(user,row,n,a){
   if(n.family==='solana'){
-   const r=await core.request('GET','/wallets/'+row.public_key+'/balance',{timeoutMs:4000});
+   if(a.kind==='spl'){
+    const r=await core.request('GET','/wallets/'+row.public_key+'/usdt-balance',{timeoutMs:15000});
+    if(r.network!==network||r.publicKey!==row.public_key||r.mint!==a.contract||r.symbol!==a.symbol||r.decimals!==a.decimals||!atomic(r.amountAtomic))throw fail('Token balance identity mismatch.','CORE_IDENTITY_MISMATCH',503);
+    return {amountAtomic:r.amountAtomic,amount:formatAtomic(r.amountAtomic,a.decimals)};
+   }
+   const r=await core.request('GET','/wallets/'+row.public_key+'/balance',{timeoutMs:15000});
    if(r.network!==network||r.publicKey!==row.public_key||!atomic(String(r.lamports)))throw fail('Balance identity mismatch.','CORE_IDENTITY_MISMATCH',503);
    return {amountAtomic:String(r.lamports),amount:formatAtomic(String(r.lamports),9)};
   }
@@ -154,7 +165,7 @@ export function createMultichainWallets({db,core,auth,legacy,tenantId,network,ex
    for(let i=0;i<assets.length;i+=2)items.push(...await Promise.all(assets.slice(i,i+2).map(async a=>{if(!a.visible)return {...a,amountAtomic:null,amount:null};try{return {...a,...await balance(user,row,n,a),error:null};}catch{return {...a,amountAtomic:null,amount:null,error:'Balance unavailable'};}})));
    return {networkId:n.id,accountId:id,items};
   },
-  async setAssetVisibility(user,input){const n=selected(input.networkId),a=await asset(user,n,input.assetId);if(typeof input.visible!=='boolean'||a.kind==='native'&&!input.visible)throw fail('The network currency stays visible.');if(n.family==='solana')return {ok:true};await db.query('INSERT INTO walwel_asset_preferences(user_id,network_id,asset_id,visible) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,network_id,asset_id) DO UPDATE SET visible=EXCLUDED.visible,updated_at=now()',[user.id,n.id,a.id,input.visible]);return {ok:true};},
+  async setAssetVisibility(user,input){const n=selected(input.networkId),a=await asset(user,n,input.assetId);if(typeof input.visible!=='boolean'||a.kind==='native'&&!input.visible)throw fail('The network currency stays visible.');await db.query('INSERT INTO walwel_asset_preferences(user_id,network_id,asset_id,visible) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,network_id,asset_id) DO UPDATE SET visible=EXCLUDED.visible,updated_at=now()',[user.id,n.id,a.id,input.visible]);return {ok:true};},
   async createRoot(user,input){
    const n=selected(input.networkId);if(n.family==='solana')return legacy.createRoot(user,input);
    if(typeof input.label!=='string'||!input.label.trim()||input.label.length>40||!['hd_child','hot'].includes(input.kind??'hd_child'))throw fail('Enter a wallet name of up to 40 characters.');

@@ -25,6 +25,7 @@ async function fixture(t){
  const assetRows=n=>[{network_id:n.id,id:n.id+':native',symbol:n.symbol,kind:'native',decimals:n.decimals,enabled:true},{network_id:n.id,id:n.id+':token:usdt',symbol:'USDT',kind:n.family==='ton'?'jetton':n.family==='tron'?'trc20':'erc20',decimals:6,contract_address:n.family==='ton'?'0:'+'b'.repeat(64):n.family==='tron'?'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t':'0x'+'b'.repeat(40),enabled:true}];
  const core={request:async(method,path,options={})=>{
   calls.push({method,path,body:options.body,key:options.idempotencyKey,proof:options.proof});
+  if(path.startsWith('/wallets/')&&path.endsWith('/usdt-balance'))return {network:'mainnet-beta',publicKey:path.split('/')[2],mint:'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',symbol:'USDT',decimals:6,amountAtomic:'12345678901234567'};
   if(path.startsWith('/wallets/')&&path.endsWith('/balance'))return {network:'mainnet-beta',publicKey:path.split('/')[2],lamports:'16572750'};
   if(path==='/withdrawals/estimate')return {network:'mainnet-beta',from:options.body.fromPublicKey,to:options.body.toPublicKey,amountLamports:parseAtomic(options.body.amountSol,9),sufficientBalance:true,estimatedFeeSol:'0.000005',amountSol:options.body.amountSol};
   const url=new URL('http://core'+path),segments=url.pathname.split('/'),n=walletNetworks.find(n=>n.id===segments[2]);if(!n)throw Error('Unexpected legacy core access');const route='/'+segments.slice(3).join('/'),body=options.body;
@@ -94,4 +95,19 @@ test('uncertain setup is reconciled with its original root and Child without rep
  assert.deepEqual((await f.wallets.overview(f.a,'polygon-mainnet')).accounts.map(a=>a.index),[0,1]);
  assert.equal(f.calls.filter(c=>c.method==='POST'&&c.path.endsWith('/accounts')).length,2);
  const activity=await f.wallets.activity(f.a,overview.accounts[0].id,'polygon-mainnet');assert.equal(activity.items.length,1);
+});
+
+
+test('Solana USDT balances preserve atomic precision, owner access and token visibility',async t=>{
+ const f=await fixture(t);
+ const result=await f.wallets.accountAssets(f.a,f.solAccount,'solana-mainnet');
+ const token=result.items.find(a=>a.symbol==='USDT');
+ assert.equal(token.amountAtomic,'12345678901234567');
+ assert.equal(token.amount,'12345678901.234567');
+ assert.equal(token.transferSupported,false);
+ await assert.rejects(f.wallets.accountAssets(f.b,f.solAccount,'solana-mainnet'),{code:'NOT_FOUND'});
+ await f.wallets.setAssetVisibility(f.a,{networkId:'solana-mainnet',assetId:token.id,visible:false});
+ assert.equal((await f.wallets.assets(f.a,'solana-mainnet')).items.find(a=>a.symbol==='USDT').visible,false);
+ assert.equal((await f.wallets.assets(f.b,'solana-mainnet')).items.find(a=>a.symbol==='USDT').visible,true);
+ await assert.rejects(f.wallets.prepare(f.a,{networkId:'solana-mainnet',accountId:f.solAccount,assetId:token.id,amount:'1'}),{code:'ASSET_NOT_FOUND'});
 });

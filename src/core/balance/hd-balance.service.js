@@ -73,6 +73,14 @@ export function createBalanceService({ db, rpc, commitment }) {
   }
 
   return Object.freeze({
+    async getUsdtBalance(publicKey) {
+      await requireWallet(db, publicKey);
+      try {
+        return await rpc.getUsdtBalance(publicKey, commitment);
+      } catch (error) {
+        throw toRpcError(error, 'USDT balance');
+      }
+    },
     /**
      * Balance for a single wallet (standalone or HD child).
      */

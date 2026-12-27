@@ -36,6 +36,24 @@ export const solanaRpc = Object.freeze({
       sol: solana.formatLamports(lamports)
     };
   },
+  getUsdtBalance: async (publicKey, requestedCommitment) => {
+    const owner = new PublicKey(publicKey);
+    const mint = new PublicKey('Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB');
+    const result = await connection.getParsedTokenAccountsByOwner(owner, { mint }, requestedCommitment ?? defaultCommitment);
+    if (!Array.isArray(result.value) || result.value.length > 1000) throw new Error('Invalid SPL account response');
+    let amount = 0n;
+    for (const row of result.value) {
+      const info = row.account?.data?.parsed?.info;
+      if (row.account?.owner?.toBase58() !== 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' ||
+          info?.owner !== owner.toBase58() || info?.mint !== mint.toBase58() ||
+          info.tokenAmount?.decimals !== 6 || !/^(0|[1-9][0-9]*)$/.test(info.tokenAmount?.amount ?? '')) {
+        throw new Error('Invalid USDT token account identity');
+      }
+      amount += BigInt(info.tokenAmount.amount);
+    }
+    return { publicKey: owner.toBase58(), network: solanaNetwork, mint: mint.toBase58(),
+      symbol: 'USDT', decimals: 6, amountAtomic: amount.toString() };
+  },
   getSlot: (commitment) => connection.getSlot(commitment ?? defaultCommitment),
   estimateTransfer: (input) => solana.estimateSolTransfer(input),
   estimateSolSweep: (input) => solana.estimateSolSweep(input),
