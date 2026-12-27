@@ -282,7 +282,7 @@ setError('');setCode('');setTransfer(null);setModal(name);if(name==='tokens')set
  const chooseNetwork=(id:string)=>{if(busy)return;if(id===networkId){setModal(null);return;}scope.current++;setData(null);setAssets([]);setAccountId('');setEvents([]);setNetworkId(id);setPage('Overview');setModal(null);setNotice('');};
  const chooseAccount=(id:string)=>{
   if(busy)return;
-  
+
   if(id===accountId)return;
   const cached=accountCache.current.get(cacheKey(networkId,id));
   setAccountId(id);setAssets(cached?.items??[]);setBalanceLoading(!cached);
