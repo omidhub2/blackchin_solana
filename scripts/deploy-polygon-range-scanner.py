@@ -15,6 +15,12 @@ import time
 FILES=('rpc.mjs','config.mjs','scanner.mjs','scanner-range.mjs','rpc-read-policy.mjs')
 UNITS=('blackchin-evm-worker@polygon_mainnet',)
 FOLDER=Path('/etc/blackchin-evm/polygon_mainnet')
+DROP_NAME='zzzzzzzzzzzzzzzzzzzzzzzz-polygon-range-scanner.conf'
+LEGACY_DROP='zzzzzz-polygon-range-scanner.conf'
+
+def require_runtime(run,target):
+    actual=run('systemctl','show',UNITS[0],'-p','WorkingDirectory','--value',capture_output=True,text=True).stdout.strip()
+    if actual!=str(target):raise RuntimeError('POLYGON_RUNTIME_OVERRIDE_SHADOWED')
 
 def scanner_config(config,kind):
     result=dict(config)
@@ -74,6 +80,7 @@ def main(activate,batch=None):
     target=previous.parent/('polygon-ranges-'+revision)
     if previous==target:
         if any((target/'services/evm'/name).read_bytes()!=data for name,data in content.items()):raise RuntimeError('ACTIVE_RANGE_SOURCE_MISMATCH')
+        require_runtime(run,target)
         if batch is not None:tune_batch(tool,helper,batch,activate);return
         print(json.dumps({'alreadyInstalled':True,'status':tool['worker_status']('polygon-mainnet')}));return
     if batch is not None:raise RuntimeError('INSTALL_VERIFIED_RANGE_SCANNER_BEFORE_BATCH_TUNING')
@@ -89,13 +96,19 @@ def main(activate,batch=None):
             write(stage/'POLYGON_RANGE_BASE',(str(previous)+'\n').encode(),0o644,0);stage.chmod(0o755);stage.rename(target)
     if not helper['ENV'].is_file():raise RuntimeError('PROTECTED_PUBLICNODE_TOKEN_REQUIRED')
     token=helper['token_value']();url,_=helper['request_auth']('polygon-mainnet',token,'endpoint-path')
-    originals={};changes={};configs={};drops={}
+    originals={};changes={};configs={};drops={};legacy=None
     for kind,unit in zip(('worker',),UNITS):
         path=FOLDER/(kind+'.json');data,info=protected(path);config=json.loads(data)
         if config.get('rpcUrl')!=url or config.get('tokenLogsUrl')!=url:raise RuntimeError('VERIFIED_PUBLICNODE_CONNECTION_REQUIRED')
         configs[kind]=scanner_config(config,kind);originals[path]=(data,info);changes[path]=(json.dumps(configs[kind],indent=2)+'\n').encode()
-        drop=Path('/etc/systemd/system')/(unit+'.service.d/zzzzzz-polygon-range-scanner.conf')
+        drop=Path('/etc/systemd/system')/(unit+'.service.d/'+DROP_NAME)
         if drop.exists() or drop.is_symlink():raise RuntimeError('EXISTING_RANGE_OVERRIDE_PRESERVED')
+        old=drop.with_name(LEGACY_DROP)
+        if old.exists() or old.is_symlink():
+            info=old.lstat()
+            expected='[Service]\nWorkingDirectory='+str(target)+'\n'
+            if old.is_symlink() or info.st_uid!=0 or info.st_mode&0o022 or old.read_text()!=expected:raise RuntimeError('LEGACY_OVERRIDE_CHANGED')
+            legacy=(old,old.read_bytes())
         drops[unit]=drop
     if not activate:print('Prepared guarded POLYGON runtime. Use --activate for a read-only provider preflight and controlled Polygon worker restart. No cursor/policy/key changed.');return
     backup=Path('/var/backups/blackchin-evm')/('range-scanner-'+time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+'-'+str(os.getpid()));backup.mkdir(mode=0o700,parents=True)
@@ -118,7 +131,9 @@ def main(activate,batch=None):
         print(result.stdout.strip(),flush=True)
         for path,data in changes.items():info=originals[path][1];write(path,data,info.st_mode&0o777,info.st_gid)
         for unit,path in drops.items():path.parent.mkdir(parents=True,exist_ok=True);write(path,('[Service]\nWorkingDirectory='+str(target)+'\n').encode(),0o644,0)
+        if legacy:legacy[0].unlink()
         run('systemctl','daemon-reload');run('systemctl','start',*UNITS,timeout=90)
+        require_runtime(run,target)
         deadline=time.monotonic()+180;verified=False
         while time.monotonic()<deadline:
             status=tool['worker_status']('polygon-mainnet')
@@ -130,6 +145,7 @@ def main(activate,batch=None):
         run('systemctl','stop',*UNITS,timeout=90)
         for path,(data,info) in originals.items():write(path,data,info.st_mode&0o777,info.st_gid)
         for path in drops.values():path.unlink(missing_ok=True)
+        if legacy:write(legacy[0],legacy[1],0o644,0)
         run('systemctl','daemon-reload');run('systemctl','start',*UNITS,timeout=90)
         print('Previous POLYGON runtime/settings restored. Cursor/audit progress retained; no key or policy changed.',flush=True);raise
     print('POLYGON bounded range scanner active; readonly HTTP 429 retries and request pacing enabled. No block skipped, cursor reset, policy/key change or new transfer request created.')
