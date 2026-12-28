@@ -2,6 +2,47 @@
 
 Decision: hold final release. This is a defensive code and operational review, not a penetration test or an independent custody audit.
 
+## Latest checkpoint, 2026-12-29
+
+Release remains on hold. Polygon catch-up is now verified in production and continues automatically. Patched Rust signer binaries and TRON HTTP dependencies still require controlled production deployment. The sections below preserve earlier findings in chronological order; use this checkpoint for the current state.
+
+| Area | Verified state | Evidence |
+| --- | --- | --- |
+| SSH | Key-only defaults persisted; direct root SSH disabled | Operator confirmation and fresh external key login succeeded |
+| Firewall | UFW active, incoming and routed denied, outgoing allowed | Operator status and remote service check; TCP 22, 80, 443 and 9443 allowed for IPv4/IPv6 |
+| Public web access | Core login and Walwel returned HTTPS 200 after firewall activation | External read-only checks; rollback timer inactive |
+| Fail2ban | Active; sshd jail configuration test passed | Operator output showed two bans; remote systemd check confirmed active |
+| Polygon runtime | Range scanner is the effective worker runtime; service active with zero automatic restarts at inspection | Direct systemctl WorkingDirectory and module-presence verification after correcting drop-in precedence |
+| Polygon progress | Catch-up confirmed, not yet complete | Two operator-provided measurements below; workers healthy in both |
+
+### Polygon production measurements
+
+| Sample | Scanner height | Finalized height | Gap |
+| --- | --- | --- | --- |
+| First | 99,839,007 | 99,860,527 | 21,520 |
+| Second | 99,839,457 | 99,860,578 | 21,121 |
+
+The scanner advanced 450 blocks while finalized height advanced 51. The gap decreased by 399 blocks. The sample command included a 60-second pause plus diagnostic runtime; exact elapsed time was not recorded, so no completion time is claimed. Finality and continuity checks remain enabled, and no cursor reset was performed. Last reported worker ages were 8 seconds for custody/withdrawals and 11 seconds for scanner/webhooks. Continue monitoring until the scanner reaches the finalized head and maintains a small, stable processing lag. Finalized height already accounts for the confirmation rule. A successful worker heartbeat alone does not establish current deposits.
+
+### Test evidence at this checkpoint
+
+- Initial JS suite passed 576 tests with 17 environment-gated integration cases skipped. Those 17 cases subsequently passed in separate isolated runs. These are separate runs, not one all-green combined production test.
+- Both locked Rust suites passed after dependency updates, with 12 core tests and one server test. Full disposable PostgreSQL/Vault/Unix socket signer integration also passed after the updates.
+- Six emergency-stop regression cases passed for prepared Walwel sends across the six networks. This verifies blocking before dispatch, not cancellation of previously broadcast transactions.
+- Windows combined rerun encountered memory exhaustion in 13 network suite files. A separate network run with reduced V8 worker count passed 95 tests, with its two PostgreSQL cases tested separately.
+- Polygon candidate code passed eight scanner/RPC regression cases. Four scanner cases also passed with Polygon chain 137 and POL fixtures. Five installer tests passed, including effective-runtime mismatch rejection and systemd override ordering. These runs overlap in coverage and should not be added into one total.
+- Earlier import checks covered 267 files; both Next.js projects passed type checking. No new build or transfer test was run for this documentation checkpoint.
+
+### Remaining release work
+
+1. Verify Polygon catches up and remains current, including recurrent RPC error monitoring.
+2. Deploy and verify the patched Rust signer binary and TRON HTTP dependency tree on the actual service paths. Local dependency fixes do not update a running binary.
+3. Verify encrypted independent backups and rehearse recovery of real backup material in isolation. Only a disposable database restore was tested so far.
+4. Complete runtime/source parity and privileged access review. SSH event matching and limited history patterns cannot exclude compromise.
+5. Review Nginx/API request limits and service monitoring before final release approval.
+
+Code changes are on branch final. No payment, wallet creation or custody-key rotation was performed during this review. The unrelated local apps/wallet-web/next-env.d.ts modification is excluded from this checkpoint.
+
 ## Initial findings before follow-up
 
 1. The TRON API, worker, signer and shared review service still resolve Axios 1.20.0 on the VPS. The TRON package override pins 1.23.0. Build fresh runtime dependencies from the lock file and verify all four effective module paths after controlled deployment. Do not edit shared dependencies in place. The regression and clean-install checks did not change production.
