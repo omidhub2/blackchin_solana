@@ -141,7 +141,12 @@ test(liveDevnet ? 'disposable Devnet transfer through the independent authority 
     let authority = generateKeyPairSync('ed25519');
     docker('exec', pgName, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-c', 'CREATE DATABASE authority_test');
     execFileSync('docker', ['exec', '-i', pgName, 'psql', '-U', 'postgres', '-d', 'authority_test', '-v', 'ON_ERROR_STOP=1'], {
-      input: execFileSync('cat', ['nitro/signer-server/authority-schema.sql']), stdio: ['pipe', 'pipe', 'pipe']
+      input: [
+        'CREATE ROLE "blackchin-authority" NOLOGIN;',
+        ...['authority-schema.sql', 'authority-review-schema.sql', 'authority-collection-schema.sql']
+          .map(file => readFileSync('nitro/signer-server/' + file, 'utf8').replaceAll('blackchin_authority_mainnet', 'authority_test')),
+        readFileSync('apps/walwel/server/authority-schema.sql', 'utf8')
+      ].join('\n'), stdio: ['pipe', 'pipe', 'pipe']
     });
     docker('exec', pgName, 'psql', '-U', 'postgres', '-d', 'authority_test', '-v', 'ON_ERROR_STOP=1', '-c',
       'CREATE ROLE authority_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT SELECT,UPDATE(request_hash,capability) ON signer_authority_approvals TO authority_runtime');

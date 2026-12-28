@@ -29,10 +29,12 @@ test('real PostgreSQL serializes simultaneous native/USDT USD reservations and e
   await db.query("INSERT INTO evm_roots(network_id,tenant_id,id,label,status) VALUES($1,'1',$2,'test','active')",[networkId,root]);
   for(let i=0;i<2;i++)await db.query("INSERT INTO evm_accounts(network_id,tenant_id,id,root_id,account_index,address) VALUES($1,'1',$2,$3,$4,$5)",[networkId,accounts[i],root,i,'0x'+String(i+1).repeat(40)]);
   await db.query("INSERT INTO evm_destinations(network_id,tenant_id,address,label,created_by,status) VALUES($1,'1',$2,'test','first','active')",[networkId,to]);
+  const childZero='0x'+'1'.repeat(40);
+  await db.query("INSERT INTO evm_destinations(network_id,tenant_id,address,label,created_by,status) VALUES($1,'1',$2,'mother','first','active')",[networkId,childZero]);
   const policy=createNetworkPolicy({db,networkId,quotePrice:async a=>({priceE8:a.kind==='native'?'40000000000':'100000000',source:'test',timestamp:Date.now(),contract:a.contract_address??'native'})});
   for(const version of [0,1])await policy.configure('second',{tenantId:'1',maxSingleUsd:'100',dailyLimitUsd:'100',maxFeeAtomic:'10000',expectedVersion:version,frozen:false});
   const engine=createEvmEngine({db,networkId,networkPolicy:policy,executionEnabled:true,rpc:{estimate:async()=>({unsigned:'0x',unsignedHash:genesis,maxFeeAtomic:'1000',nonce:0})}});
-  const results=await Promise.allSettled([engine.submit('1','bnb-concurrent',{accountId:accounts[0],assetId:native,to,amount:'0.2'}),engine.submit('1','usdt-concurrent',{accountId:accounts[1],assetId:token,to,amount:'30'})]);
+  const results=await Promise.allSettled([engine.submit('1','bnb-concurrent',{accountId:accounts[0],assetId:native,to,amount:'0.2'}),engine.submit('1','usdt-concurrent',{accountId:accounts[1],assetId:token,to:childZero,amount:'30'})]);
   assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
   assert.equal(results.find(r=>r.status==='rejected').reason.code,'DAILY_USD_LIMIT_EXCEEDED');
   const total=(await db.query(USD_QUOTA_SQL,[networkId,'1'])).rows[0].used;assert.ok(BigInt(total)<=100000000n);

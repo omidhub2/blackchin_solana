@@ -18,6 +18,7 @@ export async function exerciseCustodyHttp({ db, socketDirectory, client, request
   await provisionTenantContextSecret(db, hmac);
   await db.query('CREATE ROLE http_tenant_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; GRANT blackchin_tenant_runtime TO http_tenant_runtime');
   const tenantPool = new pg.Pool({ host: socketDirectory, user: 'http_tenant_runtime', database: 'app_restored', max: 3 });
+  const previousApprover = process.env.DASHBOARD_SECOND_APPROVER_EMAIL;
   const previousKey = process.env.API_ACCESS_KEY;
   process.env.API_ACCESS_KEY = randomBytes(32).toString('hex');
   const remoteWalletCustody = { async execute(context) { return client.execute(await requestAuthorization(context)); } };
@@ -76,7 +77,14 @@ export async function exerciseCustodyHttp({ db, socketDirectory, client, request
     assert.equal((await call(`${tenant}/hd-wallets/${id}`,{headers:{'x-api-key':other.apiKey}})).status,404);
     const context={operation:'create',tenantId:'42',hdWalletId:String(id),network:'devnet',accountIndex:0};
     await approve(reserved.data.provisioning.approvalReference,context);
-    const provisioned=await call(`${dashboard}/tenants/42/hd-wallets/${id}/provision`,{method:'POST',headers:admin,body:{}});
+    const provisionPath = `${dashboard}/tenants/42/hd-wallets/${id}/provision`;
+    process.env.DASHBOARD_SECOND_APPROVER_EMAIL = 'reviewer@test.invalid';
+    await auth.createUser({email:'reviewer@test.invalid',password,displayName:'reviewer',role:'admin'});
+    const denied = await call(provisionPath,{method:'POST',headers:admin,body:{}});
+    assert.equal(denied.status,403);
+    assert.equal(denied.data.error,'SECOND_APPROVER_REQUIRED');
+    const reviewer = await login('reviewer');
+    const provisioned=await call(provisionPath,{method:'POST',headers:reviewer,body:{}});
     assert.equal(provisioned.status,200,JSON.stringify(provisioned.data));
     assert.equal(provisioned.data.wallet.status,'active');
     await approve(`hd-wallet-derive:42:${id}:0`,{...context,operation:'derive'});
@@ -98,6 +106,7 @@ export async function exerciseCustodyHttp({ db, socketDirectory, client, request
     console.log(JSON.stringify({ custodyHttp:'passed',requests,realLoopbackHttp:true,restrictedTenantRole:true,
       rolesAndCsrf:true,tenantIsolation:true,remoteProvisionAndDerive:true,credentialAndSessionRevocation:true }));
   } finally {
+    if(previousApprover===undefined) delete process.env.DASHBOARD_SECOND_APPROVER_EMAIL; else process.env.DASHBOARD_SECOND_APPROVER_EMAIL=previousApprover;
     await app.close(); await tenantPool.end();
     if(previousKey===undefined) delete process.env.API_ACCESS_KEY; else process.env.API_ACCESS_KEY=previousKey;
   }
