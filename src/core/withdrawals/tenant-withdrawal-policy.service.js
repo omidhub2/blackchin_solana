@@ -73,6 +73,11 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
   if (!db || typeof db.connect !== 'function') {
     throw new TypeError('A PostgreSQL database pool is required');
   }
+  // This flag is request-local to the server-pinned customer tenant. It only
+  // selects customer policy handling; the private Authority still requires the
+  // exact user-MFA proof before any signing permission can be issued.
+  const customerApproval = reference => walwelCustomer === true &&
+    typeof reference === 'string' && /^walwel-approval:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reference);
 
   return Object.freeze({
     async getPolicy(tenantId) {
@@ -682,9 +687,9 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
           LIMIT 1`,
         [tenantId]
       );
-      if (configuredPolicy.rowCount !== 1 ||
+      if (!customerApproval(input.approvalReference) && (configuredPolicy.rowCount !== 1 ||
           configuredPolicy.rows[0].enabled !== true ||
-          configuredPolicy.rows[0].emergency_frozen !== false) {
+          configuredPolicy.rows[0].emergency_frozen !== false)) {
         const error = new Error('Tenant withdrawal policy must be enabled and unfrozen before issuing approvals');
         error.statusCode = 409;
         error.code = 'WITHDRAWAL_POLICY_NOT_READY';
@@ -698,7 +703,7 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
           LIMIT 1`,
         [tenantId, input.network, input.destinationPublicKey]
       );
-      if (destination.rowCount !== 1 && !walwelCustomer && !await isRegisteredCollection(db,tenantId,input.walletPublicKey,input.destinationPublicKey,input.network)) {
+      if (destination.rowCount !== 1 && !customerApproval(input.approvalReference) && !await isRegisteredCollection(db,tenantId,input.walletPublicKey,input.destinationPublicKey,input.network)) {
         const error = new Error('Withdrawal destination must be approved and active before an approval can be issued');
         error.statusCode = 409;
         error.code = 'WITHDRAWAL_DESTINATION_NOT_ACTIVE';
@@ -800,6 +805,8 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
       const requestHash = assertHash(input.requestHash);
       const idempotencyKey = input.idempotencyKey;
       const approvalReference = input.approvalReference;
+      const customerTransfer = customerApproval(approvalReference) &&
+        idempotencyKey === approvalReference.replace('walwel-approval:', 'walwel-withdrawal:');
       const fromPublicKey = input.fromPublicKey;
       const toPublicKey = input.toPublicKey;
       const network = input.network;
@@ -841,7 +848,9 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
         await client.query('BEGIN');
 
         // The row lock is the serialization point for all withdrawals of a
-        // tenant. A missing policy row is deliberately not auto-created.
+        // corporate tenant. A missing policy row is never auto-created.
+        // Customer transfers use their bound one-time approval and private MFA
+        // proof instead of the corporate budget/destination policy.
         const policyResult = await client.query(
           `SELECT enabled, emergency_frozen, max_single_lamports,
                   max_daily_lamports, max_weekly_lamports,
@@ -854,19 +863,19 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
         const policy = policyResult.rows[0] ?? null;
         policyVersion = policy ? String(policy.policy_version) : null;
 
-        if (!policy) {
+        if (!customerTransfer && !policy) {
           await recordDecision('denied', 'POLICY_NOT_CONFIGURED');
-        } else if (!policy.enabled) {
+        } else if (!customerTransfer && !policy.enabled) {
           await recordDecision('denied', 'POLICY_DISABLED');
-        } else if (policy.emergency_frozen) {
+        } else if (!customerTransfer && policy.emergency_frozen) {
           await recordDecision('frozen', 'EMERGENCY_FREEZE_ACTIVE');
-        } else if (
+        } else if (!customerTransfer && (
           toBigInt(policy.max_single_lamports) <= 0n ||
           toBigInt(policy.max_daily_lamports) <= 0n ||
           toBigInt(policy.max_weekly_lamports) <= 0n ||
           Number(policy.max_daily_count) <= 0 ||
           Number(policy.max_weekly_count) <= 0
-        ) {
+        )) {
           // Zero is never interpreted as unlimited for tenant withdrawals.
           await recordDecision('denied', 'POLICY_LIMITS_NOT_CONFIGURED');
         } else {
@@ -880,7 +889,7 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
             [tenantId, network, toPublicKey]
           );
 
-          if (destinationResult.rowCount !== 1 && !walwelCustomer && !await isRegisteredCollection(client,tenantId,fromPublicKey,toPublicKey,network)) {
+          if (destinationResult.rowCount !== 1 && !customerTransfer && !await isRegisteredCollection(client,tenantId,fromPublicKey,toPublicKey,network)) {
             await recordDecision('denied', 'DESTINATION_NOT_ALLOWLISTED');
           } else {
             const approvalResult = await client.query(
@@ -914,7 +923,7 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
                 approval.asset !== 'SOL' ||
                 String(approval.amount_lamports) !== amountLamports) {
               await recordDecision('invalid_approval', 'APPROVAL_INVALID_OR_MISMATCHED');
-            } else if (toBigInt(amountLamports) > toBigInt(policy.max_single_lamports)) {
+            } else if (!customerTransfer && toBigInt(amountLamports) > toBigInt(policy.max_single_lamports)) {
               await recordDecision('limited', 'SINGLE_WITHDRAWAL_LIMIT_EXCEEDED');
             } else {
               const usageResult = await client.query(
@@ -940,13 +949,13 @@ export function createTenantWithdrawalPolicyService({ db, rpc = null, log = () =
               const weeklyCount = Number(usage.weekly_count ?? 0);
               const amount = toBigInt(amountLamports);
 
-              if (dailyAmount + amount > toBigInt(policy.max_daily_lamports)) {
+              if (!customerTransfer && dailyAmount + amount > toBigInt(policy.max_daily_lamports)) {
                 await recordDecision('limited', 'DAILY_WITHDRAWAL_AMOUNT_LIMIT_EXCEEDED');
-              } else if (weeklyAmount + amount > toBigInt(policy.max_weekly_lamports)) {
+              } else if (!customerTransfer && weeklyAmount + amount > toBigInt(policy.max_weekly_lamports)) {
                 await recordDecision('limited', 'WEEKLY_WITHDRAWAL_AMOUNT_LIMIT_EXCEEDED');
-              } else if (dailyCount + 1 > Number(policy.max_daily_count)) {
+              } else if (!customerTransfer && dailyCount + 1 > Number(policy.max_daily_count)) {
                 await recordDecision('limited', 'DAILY_WITHDRAWAL_COUNT_LIMIT_EXCEEDED');
-              } else if (weeklyCount + 1 > Number(policy.max_weekly_count)) {
+              } else if (!customerTransfer && weeklyCount + 1 > Number(policy.max_weekly_count)) {
                 await recordDecision('limited', 'WEEKLY_WITHDRAWAL_COUNT_LIMIT_EXCEEDED');
               } else if (resumeAllowed) {
                 // The original quota reservation remains; do not double count a resumed intent.
