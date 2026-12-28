@@ -16,12 +16,13 @@ const origin=process.env.WALWEL_UI_ORIGIN??'http://127.0.0.1:3103';
 const output=new URL('../../../build/walwel-multichain-ui/',import.meta.url);await mkdir(output,{recursive:true});
 const browser=await chromium.launch({headless:true,channel:process.env.WALWEL_BROWSER_CHANNEL??'msedge'});
 try{
- const page=await browser.newPage({viewport:{width:1440,height:1100}});let signedIn=false;const writes=[],errors=[],preferences=new Map();let confirmationPolls=0;let liveDeposit=false;const balanceReads=new Map();
+ const page=await browser.newPage({viewport:{width:1440,height:1100}});let signedIn=false;const writes=[],errors=[],preferences=new Map();let confirmationPolls=0;let liveDeposit=false;const balanceReads=new Map();let checkingLaunch=false;const launchReads=[];
  const selectBalance=async value=>{await page.getByRole('button',{name:'Wallet and Child account',exact:true}).click();await page.locator('.mw-wallet-choice[data-value="'+value+'"]').click();};
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/api/walwel/**',async route=>{
   const req=route.request(),url=new URL(req.url()),path=url.pathname.slice('/api/walwel'.length),method=req.method();let body=req.postDataJSON(),result={};
   if(method==='POST')writes.push({path,body});
+  if(checkingLaunch&&method==='GET'&&(path==='/wallets'||path==='/assets'||path.endsWith('/assets'))){launchReads.push({path,networkId:url.searchParams.get('networkId'),splashVisible:await page.locator('.wallet-splash').isVisible(),contentInert:await page.locator('.wallet-launch-content').getAttribute('inert')!==null});}
   const n=walletNetworks.find(n=>n.id===(url.searchParams.get('networkId')??body?.networkId))??walletNetworks[0],rootId='root-'+n.id;
   const address=n.family==='solana'?'E65AeeGhoAuyPnSD1Sz5tjWT89XKTm48EH7LRbo1kSv6':n.family==='tron'?'TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7':'0x60e03bb594f081bb827b5704d99a6575ecc35430';
   const accountId='child-0-'+n.id;const nativeAtomic=(125n*10n**BigInt(n.decimals-2)).toString();
@@ -53,7 +54,11 @@ try{
  await page.emulateMedia({colorScheme:'light'});
  const response=await page.goto(origin);await page.locator('.wallet-splash').waitFor();await page.screenshot({path:'build/walwel-splash.png'});await page.getByRole('heading',{name:'Welcome back.'}).waitFor();
  assert.match(response.headers()['content-security-policy'],/nonce-/);assert.doesNotMatch(response.headers()['content-security-policy'],/script-src[^;]*unsafe-inline/);
- signedIn=true;await page.reload();await page.getByRole('heading',{name:'Welcome back, Omid.'}).waitFor();
+ assert.equal(balanceReads.size,0,'Anonymous splash must not request private wallet balances');
+ signedIn=true;checkingLaunch=true;await page.reload();await page.getByRole('heading',{name:'Welcome back, Omid.'}).waitFor();checkingLaunch=false;
+ for(const path of ['/wallets','/assets','/accounts/child-0-solana-mainnet/assets'])assert.ok(launchReads.some(read=>read.path===path&&read.networkId==='solana-mainnet'&&read.splashVisible&&read.contentInert),'Initial wallet data must load behind the splash: '+path);
+ assert.equal(balanceReads.get('solana-mainnet:child-0-solana-mainnet'),1,'Removing the splash must preserve the prepared workspace and its balance cache');
+ assert.equal(await page.locator('.mw-balance-skeleton').count(),0,'The initial fixture balance is ready when the splash ends');
 
 
  await page.getByLabel('Language',{exact:true}).selectOption('fa');
@@ -137,5 +142,5 @@ try{
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(200);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile horizontal overflow');await page.screenshot({path:new URL('mobile-dark.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
  await picker.click();await page.screenshot({path:'build/walwel-picker-mobile-dark.png',animations:'disabled'});assert.ok(await page.evaluate(()=>{const r=document.querySelector('.mw-wallet-popover').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}));await page.getByRole('button',{name:'Close wallet selector',exact:true}).click();
  await page.getByLabel('Color theme',{exact:true}).selectOption('light');await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await page.screenshot({path:new URL('mobile-light.png',output).pathname.replace(/^\/([A-Za-z]:)/,'$1'),fullPage:true,animations:'disabled'});
- assert.deepEqual(errors,[]);assert.equal(writes.filter(r=>r.path.endsWith('/confirm')).length,1);console.log('Walwel browser checks passed: six network scopes and token logos, Child labels, tokens, exact transfer review, automatic authorization, receive QR, dark/light and mobile. No real request submitted.');
+ assert.deepEqual(errors,[]);assert.equal(writes.filter(r=>r.path.endsWith('/confirm')).length,1);console.log('Walwel browser checks passed: authenticated preload during splash without workspace remount, six network scopes and token logos, Child labels, tokens, exact transfer review, automatic authorization, receive QR, dark/light and mobile. No real request submitted.');
 }finally{await browser.close();}
