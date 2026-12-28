@@ -3,16 +3,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { Keypair } from '@solana/web3.js';
 
-import {
-  connectToPostgres,
-  disconnectPostgres,
-  getWalletCount,
-  loadWallet,
-  pool,
-  saveWallet
-} from '../PostgreSQL/walletStorage.js';
-
 test('PostgreSQL wallet storage: encryption, recovery and duplicate protection', async (t) => {
+  if (!process.env.WALLET_TEST_DATABASE_URL) return t.skip('Requires an isolated WALLET_TEST_DATABASE_URL');
+  process.env.DATABASE_URL = process.env.WALLET_TEST_DATABASE_URL;
+  process.env.ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
+  const {connectToPostgres, disconnectPostgres, getWalletCount, loadWallet, pool, saveWallet} =
+    await import('../PostgreSQL/walletStorage.js');
   let publicKey;
   let savedWallet;
   let originalAuthTag;

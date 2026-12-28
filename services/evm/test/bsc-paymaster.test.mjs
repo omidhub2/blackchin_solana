@@ -54,6 +54,10 @@ test('only an underfunded Child can sweep to its own Child 0 through the configu
   });
   const db = { async query(sql, params) {
     if (sql.includes('evm_assets')) return { rows: [asset] };
+    if (sql.includes('account_index=0') && sql.includes('SELECT address')) {
+      assert.deepEqual(params, ['bsc-mainnet','2','root-a']);
+      return {rows: sameRoot ? [{address:payer}] : []};
+    }
     if (sql.includes('account_index=0')) {
       assert.deepEqual(params, ['bsc-mainnet', '2', 'root-a', payer]);
       return { rows: sameRoot ? [{ id: 'child0' }] : [] };
@@ -75,9 +79,9 @@ test('only an underfunded Child can sweep to its own Child 0 through the configu
   allow = false;
   await assert.rejects(estimate(), { code: 'INSUFFICIENT_BALANCE' });
   const before = sponsoredCalls;
-  await assert.rejects(estimate(contract), { code: 'INSUFFICIENT_BALANCE' });
+  await assert.rejects(estimate(contract), { code: 'CHILD_DESTINATION_RESTRICTED' });
   sameRoot = false;
-  await assert.rejects(estimate(), { code: 'INSUFFICIENT_BALANCE' });
+  await assert.rejects(estimate(), { code: 'CHILD_DESTINATION_RESTRICTED' });
   sameRoot = true;
   accountIndex = 0;
   await assert.rejects(estimate(), { code: 'INSUFFICIENT_BALANCE' });

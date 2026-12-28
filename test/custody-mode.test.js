@@ -2,8 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assertLocalCustodyAllowed } from '../src/infrastructure/security/custody-mode.js';
 import { createConfiguredRemoteSigning } from '../src/infrastructure/security/configured-remote-signing.js';
-import { createAndSaveWallet } from '../PostgreSQL/createWallet.js';
-import { loadWallet, loadWalletByPublicKey, saveWallet } from '../PostgreSQL/walletStorage.js';
+// Import checks must never use live database credentials.
+process.env.DATABASE_URL = 'postgresql://fixture:fixture@127.0.0.1:1/fixture?sslmode=verify-full';
+process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+process.env.SOLANA_NETWORK = 'devnet';
+const {createAndSaveWallet} = await import('../PostgreSQL/createWallet.js');
+const {loadWallet, loadWalletByPublicKey, saveWallet} = await import('../PostgreSQL/walletStorage.js');
 
 test('remote signing configuration fails closed on missing settings and invalid modes', () => {
   assert.deepEqual(createConfiguredRemoteSigning({ WALLET_SIGNING_MODE: 'legacy' }), {});

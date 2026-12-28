@@ -6,6 +6,10 @@ import path from 'node:path';
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+// Import checks must never use live database credentials.
+process.env.DATABASE_URL = 'postgresql://fixture:fixture@127.0.0.1:1/fixture?sslmode=verify-full';
+process.env.ENCRYPTION_KEY = 'a'.repeat(64);
+process.env.SOLANA_NETWORK = 'devnet';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const dirs = ['src', 'Solana', 'PostgreSQL', 'config', 'scripts', 'test'];
 const files = [];
@@ -45,7 +49,7 @@ for (const file of files) {
     const target = path.resolve(path.dirname(file), spec);
 
     try {
-      await readFile((target.endsWith('.js') || target.endsWith('.mjs')) ? target : `${target}.js`);
+      await readFile((target.endsWith('.js') || target.endsWith('.mjs') || target.endsWith('.ts')) ? target : `${target}.js`);
     } catch (error) {
       problems += 1;
       console.log(`FAIL file ${relative} -> ${spec}: ${error.code ?? error.message}`);

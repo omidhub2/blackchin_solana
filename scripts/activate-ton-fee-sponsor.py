@@ -72,7 +72,8 @@ def core_readiness():
         response=urllib.request.urlopen('http://127.0.0.1:3000/health/ready',timeout=5)
     except urllib.error.HTTPError as error:
         if error.code!=503:raise
-        response=error
+        error.close()
+        raise RuntimeError("CORE_READINESS_PENDING") from None
     with response:
         result=json.load(response)
     if result.get('ready') is not True:
@@ -167,7 +168,10 @@ def main():
                             str(Path(run('systemctl','show','blackchin-ton-api','-p','WorkingDirectory','--value').stdout.strip())/'services/ton/check.mjs'),
                             '--health','/etc/blackchin-ton/ton_mainnet/api.json')
                         phase='service_active'
-                        run('systemctl','is-active','--quiet',*FILES)
+                        for unit,target in targets.items():
+                            run('systemctl','is-active','--quiet',unit)
+                            if Path(run('systemctl','show',unit,'-p','WorkingDirectory','--value').stdout.strip()).resolve()!=target:
+                                raise RuntimeError('RUNTIME_PATH_MISMATCH')
                         phase='review_listeners'
                         if required_listeners and not required_listeners.issubset(review_listeners()):
                             raise RuntimeError('Private network review listeners are not all ready')

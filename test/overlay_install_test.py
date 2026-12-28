@@ -29,7 +29,7 @@ class OverlayTests(unittest.TestCase):
         import urllib.error
         from unittest.mock import patch
         check=runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/activate-ton-fee-sponsor.py'))['core_readiness']
-        pending=urllib.error.HTTPError('http://127.0.0.1:3000/health/ready',503,'Unavailable',{},io.BytesIO(b'{"ready":false}'))
+        pending=urllib.error.HTTPError('http://127.0.0.1:3000/health/ready',503,'Unavailable',{},io.BytesIO(b'{"ready":true}'))
         with patch('urllib.request.urlopen',side_effect=pending):
             with self.assertRaisesRegex(RuntimeError,'CORE_READINESS_PENDING'):check()
         with patch('urllib.request.urlopen',return_value=io.BytesIO(b'{"ready":true}')):check()

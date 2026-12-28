@@ -27,18 +27,19 @@ for(const selected of [{id:'polygon-mainnet',symbol:'POL',chain:'137'},{id:'bsc-
   await db.query('INSERT INTO evm_instance(network_id,chain_id,genesis_hash) VALUES($1,$2,$3)',[networkId,selected.chain,genesis]);
   await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,enabled) VALUES($1,$2,'native',$3,18,true)",[networkId,native.id,selected.symbol]);
   await db.query("INSERT INTO evm_assets(network_id,id,kind,symbol,decimals,contract_address,code_hash,enabled) VALUES($1,$2,'erc20','USDT',6,$3,$4,true)",[networkId,token.id,token.contract_address,genesis]);
-  const root=randomUUID(),accounts=[randomUUID(),randomUUID()],to='0x'+'c'.repeat(40);
+  const root=randomUUID(),accounts=[randomUUID(),randomUUID()],to='0x'+'1'.repeat(40),external='0x'+'c'.repeat(40);
   await db.query("INSERT INTO evm_roots(network_id,tenant_id,id,label,status) VALUES($1,'1',$2,'Root','active')",[networkId,root]);
   for(let i=0;i<2;i++)await db.query("INSERT INTO evm_accounts(network_id,tenant_id,id,root_id,account_index,address) VALUES($1,'1',$2,$3,$4,$5)",[networkId,accounts[i],root,i,'0x'+String(i+1).repeat(40)]);
   await db.query("INSERT INTO evm_destinations(network_id,tenant_id,address,label,created_by,status) VALUES($1,'1',$2,'test','first','active')",[networkId,to]);
+  await db.query("INSERT INTO evm_destinations(network_id,tenant_id,address,label,created_by,status) VALUES($1,'1',$2,'external','first','active')",[networkId,external]);
   const policy=createNetworkPolicy({db,networkId,quotePrice:async a=>({priceE8:a.kind==='native'?'40000000000':'100000000',source:'test',timestamp:Date.now(),contract:a.contract_address??'native'})});
   assert.equal((await policy.configure('second',{tenantId:'1',maxSingleUsd:'100',dailyLimitUsd:'100',maxFeeAtomic:'10000',expectedVersion:0,frozen:false})).frozen,true);
   await policy.configure('second',{tenantId:'1',maxSingleUsd:'100',dailyLimitUsd:'100',maxFeeAtomic:'10000',expectedVersion:1,frozen:false});
   const rpc={estimate:async()=>({unsigned:'0x',unsignedHash:genesis,maxFeeAtomic:'1000',nonce:0}),verifyNetworkIdentity:async()=>true};
   const engine=createEvmEngine({db,networkId,rpc,networkPolicy:policy,executionEnabled:true});
-  const first=await engine.submit('1','bnb-1',{accountId:accounts[0],assetId:native.id,to,amount:'0.2'}); // $80
+  const first=await engine.submit('1','bnb-1',{accountId:accounts[0],assetId:native.id,to:external,amount:'0.2'}); // $80
   assert.equal(first.usdValue,'80');
-  assert.equal((await engine.submit('1','bnb-1',{accountId:accounts[0],assetId:native.id,to,amount:'0.2'})).replayed,true);
+  assert.equal((await engine.submit('1','bnb-1',{accountId:accounts[0],assetId:native.id,to:external,amount:'0.2'})).replayed,true);
   assert.equal((await db.query('SELECT count(*)::int AS n FROM evm_usd_reservations')).rows[0].n,1);
   await assert.rejects(engine.submit('1','usdt-1',{accountId:accounts[1],assetId:token.id,to,amount:'21'}),{code:'DAILY_USD_LIMIT_EXCEEDED'});
   const second=await engine.submit('1','usdt-2',{accountId:accounts[1],assetId:token.id,to,amount:'20'});assert.equal(second.usdValue,'20');
@@ -48,7 +49,7 @@ for(const selected of [{id:'polygon-mainnet',symbol:'POL',chain:'137'},{id:'bsc-
   await policy.configure('second',{tenantId:'1',maxSingleUsd:'100',dailyLimitUsd:'100',maxFeeAtomic:'10000',expectedVersion:3,frozen:false});
   await db.query("UPDATE evm_withdrawals SET status='failed' WHERE id=$1",[first.id]);
   await db.query('UPDATE evm_nonce_reservations SET released_at=now() WHERE withdrawal_id=$1',[first.id]);
-  const again=await engine.submit('1','bnb-3',{accountId:accounts[0],assetId:native.id,to,amount:'0.2'});assert.equal(again.usdValue,'80');
+  const again=await engine.submit('1','bnb-3',{accountId:accounts[0],assetId:native.id,to:external,amount:'0.2'});assert.equal(again.usdValue,'80');
   await assert.rejects(db.query('UPDATE evm_usd_reservations SET usd_micro=1'),/Append-only/);
  }finally{await db.close();}
 });

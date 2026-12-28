@@ -30,7 +30,9 @@ for(const [networkId,chainId] of [['bsc-mainnet','56'],['ethereum-mainnet','1'],
  const grant=await authority.grant(context);assert.equal(grant.status,'approved');assert.equal(grant.walwelAuthorized,true);assert.equal(verifyCapability(keys.publicKey,grant.capability,context,clock).tenantId,'2');
  clock+=91000;assert.throws(()=>codec.verify(proof,context));assert.equal((await authority.grant(context)).status,'approved','already audited intent may resume after short proof expiry');
  const audit=(await pg.query('SELECT action,reviewer FROM '+family+'_authority_audit')).rows;assert.equal(audit.length,1);assert.equal(audit[0].action,'walwel_user_mfa');
- const corporate={...context,id:randomUUID(),tenantId:'1',requester:{kind:'tenant',tenantId:'1',credentialId:'2',scopes:['withdrawals:submit']}};await authority.enqueue(corporate);assert.equal((await authority.grant(corporate)).status,'pending');
+ const reserved={...context,id:randomUUID(),tenantId:'1',requester:{kind:'tenant',tenantId:'1',credentialId:'2',scopes:['withdrawals:submit']}};
+ await authority.enqueue(reserved);await assert.rejects(authority.grant(reserved),{code:'WALWEL_TRANSFER_PROOF_REJECTED'});
+ const corporate={...context,id:randomUUID(),idempotencyKey:'corporate-'+randomUUID(),tenantId:'1',requester:{kind:'tenant',tenantId:'1',credentialId:'2',scopes:['withdrawals:submit']}};await authority.enqueue(corporate);assert.equal((await authority.grant(corporate)).status,'pending');
  const expired={...context,id:randomUUID()};await authority.enqueue(expired);await assert.rejects(authority.grant(expired),{code:'WALWEL_TRANSFER_PROOF_REJECTED'});
  const unsigned={...context,id:randomUUID(),requester:{...context.requester,walwelProof:null}};await authority.enqueue(unsigned);await assert.rejects(authority.grant(unsigned),{code:'WALWEL_TRANSFER_PROOF_REJECTED'});
 });
