@@ -14,6 +14,7 @@ const persian: Record<string, string> = {
   'No wallets found.':'کیف پولی پیدا نشد.',
   'Try another name or address.':'نام یا آدرس دیگری را جست\u200cوجو کنید.',
   'accounts':'حساب',
+  'Review the full recipient address and network. Final network fees may change. Confirm with your Authenticator code.':'آدرس کامل گیرنده و شبکه را بررسی کنید. کارمزد نهایی ممکن است تغییر کند. با کد دومرحله\u200cای خودتان تأیید کنید.',
   'One HD wallet per network. Add Child accounts to this wallet.':'هر شبکه یک کیف پول HD دارد. حساب‌های فرزند را زیر همین کیف پول اضافه کنید.',
   'Notifications':'اعلان‌ها', 'Clear':'پاک کردن', 'Enable browser notifications':'فعال‌سازی اعلان مرورگر',
   'No new notifications.':'اعلان جدیدی ندارید.', 'Browser notifications enabled.':'اعلان مرورگر فعال شد.',

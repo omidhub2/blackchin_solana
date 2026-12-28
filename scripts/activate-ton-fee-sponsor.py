@@ -99,7 +99,7 @@ def main():
             targets={}
             review_unit='blackchin-dashboard-authority-review'
             required_listeners=review_listeners() if review_unit in FILES else set()
-            if review_unit in FILES and 'services/ton/execution.mjs' in FILES[review_unit]:
+            if review_unit in FILES and any(name.startswith('services/ton/') for name in FILES[review_unit]):
                 required_listeners.add('127.0.0.1:3503')
             try:
                 for unit,names in FILES.items():
@@ -115,7 +115,7 @@ def main():
                             app.rename(target)
                     elif target!=root:
                         raise RuntimeError('Existing staged runtime requires inspection')
-                    if unit == 'blackchin-dashboard-authority-review' and 'services/ton/execution.mjs' in names:
+                    if unit == 'blackchin-dashboard-authority-review' and any(name.startswith('services/ton/') for name in names):
                         # Syntax checks cannot detect a missing relative import through a directory symlink.
                         service_user=run('systemctl','show',unit,'-p','User','--value').stdout.strip()
                         if service_user != 'blackchin-authority-review':

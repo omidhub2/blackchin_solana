@@ -33,6 +33,7 @@ export function buildServer({ services, logger = true, health = null, metrics = 
               'req.headers["idempotency-key"]',
               'req.headers["x-evm-proof"]',
               'req.headers["x-ton-proof"]',
+              'req.headers["x-walwel-proof"]',
               'req.body.token',
               'req.body.password',
               'req.body.totp',

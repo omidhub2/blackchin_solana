@@ -29,6 +29,13 @@ export function createWalwelTransferProof({key,tenantId,now=()=>Date.now()}){
   };
 }
 
+// A wallet transfer cannot fall back to corporate/manual review if a caller
+// drops its purpose marker. A verified proof remains mandatory for signing.
+export function usesWalwelUserMfa(context){
+  return context.operation==='sign'&&(context.requester?.purpose==='walwel'||
+    context.requester?.walwelProof!==undefined||typeof context.idempotencyKey==='string'&&context.idempotencyKey.startsWith('walwel:'));
+}
+
 // Runs only inside the private review service. Business API and workers never
 // receive the HMAC key. A persisted exact context and live credential are required.
 export async function authorizeWalwelTransfer({db,business,context,codec,authorize,prefix,now=()=>Date.now()}){

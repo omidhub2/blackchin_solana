@@ -87,6 +87,7 @@ export function createIndependentAuthority({ db, privateKey, rpc, now = () => Da
       let row = found.rows[0];
       let walwelVerified=walwelProofCodec?.verify(context.walwelProof,context,approvalReference)===true;
       if(context.walwelProof!==undefined&&!walwelVerified)deny();
+      if(context.operation==='sign'&&typeof context.intentId==='string'&&context.intentId.startsWith('walwel-withdrawal:')&&!walwelVerified)deny();
       // Reconciliation recovers only a previously authorized exact message.
       // A lookup capability cannot sign or broadcast a new transfer.
       if(!walwelVerified&&context.operation==='lookup-intent'&&context.tenantId===walwelProofCodec?.tenantId&&context.network===walwelProofCodec.network){

@@ -1,4 +1,4 @@
-import {authorizeWalwelTransfer} from '../../src/infrastructure/security/walwel-transfer-proof.js';
+import {authorizeWalwelTransfer,usesWalwelUserMfa} from '../../src/infrastructure/security/walwel-transfer-proof.js';
 import {digest} from '../../src/core/networks/canonical.js';
 import {TON,fail} from './domain.mjs';
 const network=id=>{if(id!==TON.id)throw fail('TON_MAINNET_REQUIRED');return TON;};
@@ -41,7 +41,7 @@ export function createTonAuthority({ db, networkId, privateKey, rpc, business = 
       } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
     },
     async grant(context) {
-      const walwelTransfer=context.operation==='sign'&&context.requester?.purpose==='walwel';
+      const walwelTransfer=usesWalwelUserMfa(context);
       if(walwelTransfer)await authorizeWalwelTransfer({db,business,context,codec:walwelTransferCodec,authorize:authorizeSetup,prefix:'ton',now});
       // Automatic authorization is restricted to persisted tenant wallet setup.
       // Transfers and dashboard requests retain independent human approval.

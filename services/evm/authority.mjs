@@ -1,4 +1,4 @@
-import {authorizeWalwelTransfer} from '../../src/infrastructure/security/walwel-transfer-proof.js';
+import {authorizeWalwelTransfer,usesWalwelUserMfa} from '../../src/infrastructure/security/walwel-transfer-proof.js';
 import { digest, fail, network } from './domain.mjs';
 import { issueCapability } from './security.mjs';
 
@@ -39,7 +39,7 @@ export function createEvmAuthority({ db, networkId, privateKey, rpc, business = 
       } catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; } finally { client.release(); }
     },
     async grant(context) {
-      const walwelTransfer=context.operation==='sign'&&context.requester?.purpose==='walwel';
+      const walwelTransfer=usesWalwelUserMfa(context);
       if(walwelTransfer)await authorizeWalwelTransfer({db,business,context,codec:walwelTransferCodec,authorize:authorizeSetup,prefix:'evm',now});
       // Automatic authorization is restricted to persisted tenant wallet setup.
       // Transfers and dashboard requests retain independent human approval.

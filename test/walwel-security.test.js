@@ -96,6 +96,10 @@ test('Walwel Authority grants require a valid proof; corporate transfers still q
         assert.equal((await db.query('SELECT * FROM authority_review_requests')).rows.length, 0);
         await assert.rejects(() => authority({ approvalReference: reference, context }));
         await assert.rejects(() => authority({ approvalReference: reference, context: { ...context, lamports: 200000, walwelProof: proof } }));
+        await assert.rejects(() => authority({ approvalReference: 'walwel-mfa-missing-001',
+            context: { ...context, intentId: 'walwel-withdrawal:' + randomUUID() } }));
+        assert.equal((await db.query('SELECT * FROM authority_review_requests')).rows.length, 0,
+            'A wallet request without user proof must not become a second-administrator request');
         await assert.rejects(() => authority({ approvalReference: 'corporate-reference-001', context: { ...context, tenantId: '1' } }), e => e.code === 'AUTHORITY_APPROVAL_PENDING');
         const recovery = 'withdrawal-recovery:' + createHash('sha256').update('2:' + context.intentId).digest('hex');
         const recovered = await authority({ approvalReference: recovery, context: { ...context, operation: 'lookup-intent' } });

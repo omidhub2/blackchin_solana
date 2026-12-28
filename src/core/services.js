@@ -164,7 +164,7 @@ export function createTenantRequestServices(baseServices, tenantDb, tenant = nul
 
   return createServices({
     ...baseServices.deps,
-    ...(process.env.WALLET_SIGNING_MODE==='remote' && tenant?.purpose==='walwel' && request?.headers?.['x-walwel-proof'] && String(tenant?.id)===process.env.WALWEL_TENANT_ID
+    ...(process.env.WALLET_SIGNING_MODE==='remote' && typeof request?.headers?.['x-walwel-proof']==='string' && request.headers['x-walwel-proof'].length>0 && String(tenant?.id)===process.env.WALWEL_TENANT_ID
       ? {...createConfiguredRemoteSigning(process.env,{walwelProof:request.headers['x-walwel-proof']}),walwelCustomer:true}:{}),
     db: tenantDb,
     pool: tenantDb
