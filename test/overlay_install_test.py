@@ -11,6 +11,31 @@ COPY = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/activat
 
 @unittest.skipIf(os.name == 'nt', 'Exercise real POSIX release symlinks on the Linux deployment host')
 class OverlayTests(unittest.TestCase):
+    def test_existing_stage_is_reusable_only_when_overlay_matches(self):
+        module=runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/activate-ton-fee-sponsor.py'))
+        verify=module['verify_staged_overlay']
+        with tempfile.TemporaryDirectory() as temporary:
+            base=Path(temporary);source=base/'source';target=base/'target'
+            source.mkdir();target.mkdir()
+            (source/'module.mjs').write_text('export const valid=true;\n')
+            (target/'module.mjs').write_bytes((source/'module.mjs').read_bytes())
+            verify(target,source,['module.mjs'])
+            (target/'module.mjs').write_text('export const tampered=true;\n')
+            with self.assertRaisesRegex(RuntimeError,'STAGED_SOURCE_MISMATCH'):
+                verify(target,source,['module.mjs'])
+
+    def test_readiness_503_remains_pending_until_full_readiness(self):
+        import io
+        import urllib.error
+        from unittest.mock import patch
+        check=runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/activate-ton-fee-sponsor.py'))['core_readiness']
+        pending=urllib.error.HTTPError('http://127.0.0.1:3000/health/ready',503,'Unavailable',{},io.BytesIO(b'{"ready":false}'))
+        with patch('urllib.request.urlopen',side_effect=pending):
+            with self.assertRaisesRegex(RuntimeError,'CORE_READINESS_PENDING'):check()
+        with patch('urllib.request.urlopen',return_value=io.BytesIO(b'{"ready":true}')):check()
+        with patch('urllib.request.urlopen',return_value=io.BytesIO(b'{"ready":"true"}')):
+            with self.assertRaisesRegex(RuntimeError,'CORE_READINESS_PENDING'):check()
+
     def test_symlinked_ton_service_imports_new_dependency_without_mutating_previous_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             base=Path(temporary); original=base/'ton'; prior=base/'review'; staged=base/'staged'

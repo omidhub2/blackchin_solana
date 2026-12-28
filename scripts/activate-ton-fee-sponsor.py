@@ -57,6 +57,28 @@ def review_listeners():
     return {line.split()[3] for line in sockets if len(line.split())>=4 and 'pid='+pid+',' in line}
 
 
+def verify_staged_overlay(target, source, names):
+    for name in names:
+        candidate=target/name
+        if candidate.is_symlink() or not candidate.is_file() or hashlib.sha256(candidate.read_bytes()).digest()!=hashlib.sha256((source/name).read_bytes()).digest():
+            raise RuntimeError('STAGED_SOURCE_MISMATCH')
+        run('/usr/bin/node','--check',str(candidate))
+
+
+def core_readiness():
+    import urllib.request
+    import urllib.error
+    try:
+        response=urllib.request.urlopen('http://127.0.0.1:3000/health/ready',timeout=5)
+    except urllib.error.HTTPError as error:
+        if error.code!=503:raise
+        response=error
+    with response:
+        result=json.load(response)
+    if result.get('ready') is not True:
+        raise RuntimeError('CORE_READINESS_PENDING')
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('artifact',type=Path)
@@ -101,6 +123,7 @@ def main():
             required_listeners=review_listeners() if review_unit in FILES else set()
             if review_unit in FILES and any(name.startswith('services/ton/') for name in FILES[review_unit]):
                 required_listeners.add('127.0.0.1:3503')
+            phase='stage_sources'
             try:
                 for unit,names in FILES.items():
                     root=roots[unit]
@@ -114,7 +137,9 @@ def main():
                                 run('/usr/bin/node','--check',str(destination))
                             app.rename(target)
                     elif target!=root:
-                        raise RuntimeError('Existing staged runtime requires inspection')
+                        if target.is_symlink() or target.stat().st_uid!=0:
+                            raise RuntimeError('UNTRUSTED_STAGED_RUNTIME')
+                        verify_staged_overlay(target,source,names)
                     if unit == 'blackchin-dashboard-authority-review' and any(name.startswith('services/ton/') for name in names):
                         # Syntax checks cannot detect a missing relative import through a directory symlink.
                         service_user=run('systemctl','show',unit,'-p','User','--value').stdout.strip()
@@ -131,24 +156,32 @@ def main():
                     drop.write_text('[Service]\nWorkingDirectory='+str(target)+'\n')
                     drop.chmod(0o644)
                 run('systemctl','daemon-reload')
+                phase='restart_services'
                 run('systemctl','restart',*FILES)
-                for attempt in range(25):
+                # The Solana scanner's first pass can take longer than the old
+                # 50-second window. Keep full readiness mandatory while warming up.
+                for attempt in range(150):
                     try:
+                        phase='ton_readiness'
                         run('/usr/sbin/runuser','-u','ton_mainnet_api','--','/usr/bin/node',
                             str(Path(run('systemctl','show','blackchin-ton-api','-p','WorkingDirectory','--value').stdout.strip())/'services/ton/check.mjs'),
                             '--health','/etc/blackchin-ton/ton_mainnet/api.json')
+                        phase='service_active'
                         run('systemctl','is-active','--quiet',*FILES)
+                        phase='review_listeners'
                         if required_listeners and not required_listeners.issubset(review_listeners()):
                             raise RuntimeError('Private network review listeners are not all ready')
                         if 'blackchin-api' in FILES:
-                            import urllib.request
-                            with urllib.request.urlopen('http://127.0.0.1:3000/health/ready',timeout=5) as response:
-                                if not json.load(response).get('ready'):raise RuntimeError('Core readiness failed')
+                            phase='core_readiness'
+                            core_readiness()
                         break
                     except (subprocess.CalledProcessError,OSError,RuntimeError):
-                        if attempt==24:raise
+                        if attempt%10==0:
+                            print(json.dumps({'check':'runtime_readiness','phase':phase,'attempt':attempt+1,'ready':False}),flush=True)
+                        if attempt==149:raise
                         time.sleep(2)
             except BaseException:
+                print(json.dumps({'check':'runtime_activation','phase':phase,'ok':False,'restoringPreviousRuntime':True}),flush=True)
                 for drop,old in drops.items():
                     if old is None:drop.unlink(missing_ok=True)
                     else:drop.write_bytes(old)
