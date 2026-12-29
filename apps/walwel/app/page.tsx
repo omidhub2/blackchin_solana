@@ -50,6 +50,11 @@ export default function Home(){
  const applyAuth=(result:{user:User;csrf:string;recoveryPhrase?:string[];activationCode?:string})=>{setUser(result.user);setCsrf(result.csrf);if(result.recoveryPhrase&&result.activationCode)setRecovery({words:result.recoveryPhrase,activationCode:result.activationCode});};
  async function authenticate(event:FormEvent<HTMLFormElement>){event.preventDefault();const form=Object.fromEntries(new FormData(event.currentTarget));await run(async()=>{applyAuth(await request('/auth/'+mode,form));setTotp('');});}
  const logout=()=>run(async()=>{await request('/auth/logout',{});setUser(null);setRecovery(null);setEnrollment(null);setCsrf('');setMode('login');});
+ useEffect(()=>{
+ const params=new URLSearchParams(window.location.search);
+ if(params.get('mode')==='register')setMode('register');
+ if(user?.status==='active'&&user.mfaEnabled&&params.get('next')==='/exchange')window.location.replace('/exchange');
+ },[user?.status,user?.mfaEnabled]);
  const showSplash=loading||!splashElapsed;
  const launch=(content:ReactNode)=><>
   <div className="wallet-launch-content" inert={showSplash} aria-hidden={showSplash?true:undefined}>{content}</div>

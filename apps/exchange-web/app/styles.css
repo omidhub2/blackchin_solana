@@ -2405,3 +2405,17 @@ body{height:100%;overflow:hidden;background:inherit;overscroll-behavior:none}
 .balance-empty{text-align:center;color:var(--muted);padding:40px 10px}
 @media(max-width:1250px){.balance-list .balance-row{grid-template-columns:minmax(120px,1fr) minmax(125px,1fr) 110px 160px;gap:10px}}
 @media(max-width:700px){.balance-list .balance-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:18px 0}.balance-total{text-align:end}.balance-total>bdi{font-size:17px}.balance-row .asset-actions{justify-content:flex-end}.balance-held{grid-column:1/-1;margin:0}.balance-networks>div{inset-inline-end:auto;inset-inline-start:0}}
+
+.live-exchange .live-login{max-width:470px;margin:60px auto;padding:32px}
+.live-exchange form{display:grid;gap:18px;margin:20px 0}
+.live-exchange label{display:grid;gap:8px}
+.live-exchange label.row{display:flex}
+.live-exchange input:not([type=checkbox]),.live-exchange select{background:var(--input);color:var(--ink);border:1px solid var(--line);padding:12px;border-radius:10px;max-width:100%;min-width:0}
+.live-account-controls{display:flex;gap:12px;flex-wrap:wrap;margin:22px 0}
+.live-account-controls select{flex:1}
+.live-address{display:block;overflow-wrap:anywhere;margin:20px 0;font-size:13px}
+.live-dialog{position:fixed;inset:50% auto auto 50%;transform:translate(-50%,-50%);z-index:60;max-height:85dvh;overflow:auto;width:min(520px,92vw);box-shadow:0 0 0 100vmax #0009}
+.live-dialog code{overflow-wrap:anywhere}
+.live-exchange .balance-row{grid-template-columns:minmax(100px,1fr) minmax(140px,1fr) 180px}
+.live-exchange .balance-row small{display:block;color:var(--muted);margin-top:6px}
+@media(max-width:700px){.live-exchange .balance-row{grid-template-columns:1fr 1fr}.live-exchange .balance-row .asset-actions{grid-column:1/-1}.live-exchange .live-login{margin:20px 0}}

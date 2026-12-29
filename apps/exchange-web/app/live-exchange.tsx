@@ -1,0 +1,78 @@
+"use client";
+import {useCallback,useEffect,useRef,useState, type FormEvent} from 'react';
+import {QRCodeSVG} from 'qrcode.react';
+import {Wallet,LogOut,ArrowDownLeft,ArrowUpRight,RefreshCw,Sun,Moon} from 'lucide-react';
+import {Trade} from './trade';
+import {useFeed,Snapshot,Level} from './feed';
+import {assets as catalog,amount as parseAmount,Book} from './model';
+import {SplashScreen} from './splash';
+import {NetworkPicker} from './network-picker';
+import {networks} from './model';
+type User={id:string;name:string;email:string;status:string;mfaEnabled:boolean};
+type Account={id:string;rootId:string;label:string;address:string;index:number;kind:string};
+type Root={id:string;state:string;label:string};
+type Asset={id:string;symbol:string;name:string;amount:string|null;amountAtomic:string|null;visible:boolean;transferSupported:boolean;error?:string};
+type Overview={roots:Root[];accounts:Account[]};
+type Operation={id:string;state:string;code?:string;hash?:string;signature?:string};
+const translate=(fa:string,_en:string)=>fa;
+const positive=(value:string|null)=>!!value&&/^\d+$/.test(value)&&BigInt(value)>0n;
+export default function LiveExchange(){
+ const [user,setUser]=useState<User|null>(null),[csrf,setCsrf]=useState(''),[ready,setReady]=useState(false),[splash,setSplash]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [view,setView]=useState('wallet'),[symbol,setSymbol]=useState('ETH'),[quote,setQuote]=useState('TMN');
+ const feed=useFeed<Snapshot>(user?'prices':'');const trades=useFeed<(Level&{buy:boolean,time:string})[]>(user&&view==='trade'?'trades&pair='+symbol+quote:'');
+ const [dark,setDark]=useState(true),[network,setNetwork]=useState('bsc'),[overview,setOverview]=useState<Overview>(),[account,setAccount]=useState(''),[assets,setAssets]=useState<Asset[]>([]),[zero,setZero]=useState(true),[query,setQuery]=useState('');
+ const [dialog,setDialog]=useState<'receive'|'send'|'child'|null>(null),[totp,setTotp]=useState(''),[operation,setOperation]=useState<Operation>(),[asset,setAsset]=useState(''),[to,setTo]=useState(''),[amount,setAmount]=useState(''),[estimate,setEstimate]=useState<Record<string,string>>();
+ const csrfRef=useRef(''),generation=useRef(0);const networkId=network+'-mainnet';
+ const request=useCallback(async(path:string,body?:unknown)=>{
+ const response=await fetch('/api/walwel'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json','X-CSRF-Token':csrfRef.current})},body:body===undefined?undefined:JSON.stringify(body)});
+ let data;try{data=await response.json()}catch{throw Error('اتصال به سرویس ولت برقرار نیست.')}
+ if(!response.ok){if(response.status===401)setUser(null);throw Error(data.message||'درخواست انجام نشد. پیش از تکرار، وضعیت آن را بررسی کنید.')}
+ return data;
+ },[]);
+ function applySession(data:{user:User|null;csrf?:string}){setUser(data.user);csrfRef.current=data.csrf??'';setCsrf(csrfRef.current)}
+ const session=useCallback(async()=>{try{applySession(await request('/auth/session'));setError('')}catch(e){setError((e as Error).message)}finally{setReady(true)}},[request]);
+ useEffect(()=>{session();const timer=setTimeout(()=>setSplash(false),3000);setDark(localStorage.exchangeTheme!=='light');return()=>clearTimeout(timer)},[session]);
+ useEffect(()=>{document.documentElement.dataset.exchangeTheme=dark?'dark':'light';localStorage.exchangeTheme=dark?'dark':'light'},[dark]);
+ const run=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');try{await fn()}catch(e){setError((e as Error).message)}finally{setBusy(false)}};
+ const refresh=useCallback(async()=>{
+ const version=++generation.current;
+ const result:Overview=await request('/wallets?networkId='+networkId);
+ if(version!==generation.current)return;
+ setOverview(result);setAccount(previous=>result.accounts.some(a=>a.id===previous)?previous:result.accounts[0]?.id??'');
+ },[networkId,request]);
+ useEffect(()=>{generation.current++;setOverview(undefined);setAccount('');setAssets([]);setDialog(null);setOperation(undefined);if(!user||user.status!=='active')return;refresh().catch(e=>setError(e.message));const timer=setInterval(()=>refresh().catch(()=>{}),20000);return()=>{generation.current++;clearInterval(timer)}},[user?.id,networkId,refresh]);
+ useEffect(()=>{setAssets([]);if(!account||!user)return;let active=true;const load=()=>request('/accounts/'+encodeURIComponent(account)+'/assets?networkId='+networkId).then(data=>{if(active)setAssets(data.assets??data.items??[])}).catch(e=>{if(active)setError(e.message)});load();const timer=setInterval(load,15000);return()=>{active=false;clearInterval(timer)}},[account,networkId,user?.id,request]);
+ useEffect(()=>{if(!operation||!['executing','processing','pending','awaiting_authority'].includes(operation.state))return;let active=true;const timer=setInterval(()=>request('/actions/'+encodeURIComponent(operation.id)+'?networkId='+networkId).then(data=>{if(active){setOperation(data);refresh().catch(()=>{})}}).catch(e=>{if(active)setError(e.message)}),3000);return()=>{active=false;clearInterval(timer)}},[operation?.id,operation?.state,networkId,request,refresh]);
+ const marketBook:Book={funds:Object.fromEntries(assets.filter(a=>catalog.some(c=>c.id===a.symbol)).map(a=>[a.symbol,parseAmount(a.amount??'0')])),orders:[]};
+ const selected=overview?.accounts.find(a=>a.id===account);
+ const root=overview?.roots.find(r=>r.id===selected?.rootId)??overview?.roots.find(r=>r.state==='active');
+ async function login(event:FormEvent<HTMLFormElement>){event.preventDefault();const form=Object.fromEntries(new FormData(event.currentTarget));await run(async()=>applySession(await request('/auth/login',form)))}
+ function open(mode:typeof dialog){setDialog(mode);setTotp('');setOperation(undefined);setEstimate(undefined);setTo('');setAmount('');setError('');setAsset(assets.find(a=>a.transferSupported&&positive(a.amountAtomic))?.id??'')}
+ return <div className={'shell live-exchange '+(dark?'dark':'light')} dir="rtl">
+ {(splash||!ready)&&<SplashScreen t={translate}/>}
+ <div className="exchange-workspace" inert={splash||!ready}>
+ <aside><a className="brand" href="#wallet" dir="rtl"><span className="brand-symbol"><img src="/brand/symbol.png" alt=""/></span><span className="exchange-logo" dir="ltr"><span className="brand-wordmark"><img src="/brand/wordmark.png" alt="WALWEL"/></span><span>EXCHANGE</span></span></a>
+ <p>{user?.name}</p><nav><a className={view==="wallet"?"active":""} onClick={()=>setView("wallet")} href="#wallet"><Wallet size={19}/>کیف پول</a><a className={view==="trade"?"active":""} href="#trade" onClick={()=>setView("trade")}>بازار و نمودار</a><a href="/">ولت و امنیت حساب</a></nav>
+ {user&&<button className="sign-out" disabled={busy} onClick={()=>run(async()=>{await request('/auth/logout',{});applySession({user:null});setAssets([]);setOverview(undefined)})}><LogOut size={18}/>خروج</button>}</aside>
+ <main><header className="between"><h1>کیف پول اکسچنج</h1><button aria-label="Theme" onClick={()=>setDark(!dark)}>{dark?<Sun/>:<Moon/>}</button></header><article>
+ {error&&<div className="alert" role="alert">{error}<button disabled={busy} onClick={()=>user?run(refresh):session()}>بررسی دوباره</button></div>}
+ {!user?<section className="card live-login"><h2>ورود به حساب وال‌ول</h2><p>با همان ایمیل، رمز عبور و Authenticator کیف پول وارد شوید.</p><form onSubmit={login}><label>ایمیل<input name="email" type="email" autoComplete="username" required/></label><label>رمز عبور<input name="password" type="password" autoComplete="current-password" required/></label><label>کد Authenticator<input name="totp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required/></label><button className="primary wide" disabled={busy||!ready}>ورود</button></form><a href="/?mode=register&next=/exchange">ثبت‌نام و فعال‌سازی حساب</a></section>:
+ user.status!=='active'||!user.mfaEnabled?<section className="card"><h2>فعال‌سازی حساب</h2><a className="primary" href="/?next=/exchange">تکمیل بازیابی و Authenticator در ولت</a></section>:<>
+ <NetworkPicker selected={network} onSelect={id=>{if(!id)return;setNetwork(id);const next=catalog.find(a=>a.id===symbol&&a.chains.includes(id))??catalog.find(a=>a.chains.includes(id));if(next){setSymbol(next.id);if(next.id==="USDT")setQuote("TMN")}}} t={translate}/>
+ {view==="trade"?<Trade key={symbol+network} network={network} feed={feed} trades={trades} tradable={catalog.filter(a=>a.chains.includes(network))} symbol={catalog.find(a=>a.id===symbol)?.chains.includes(network)?symbol:catalog.find(a=>a.chains.includes(network))!.id} choose={s=>{setSymbol(s);if(s==="USDT")setQuote("TMN")}} book={marketBook} review={()=>{}} full dark={dark} quote={quote} setQuote={setQuote} t={translate} execution={false}/>:<section className="card"><div className="between"><h2>حساب‌های شما · {networks[network]}</h2><button disabled={busy} onClick={()=>run(refresh)}><RefreshCw size={17}/></button></div>
+ <div className="live-account-controls"><select aria-label="Child account" value={account} onChange={e=>setAccount(e.target.value)}>{overview?.accounts.map(a=><option key={a.id} value={a.id}>{a.label} · Child {a.index}</option>)}</select><button className="primary" disabled={!root||root.state!=='active'||busy} onClick={()=>open('child')}>ایجاد Child برای واریز</button></div>
+ {selected&&<code className="live-address" dir="ltr">{selected.address}</code>}
+ {!overview?<p>دریافت حساب‌ها…</p>:!overview.accounts.length?<p>هنوز حسابی در این شبکه ندارید. <a href="/">HD را در ولت ایجاد کنید</a> تا Child به همان HD اضافه شود.</p>:null}
+ <div className="between filters"><label className="row"><input type="checkbox" checked={zero} onChange={e=>setZero(e.target.checked)}/>فقط دارایی‌های دارای موجودی</label><input aria-label="Search asset" placeholder="جستجوی ارز" value={query} onChange={e=>setQuery(e.target.value)}/></div>
+ <div className="balance-list asset-grid">{assets.filter(a=>(!zero||positive(a.amountAtomic))&&(a.symbol+' '+a.name).toLowerCase().includes(query.toLowerCase())).map(a=><section className="asset-tile balance-row" key={a.id}><div><strong>{a.symbol}</strong><small>{a.name}</small></div><div className="balance-total"><bdi>{a.amount??'در دسترس نیست'} {a.symbol}</bdi></div><div className="asset-actions"><button onClick={()=>open('receive')}><ArrowDownLeft size={16}/>واریز</button><button disabled={!a.transferSupported} onClick={()=>{open('send');setAsset(a.id)}}><ArrowUpRight size={16}/>برداشت</button></div></section>)}</div>
+ {account&&!assets.some(a=>positive(a.amountAtomic))&&<p className="balance-empty">دارایی دارای موجودی یافت نشد. <button onClick={()=>open('receive')}>دریافت آدرس واریز</button></p>}
+ </section>}</>}
+ {dialog&&<section role="dialog" aria-modal="true" className="live-dialog card"><div className="between"><h2>{dialog==='receive'?'واریز':dialog==='child'?'ساخت Child':'برداشت'}</h2><button disabled={busy} onClick={()=>setDialog(null)}>بستن</button></div>
+ {dialog==='receive'&&selected&&<><p>{networks[network]} · Child {selected.index}</p><QRCodeSVG value={selected.address} size={180}/><code className="live-address" dir="ltr">{selected.address}</code><p>فقط دارایی‌های همین شبکه را به این آدرس بفرستید.</p></>}
+ {operation&&<div role="status"><p>{operation.state}</p><code>{operation.id}</code><p>{operation.code}</p>{(operation.hash||operation.signature)&&<code>{operation.hash||operation.signature}</code>}<p>قبل از ایجاد درخواست جایگزین، وضعیت همین درخواست را بررسی کنید.</p></div>}
+ {dialog==='child'&&!operation&&<form onSubmit={e=>{e.preventDefault();if(!root)return;run(async()=>{setOperation(await request('/wallets/'+encodeURIComponent(root.id)+'/accounts',{networkId,kind:'hd_child',totp}));setTotp('');await refresh()})}}><p>Child به HD فعلی «{root?.label}» اضافه می‌شود.</p><label>کد Authenticator<input required pattern="[0-9]{6}" maxLength={6} inputMode="numeric" autoComplete="one-time-code" value={totp} onChange={e=>setTotp(e.target.value)}/></label><button className="primary" disabled={busy||!root||!csrf}>ایجاد Child</button></form>}
+ {dialog==='send'&&!operation&&<form onSubmit={e=>{e.preventDefault();run(async()=>{const result=await request('/transfers/prepare',{networkId,accountId:account,assetId:asset,to:to.trim(),amount});setOperation(result);setEstimate(result.estimate)})}}><label>دارایی<select value={asset} onChange={e=>setAsset(e.target.value)}>{assets.filter(a=>a.transferSupported).map(a=><option key={a.id} value={a.id}>{a.symbol}</option>)}</select></label><label>آدرس مقصد<input required value={to} onChange={e=>setTo(e.target.value)}/></label><label>مبلغ<input required inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)}/></label><button className="primary" disabled={busy}>بررسی برداشت</button></form>}
+ {dialog==='send'&&operation?.state==='prepared'&&estimate&&<form onSubmit={e=>{e.preventDefault();run(async()=>{setOperation(await request('/transfers/'+encodeURIComponent(operation.id)+'/confirm',{networkId,totp}));setTotp('');await refresh()})}}><p>از <code>{estimate.from}</code> به <code>{estimate.to}</code></p><p>{estimate.amount??estimate.amountSol} {estimate.symbol}</p><p>کارمزد برآوردی {estimate.feeAmount??estimate.estimatedFeeSol} {estimate.nativeSymbol}</p><label>کد Authenticator<input required pattern="[0-9]{6}" maxLength={6} inputMode="numeric" value={totp} onChange={e=>setTotp(e.target.value)}/></label><button className="primary" disabled={busy}>تأیید برداشت</button></form>}
+ </section>}
+ </article></main></div></div>
+}

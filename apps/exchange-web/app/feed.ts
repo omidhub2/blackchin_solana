@@ -29,7 +29,7 @@ export function useFeed<T>(query: string, delay = 6000) {
     async function poll() {
       controller = new AbortController();
       try {
-        const res = await fetch("/api/market?kind=" + query, {
+        const res = await fetch((process.env.NEXT_PUBLIC_EXCHANGE_BASE_PATH||"")+"/api/market?kind=" + query, {
           signal: controller.signal,
           cache: "no-store",
         });

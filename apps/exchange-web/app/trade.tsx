@@ -20,7 +20,7 @@ export function Trade({
   choose,
   book,
   review,
-  full,
+  full,execution=true,
   dark,
   quote,
   setQuote,
@@ -41,7 +41,7 @@ export function Trade({
   choose: (s: string) => void;
   book: Book;
   review: (o: Order) => void;
-  full: boolean;
+  execution?:boolean;full: boolean;
   dark: boolean;
   quote: string;
   setQuote: (s: string) => void;
@@ -91,6 +91,7 @@ export function Trade({
   }
   const form = (
     <section className="card trade">
+      {!execution&&<p className="small">نمایش بازار · سرویس اجرای سفارش هنوز متصل نیست</p>}
       <h2>
         {full
           ? t("ثبت سفارش", "Place order")
@@ -255,7 +256,7 @@ export function Trade({
       <button
         className={"primary wide " + (!buy ? "negative" : "")}
         disabled={
-          !market ||
+          !execution || !market ||
           !activeAsset.chains.includes(chain) ||
           d.credit <= 0n ||
           d.total <= 0n ||

@@ -1,4 +1,5 @@
 ﻿"use client";
+export {default} from "./live-exchange";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
@@ -65,7 +66,7 @@ const pages = [
   "profile",
   "security",
 ];
-export default function Exchange() {
+export function ExchangePreview() {
   const [launching,setLaunching]=useState(true);
   useEffect(()=>{const timer=setTimeout(()=>setLaunching(false),3000);return ()=>clearTimeout(timer)},[]);
   const [signedOut, setSignedOut] = useState(false);
@@ -80,7 +81,7 @@ export default function Exchange() {
   const [filter, tab] = useState(0),
     [query, search] = useState(""),
     [favorites, star] = useState(["ETH", "USDT"]),
-    [zero, toggle] = useState(false);
+    [zero, toggle] = useState(true);
   const summary = useFeed<Snapshot>(signedOut ? "" : "prices");
   const [network, setNetwork] = useState("");
   const [depositAsset, setDepositAsset] = useState<string>();
