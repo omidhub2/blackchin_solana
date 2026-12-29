@@ -2378,3 +2378,30 @@ body{height:100%;overflow:hidden;background:inherit;overscroll-behavior:none}
 @keyframes splash-travel{from{transform:translateX(-110%)}to{transform:translateX(330%)}}
 @keyframes splash-breathe{50%{transform:scale(1.05);opacity:.5}}
 @media(prefers-reduced-motion:reduce){.splash-halo,.splash-progress>span{animation:none}.splash-progress>span{width:100%}}
+
+/* A quiet balance list with secondary network information on demand. */
+.asset-grid.balance-list{display:flex;flex-direction:column;gap:0}
+.balance-list .balance-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(150px,1fr) 140px 170px;align-items:center;gap:18px;padding:20px 4px;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none;background:transparent;backdrop-filter:none}
+.balance-row:last-child{border-bottom:0}
+.balance-identity{gap:13px}.balance-identity img{border-radius:50%;object-fit:contain}
+.balance-identity strong{font-size:14px;font-weight:650}
+.balance-identity small{margin-top:5px;font-size:12px;color:var(--muted)}
+.balance-total{display:grid;gap:6px;min-width:0}
+.balance-total>bdi{font-size:18px;font-weight:650;overflow-wrap:anywhere}
+.balance-total>bdi span{font-size:12px;font-weight:400;color:var(--muted)}
+.balance-total>small{font-size:12px;color:var(--muted)}
+.balance-networks{position:relative;font-size:12px;color:var(--muted)}
+.balance-networks summary{display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none;min-height:40px}
+.balance-networks summary::-webkit-details-marker{display:none}
+.network-icon-stack{display:flex;direction:ltr;padding-right:4px}
+.network-icon-stack img{height:22px;width:22px;border:2px solid var(--surface);border-radius:50%;margin-right:-5px;object-fit:contain;background:var(--surface)}
+.balance-networks>div{position:absolute;top:100%;inset-inline-end:0;min-width:180px;z-index:3;display:grid;gap:10px;padding:14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
+.balance-networks>div span{display:flex;align-items:center;gap:8px;white-space:nowrap}.balance-networks>div img{width:20px;height:20px;object-fit:contain}
+.balance-row .asset-actions{display:flex;gap:8px;border:0;padding:0}
+.balance-row .asset-actions button{display:flex;align-items:center;justify-content:center;gap:5px;min-height:38px;padding:8px 12px;font-size:12px;border-radius:9px;background:transparent;color:var(--muted)}
+.balance-row .asset-actions button:last-child{background:var(--tint);color:var(--accent)}
+.balance-row .asset-actions button:hover{background:var(--surface-hover)}
+.balance-held{grid-column:2/-1;margin-top:-10px;color:var(--muted);font-size:11px}
+.balance-empty{text-align:center;color:var(--muted);padding:40px 10px}
+@media(max-width:1250px){.balance-list .balance-row{grid-template-columns:minmax(120px,1fr) minmax(125px,1fr) 110px 160px;gap:10px}}
+@media(max-width:700px){.balance-list .balance-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:18px 0}.balance-total{text-align:end}.balance-total>bdi{font-size:17px}.balance-row .asset-actions{justify-content:flex-end}.balance-held{grid-column:1/-1;margin:0}.balance-networks>div{inset-inline-end:auto;inset-inline-start:0}}

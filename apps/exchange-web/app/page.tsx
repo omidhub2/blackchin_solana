@@ -563,7 +563,7 @@ export default function Exchange() {
                   </p>
                 )}
                 {wallet ? (
-                  <AssetCards
+                  <AssetCards prices={feed.value}
                     list={list}
                     book={book}
                     hidden={hidden}
