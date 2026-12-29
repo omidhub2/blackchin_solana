@@ -9,34 +9,75 @@ body {
     sans-serif;
 }
 .shell {
-  --bg: #11151c;
-  --card: #1b2029;
-  --line: #2c3440;
-  --soft: #242b36;
-  --muted: #a2afc2;
-  --ink: #f2f6ff;
-  --cyan: #49d9ee;
-  --green: #43d9a8;
-  --red: #ff8296;
-  --tint: #183842;
-  --side: 226px;
-  background: var(--bg);
+  --ink: #e2e8f0;
+  --muted: #a9b5c5;
+  --green: #67dcef;
+  --forest: #122a3a;
+  --pale: #253d46;
+  --line: #454a55;
+  --paper: #303238;
+  --surface: #27292e;
+  --surface-soft: #32363f;
+  --surface-hover: #3c424d;
+  --input: #20232a;
+  --accent: #67dcef;
+  --accent-bright: #22d3ee;
+  --accent-soft: #203e49;
+  --focus: #67dcef;
+  --success-bg: #1e3c32;
+  --success: #91e2ba;
+  --warning-bg: #45391d;
+  --warning: #f2d080;
+  --danger-bg: #422930;
+  --danger: #ffb5bd;
+  --danger-line: #70434d;
+  --shadow: 0 8px 20px rgba(8, 9, 12, 0.24);
+  --mobile-nav: rgba(39, 41, 46, 0.97);
+  --bg: var(--paper);
+  --card: var(--surface);
+  --soft: var(--surface-soft);
+  --cyan: var(--accent);
+  --green: var(--success);
+  --red: var(--danger);
+  --tint: var(--accent-soft);
+  --side: 248px;
+  background: var(--paper);
   color: var(--ink);
-  min-height: 100vh;
+  min-height: 100dvh;
   color-scheme: dark;
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
-.light {
-  --bg: #f1f5f9;
-  --card: white;
-  --line: #dce4ec;
-  --soft: #edf2f7;
-  --muted: #58697e;
-  --ink: #17263a;
-  --cyan: #007290;
-  --green: #007654;
-  --red: #c43150;
-  --tint: #dcf6fa;
+.shell.light {
+  --ink: #172333;
+  --muted: #526174;
+  --green: #036f87;
+  --forest: #122a3a;
+  --mint: #40bc96;
+  --pale: #e7f2f6;
+  --line: #d5dde6;
+  --paper: #f3f5f8;
+  --surface: #fff;
+  --surface-soft: #eaf0f5;
+  --surface-hover: #e1eaf2;
+  --input: #f8fafc;
+  --accent: #036f87;
+  --accent-bright: #06b6d4;
+  --accent-soft: #e0f2f7;
+  --focus: #0284c7;
+  --success-bg: #e5f5ee;
+  --success: #166448;
+  --warning-bg: #fff3d6;
+  --warning: #805a08;
+  --danger-bg: #fff0ee;
+  --danger: #a12c3c;
+  --danger-line: #efc5cb;
+  --hero-muted: #bdd4e0;
+  --hero-button: #a5e8f4;
+  --shadow: 0 8px 20px rgba(8, 9, 12, 0.07);
+  --backdrop: rgba(5, 8, 16, 0.6);
+  --mobile-nav: rgba(255, 255, 255, 0.96);
+  --radius: 16px;
   color-scheme: light;
 }
 button,
@@ -139,15 +180,16 @@ aside {
   border-inline-end: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  padding: 0 16px 16px;
+  padding: 30px 23px 24px;
   z-index: 5;
   overflow: auto;
 }
 .brand {
   font: bold 23px/1.1 Arial;
   letter-spacing: 1px;
-  justify-content: center;
-  min-height: 88px;
+  justify-content: flex-start;
+  min-height: 42px;
+  margin-bottom: 0;
 }
 .brand small {
   font: 10px Arial;
@@ -163,7 +205,7 @@ nav {
   flex: 1;
 }
 nav small {
-  padding: 19px 16px 9px;
+  padding: 16px 16px 9px;
 }
 nav a,
 .profile {
@@ -172,12 +214,12 @@ nav a,
   border-radius: 12px;
   color: var(--muted);
   gap: 13px;
-  margin: 3px 0;
+  margin: 0;
 }
 nav a:hover,
 .tools button:hover,
 .market:not(.head):hover {
-  background: var(--soft);
+  background: var(--surface-hover);
 }
 nav a.active,
 .tabs .on,
@@ -205,7 +247,8 @@ main {
   margin-inline-start: var(--side);
 }
 header {
-  height: 74px;
+  height: 80px;
+  background: var(--surface);
   padding: 0 3%;
   border-bottom: 1px solid var(--line);
 }
@@ -246,9 +289,9 @@ h2 {
   display: none;
 }
 article {
-  max-width: 1550px;
+  max-width: 1390px;
   margin: auto;
-  padding: 26px 3%;
+  padding: 40px 32px 20px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 22px;
@@ -259,9 +302,9 @@ dialog {
   color: var(--ink);
   padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 19px;
+  border-radius: 20px;
   min-width: 0;
-  box-shadow: 0 4px 16px #04182708;
+  box-shadow: var(--shadow);
 }
 .portfolio,
 .split,
@@ -304,12 +347,12 @@ dialog {
   font-size: 14px;
 }
 button.primary {
-  background: #25cbe7;
+  background: linear-gradient(110deg, var(--accent-bright), #0ea5e9);
   color: #07252f;
   font-weight: 700;
 }
 button.primary:hover {
-  background: #64e3f6;
+  background: linear-gradient(110deg, #22d3ee, #38bdf8);
 }
 button.negative {
   background: #ff8999;
@@ -351,7 +394,7 @@ label > input:not([type="checkbox"]),
 label > select {
   border: 1px solid var(--line);
   border-radius: 11px;
-  background: var(--bg);
+  background: var(--input);
   padding: 10px 12px;
 }
 .search {
@@ -432,7 +475,7 @@ dialog label {
   gap: 6px;
 }
 .sides {
-  background: var(--bg);
+  background: var(--input);
   padding: 4px;
   border-radius: 12px;
 }
@@ -539,7 +582,7 @@ footer {
 }
 @media (max-width: 1250px) {
   .shell {
-    --side: 194px;
+    --side: 215px;
   }
   .card {
     padding: 17px;
@@ -731,7 +774,7 @@ footer {
 }
 .network-tile,
 .asset-tile {
-  background: color-mix(in srgb, var(--card) 90%, transparent);
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
   border: 1px solid var(--line);
   border-radius: 17px;
   box-shadow:
@@ -822,7 +865,7 @@ footer {
   gap: 12px;
   padding: 17px;
   min-width: 0;
-  background-color: var(--bg);
+  background-color: var(--surface);
 }
 .asset-tile > .row img {
   object-fit: contain;
@@ -1043,5 +1086,161 @@ footer {
   .transfer-types button {
     padding: 7px;
     gap: 4px;
+  }
+}
+
+/* Navigation, account identity and balance surface follow Walwel's workspace. */
+nav a {
+  min-height: 48px;
+  padding: 13px 16px;
+  font-size: 12px;
+  font-weight: 400;
+  gap: 13px;
+}
+nav a.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+  font-weight: 600;
+}
+[dir="rtl"] nav a.active {
+  box-shadow: inset -3px 0 var(--accent);
+}
+.nav-indicator {
+  margin-inline-start: auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.wallet-personal {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 0 25px;
+  margin-top: 27px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 26px;
+  text-align: start;
+}
+.wallet-personal > strong {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+.wallet-personal > div {
+  flex: 1;
+}
+.wallet-personal > div strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.wallet-personal small {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.wallet-personal > svg {
+  color: var(--accent);
+}
+aside > nav {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+.profile {
+  margin-top: 30px;
+}
+.portfolio {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  align-items: stretch;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+}
+.summary {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid #335368;
+  background: linear-gradient(120deg, #102b3c 0%, #143c4b 75%, #215658 100%);
+  border-radius: 22px;
+  padding: 23px 30px 27px;
+  color: #f6fafc;
+  min-height: 305px;
+}
+.summary::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  width: 280px;
+  height: 280px;
+  border: 1px solid #77dcca1c;
+  border-radius: 50%;
+  inset-inline-end: -95px;
+  top: -35px;
+  box-shadow:
+    0 0 0 45px #77dcca05,
+    0 0 0 90px #77dcca04;
+}
+.summary .muted,
+.summary .small,
+.summary .value button {
+  color: #b4ced9;
+}
+.summary .value {
+  flex-wrap: wrap;
+}
+.summary .actions {
+  flex-wrap: wrap;
+}
+.summary .actions button {
+  background: #d9f5ef;
+  color: #143a3b;
+  border-radius: 12px;
+  font-size: 13px;
+  min-height: 46px;
+}
+.summary .actions button:not(:first-child) {
+  background: #ffffff09;
+  color: #e4f2f5;
+  border: 1px solid #95c7ce45;
+}
+.trend {
+  padding: 26px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.asset-tile {
+  box-shadow: var(--shadow);
+}
+.asset-actions button:hover {
+  background: var(--surface-hover);
+}
+@media (max-width: 850px) {
+  .portfolio {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+  }
+}
+@media (max-width: 560px) {
+  .summary {
+    padding: 22px;
+    min-height: 260px;
+  }
+  .trend {
+    padding: 18px;
   }
 }

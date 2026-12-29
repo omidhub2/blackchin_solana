@@ -194,6 +194,14 @@ export default function Exchange() {
             WALWEL<small>EXCHANGE</small>
           </div>
         </div>
+        <button className="wallet-personal" onClick={() => open("security")}>
+          <strong>O</strong>
+          <div>
+            <strong>{t("حساب شخصی", "Personal account")}</strong>
+            <small>Omidhub</small>
+          </div>
+          <ShieldCheck size={16} />
+        </button>
         <nav>
           {[0, 1, 2, 3, 4, 8, 9, 5, 6, 7].map((i) => {
             const Icon = icons[i];
@@ -219,6 +227,9 @@ export default function Exchange() {
                 >
                   <Icon />
                   {names[i]}
+                  {page === i && (
+                    <span className="nav-indicator" aria-hidden="true" />
+                  )}
                 </a>
               </div>
             );
