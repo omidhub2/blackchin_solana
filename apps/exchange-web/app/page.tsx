@@ -49,6 +49,7 @@ import { AssetCards } from "./asset-cards";
 import { Transfers, type TransferRecord } from "./transfers";
 import { Account, initialAccount } from "./account";
 import { Tickets, type SupportTicket } from "./tickets";
+import { SplashScreen } from "./splash";
 import { PriceTicker } from "./price-ticker";
 const pages = [
   "home",
@@ -65,6 +66,8 @@ const pages = [
   "security",
 ];
 export default function Exchange() {
+  const [launching,setLaunching]=useState(true);
+  useEffect(()=>{const timer=setTimeout(()=>setLaunching(false),3000);return ()=>clearTimeout(timer)},[]);
   const [signedOut, setSignedOut] = useState(false);
   const [en, lang] = useState(false),
     [dark, theme] = useState(true),
@@ -251,6 +254,8 @@ export default function Exchange() {
         (page === 2 ? " trading-workspace" : "")
       }
     >
+      {launching&&<SplashScreen t={t}/>}
+      <div className="exchange-workspace" inert={launching} aria-hidden={launching||undefined}>
       {drawer && (
         <button
           aria-label="Close menu"
@@ -766,6 +771,7 @@ export default function Exchange() {
           {toast}
         </div>
       )}
+      </div>
     </div>
   );
 }
