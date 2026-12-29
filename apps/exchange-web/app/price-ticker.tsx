@@ -1,14 +1,17 @@
 ﻿import { useState } from "react";
 import { Pause, Play } from "lucide-react";
-import { assets, fmt, rate } from "./model";
+import { Snapshot, units } from "./feed";
+import { assets, fmt } from "./model";
 import type { Translate } from "./trade";
 
 export function PriceTicker({
   items,
+  prices,
   quote,
   t,
   choose,
 }: {
+  prices?: Snapshot;
   items: typeof assets;
   quote: string;
   t: Translate;
@@ -17,13 +20,18 @@ export function PriceTicker({
   const [paused, setPaused] = useState(false);
   const labels = items.map((asset) => {
     const currency = asset.id === quote ? "TMN" : quote;
-    return { asset, currency, price: fmt(rate(asset.id, currency), 2) };
+    const stat = prices?.[asset.id + currency];
+    return {
+      asset: { ...asset, change: stat?.change ?? 0 },
+      currency,
+      price: stat ? fmt(units(stat.last)) : "—",
+    };
   });
   return (
     <div
       className={"price-ticker " + (paused ? "ticker-paused" : "")}
       role="region"
-      aria-label={t("نوار قیمت‌های آزمایشی", "Demo market ticker")}
+      aria-label={t("قیمت بازار والکس", "Wallex market ticker")}
     >
       <button
         className="ticker-control"
@@ -49,7 +57,7 @@ export function PriceTicker({
                 <b>{price}</b>
                 <span className={asset.change < 0 ? "down" : "up"}>
                   {asset.change > 0 ? "+" : ""}
-                  {asset.change}%
+                  {price === "—" ? "" : asset.change + "%"}
                 </span>
               </button>
             ))}
@@ -64,7 +72,7 @@ export function PriceTicker({
                 <b>{price}</b>
                 <span className={asset.change < 0 ? "down" : "up"}>
                   {asset.change > 0 ? "+" : ""}
-                  {asset.change}%
+                  {price === "—" ? "" : asset.change + "%"}
                 </span>
               </span>
             ))}

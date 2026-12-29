@@ -5,13 +5,13 @@ import {
   networks,
   amount,
   fmt,
-  rate,
   raw,
   unit,
   details,
   Book,
   Order,
 } from "./model";
+import { useFeed, units, Snapshot, Level } from "./feed";
 import { TerminalChart } from "./chart-terminal";
 export type Translate = (fa: string, en: string) => string;
 export function Trade({
@@ -25,9 +25,16 @@ export function Trade({
   quote,
   setQuote,
   network,
+  feed,
+  trades,
   tradable,
 }: {
   t: Translate;
+  trades: {
+    value?: (Level & { buy: boolean; time: string })[];
+    failed?: boolean;
+  };
+  feed: { value?: Snapshot; failed?: boolean; at?: number };
   network: string;
   tradable: typeof assets;
   symbol: string;
@@ -39,6 +46,7 @@ export function Trade({
   quote: string;
   setQuote: (s: string) => void;
 }) {
+  const [showDepth, toggleDepth] = useState(false);
   const [bookTab, setBookTab] = useState("book");
   const [bookSide, setBookSide] = useState("both");
   const activeAsset = assets.find((asset) => asset.id === symbol)!;
@@ -46,12 +54,27 @@ export function Trade({
     [limit, mode] = useState(false),
     [input, edit] = useState(""),
     [target, price] = useState("");
-  const market = rate(symbol, quote),
+
+  const [chain, pick] = useState(
+    network || (activeAsset.chains.length === 1 ? activeAsset.chains[0] : ""),
+  );
+  const pair = symbol + quote,
+    stat = feed.value?.[pair];
+  const depth = useFeed<{ asks: Level[]; bids: Level[] }>(
+    full && (bookTab === "book" || showDepth) ? "depth&pair=" + pair : "",
+  );
+
+  const asks = depth.value?.asks.slice(0, 8).reverse() ?? [],
+    bids = depth.value?.bids.slice(0, 8) ?? [];
+  const sum = (rows: Level[]) => rows.reduce((v, r) => v + r.size, 0);
+  const totalSize = sum(asks) + sum(bids);
+  const ratio = totalSize ? Math.round((100 * sum(bids)) / totalSize) : 0;
+  const market = units(stat?.last),
     px = limit ? amount(target) : market;
   const order: Order = {
     id: "",
     asset: symbol,
-    network,
+    network: chain,
     quote,
     buy,
     qty: amount(input),
@@ -74,12 +97,39 @@ export function Trade({
           : t("خرید و فروش سریع", "Quick trade")}
         <ArrowLeftRight size={19} />
       </h2>
-      {network && (
-        <div className="trade-network">
-          <img src={"/networks/" + network + "-mainnet.png"} alt="" />
-          {networks[network]}
+      <label className="chain-select">
+        {t("شبکهٔ دارایی", "Asset network")} · {symbol}
+        <div className="field">
+          {chain && (
+            <img
+              width="23"
+              src={"/networks/" + chain + "-mainnet.png"}
+              alt=""
+            />
+          )}
+          <select
+            aria-label="Order network"
+            value={chain}
+            required
+            onChange={(e) => pick(e.target.value)}
+          >
+            <option disabled value="">
+              {t("شبکه را انتخاب کنید", "Choose network")}
+            </option>
+            {activeAsset.chains.map((id) => (
+              <option key={id} value={id}>
+                {networks[id]}
+              </option>
+            ))}
+          </select>
         </div>
-      )}
+      </label>
+      <div className="between small">
+        {t("قیمت بازار", "Market price")}
+        <bdi>
+          {stat ? fmt(market) : "—"} {quote}
+        </bdi>
+      </div>
       <div className="sides">
         {[true, false].map((v) => (
           <button
@@ -204,7 +254,13 @@ export function Trade({
       </div>
       <button
         className={"primary wide " + (!buy ? "negative" : "")}
-        disabled={d.credit <= 0n || d.total <= 0n || d.debit > balance}
+        disabled={
+          !market ||
+          !activeAsset.chains.includes(chain) ||
+          d.credit <= 0n ||
+          d.total <= 0n ||
+          d.debit > balance
+        }
         onClick={() => review({ ...order, id: crypto.randomUUID() })}
       >
         {d.debit > balance
@@ -218,6 +274,28 @@ export function Trade({
     </section>
   );
   if (!full) return form;
+  function levels(rows: Level[], ask: boolean) {
+    return rows.map(({ price: p, size }, i) => (
+      <button
+        key={i}
+        className={"book-columns " + (ask ? "down" : "up")}
+        onClick={() => {
+          mode(true);
+          price(raw(units(p)));
+        }}
+        aria-label={"Use price " + p}
+      >
+        <i
+          style={{
+            width: (100 * size) / Math.max(...rows.map((r) => r.size)) + "%",
+          }}
+        />
+        <span>{fmt(units(p))}</span>
+        <b>{fmt(units(size), 5)}</b>
+        <b>{fmt(units(p * size), 2)}</b>
+      </button>
+    ));
+  }
 
   return (
     <div className="terminal professional-terminal">
@@ -232,33 +310,74 @@ export function Trade({
           </div>
         </div>
         <div className="market-last">
-          <bdi>{fmt(market)}</bdi>
+          <bdi>{stat ? fmt(market) : "—"}</bdi>
           <small>{quote}</small>
         </div>
         <div>
           <small>{t("تغییر ۲۴ ساعت", "24h change")}</small>
-          <bdi className={activeAsset.change < 0 ? "down" : "up"}>
-            {activeAsset.change > 0 ? "+" : ""}
-            {activeAsset.change}%
+          <bdi className={(stat?.change ?? 0) < 0 ? "down" : "up"}>
+            {stat ? (stat.change > 0 ? "+" : "") + stat.change + "%" : "—"}
           </bdi>
         </div>
         <div>
           <small>{t("بیشترین", "24h high")}</small>
-          <bdi>{fmt((market * 104n) / 100n)}</bdi>
+          <bdi>{stat ? fmt(units(stat.high)) : "—"}</bdi>
         </div>
         <div>
           <small>{t("کمترین", "24h low")}</small>
-          <bdi>{fmt((market * 96n) / 100n)}</bdi>
+          <bdi>{stat ? fmt(units(stat.low)) : "—"}</bdi>
         </div>
-        <span className="demo">{t("بازار آزمایشی", "Demo market")}</span>
+        <div>
+          <small>{t("حجم ۲۴ ساعت", "24h volume")}</small>
+          <bdi>
+            {stat ? fmt(units(stat.volume), 2) : "—"} {symbol}
+          </bdi>
+        </div>
+        <div
+          className="feed-status"
+          title={t("زمان آخرین معامله", "Last trade time")}
+        >
+          <bdi className={stat ? "up" : "down"}>
+            {stat
+              ? "● Wallex · " + new Date(feed.at!).toLocaleTimeString("en-GB")
+              : feed.failed || feed.value
+                ? t("قیمت در دسترس نیست", "Price unavailable")
+                : t("اتصال…", "Connecting…")}
+          </bdi>
+          <small>{t("سفارش آزمایشی", "Simulated orders")}</small>
+        </div>
       </section>
       <section className="card chart-panel">
-        <TerminalChart
-          price={Number(market) / 1e8}
-          symbol={symbol}
-          dark={dark}
-          t={t}
-        />
+        <div className="tabs chart-mode">
+          <button
+            className={!showDepth ? "on" : ""}
+            onClick={() => toggleDepth(false)}
+          >
+            {t("نمودار قیمت", "Price")}
+          </button>
+          <button
+            className={showDepth ? "on" : ""}
+            onClick={() => toggleDepth(true)}
+          >
+            {t("عمق بازار", "Market depth")}
+          </button>
+          <small dir="ltr">Wallex · {pair.replace(/^TON/, "GRAM")}</small>
+        </div>
+        {showDepth &&
+          (depth.value ? (
+            <DepthPlot {...depth.value} t={t} symbol={symbol} quote={quote} />
+          ) : (
+            <p>{depth.failed ? t("داده در دسترس نیست", "Unavailable") : "…"}</p>
+          ))}
+        <div hidden={showDepth}>
+          <TerminalChart
+            key={pair}
+            pair={pair}
+            symbol={symbol}
+            dark={dark}
+            t={t}
+          />
+        </div>
       </section>
       <section className="card depth professional-depth">
         <div className="tabs depth-tabs">
@@ -297,61 +416,150 @@ export function Trade({
               <span>{t("مقدار", "Size")}</span>
               <span>{t("جمع", "Total")}</span>
             </div>
-            {Array.from({ length: 17 }, (_, i) => {
-              if (i === 8)
-                return (
-                  <div key={i} className="book-mid">
-                    <bdi>{fmt(market)}</bdi>
-                    <small>{quote}</small>
-                  </div>
-                );
-              const ask = i < 8;
-              if ((bookSide === "bids" && ask) || (bookSide === "asks" && !ask))
-                return null;
-              const p = (market * BigInt(10000 + 8 - i)) / 10000n;
-              const size = (BigInt(((i * 37) % 24) + 2) * unit) / 11n;
-              return (
-                <button
-                  key={i}
-                  className={"book-columns " + (ask ? "down" : "up")}
-                  onClick={() => {
-                    mode(true);
-                    price(raw(p));
-                  }}
-                  aria-label={"Use price " + raw(p)}
-                >
-                  <i style={{ width: 20 + ((i * 47) % 80) + "%" }} />
-                  <span>{fmt(p, 2)}</span>
-                  <b>{fmt(size, 3)}</b>
-                  <b>{fmt((p * size) / unit, 2)}</b>
-                </button>
-              );
-            })}
-            <div className="book-ratio">
-              <span>Buy 54%</span>
-              <span>46% Sell</span>
+            {depth.failed && t("دفتر سفارش در دسترس نیست", "Book unavailable")}
+            {bookSide !== "bids" && levels(asks, true)}
+            <div className="book-mid">
+              <bdi>{stat ? fmt(market) : "—"}</bdi>
+              <small>{quote}</small>
             </div>
+            {bookSide !== "asks" && levels(bids, false)}
+            {totalSize > 0 && (
+              <div className="live-ratio" dir="ltr">
+                <span className="up">{ratio}%</span>
+                <i
+                  style={{
+                    background:
+                      "linear-gradient(to right,var(--success) " +
+                      ratio +
+                      "%,var(--danger) " +
+                      ratio +
+                      "%)",
+                  }}
+                />
+                <span className="down">{100 - ratio}%</span>
+              </div>
+            )}
           </>
         ) : (
           <>
             <div className="book-columns small">
               <span>{t("قیمت", "Price")}</span>
               <span>{t("مقدار", "Size")}</span>
-              <span>{t("ردیف", "Row")}</span>
+              <span>{t("زمان", "Time")}</span>
             </div>
-            {Array.from({ length: 16 }, (_, i) => (
+            {trades.failed && t("داده در دسترس نیست", "Trades unavailable")}
+            {trades.value?.map((row, i) => (
               <div key={i} className="book-columns recent-trade" dir="ltr">
-                <span className={i % 3 ? "up" : "down"}>
-                  {fmt((market * BigInt(10000 - (i % 5))) / 10000n, 2)}
+                <span className={row.buy ? "up" : "down"}>
+                  {fmt(units(row.price))}
                 </span>
-                <span>{((i + 2) / 17).toFixed(3)}</span>
-                <small>#{16 - i}</small>
+                <span>{fmt(units(row.size), 5)}</span>
+                <small>{new Date(row.time).toLocaleTimeString("en-GB")}</small>
               </div>
             ))}
           </>
         )}
       </section>
       {form}
+    </div>
+  );
+}
+
+function DepthPlot({
+  asks,
+  bids,
+  t,
+  symbol,
+  quote,
+}: {
+  asks: Level[];
+  bids: Level[];
+  t: Translate;
+  symbol: string;
+  quote: string;
+}) {
+  const [hover, setHover] = useState<number>();
+  if (!asks.length || !bids.length)
+    return <p>{t("سفارشی وجود ندارد", "Empty book")}</p>;
+  function cumulative(rows: Level[]) {
+    let total = 0;
+    return rows.map(({ price, size }) => ({ price, total: (total += size) }));
+  }
+  const buy = cumulative(bids),
+    sell = cumulative(asks);
+  const max = Math.max(buy.at(-1)!.total, sell.at(-1)!.total);
+  const mid = (asks[0].price + bids[0].price) / 2;
+  const range = Math.max(
+    mid - buy.at(-1)!.price,
+    sell.at(-1)!.price - mid,
+    1e-8,
+  );
+  const x = (p: number) => 300 + (295 * (p - mid)) / range;
+  const nearest = [...buy, ...sell].reduce((a, b) =>
+    Math.abs(x(a.price) - (hover ?? 300)) <
+    Math.abs(x(b.price) - (hover ?? 300))
+      ? a
+      : b,
+  );
+  return (
+    <div dir="ltr" className="depth-plot">
+      <div className="between">
+        <b>
+          {fmt(units(nearest.price))} {quote}
+        </b>
+        <span>
+          {t("حجم تجمعی", "Cumulative size")} · {fmt(units(nearest.total))}{" "}
+          {symbol}
+        </span>
+      </div>
+      <svg
+        viewBox="0 0 600 360"
+        onPointerMove={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          setHover(((e.clientX - box.left) * 600) / box.width);
+        }}
+        onPointerLeave={() => setHover(undefined)}
+      >
+        {[90, 180, 270, 360].map((y) => (
+          <path
+            key={y}
+            d={"M0 " + y + " H600"}
+            stroke="var(--line)"
+            strokeDasharray="4 4"
+          />
+        ))}
+        {[buy, sell].map((rows, i) => (
+          <path
+            key={i}
+            d={
+              "M300 360 " +
+              rows
+                .map(
+                  (r) =>
+                    "H" + x(r.price) + " V" + (360 - (345 * r.total) / max),
+                )
+                .join(" ") +
+              " H" +
+              (i ? 600 : 0) +
+              " V360 Z"
+            }
+            fill={i ? "#ea526d" : "#16b68b"}
+            fillOpacity=".18"
+            stroke={i ? "#ea526d" : "#16b68b"}
+            strokeWidth="2"
+          />
+        ))}
+        <path
+          d={"M" + x(nearest.price) + " 0 V360"}
+          stroke="var(--ink)"
+          strokeDasharray="3 4"
+        />
+      </svg>
+      <div className="between">
+        <span className="up">{fmt(units(buy.at(-1)!.price))}</span>
+        <b>{fmt(units(mid))}</b>
+        <span className="down">{fmt(units(sell.at(-1)!.price))}</span>
+      </div>
     </div>
   );
 }

@@ -29,19 +29,20 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { bollinger, exponential, macd, rsi, sampleCandles } from "./chart-data";
+import { Bar, useFeed } from "./feed";
+import { bollinger, exponential, macd, rsi } from "./chart-data";
 import type { Translate } from "./trade";
 
 type Point = { time: UTCTimestamp; price: number };
 type Drawing = { id: string; points: Point[] };
 type Tool = "cursor" | "horizontal" | "trend";
 export function TerminalChart({
-  price,
+  pair,
   symbol,
   dark,
   t,
 }: {
-  price: number;
+  pair: string;
   symbol: string;
   dark: boolean;
   t: Translate;
@@ -67,8 +68,15 @@ export function TerminalChart({
     [crosshair, setCrosshair] = useState(true);
   const [tool, setTool] = useState<Tool>("cursor"),
     [drawings, setDrawings] = useState<Drawing[]>([]);
+  const [vwap, showVwap] = useState(false);
+  const history = useFeed<Bar[]>(
+    "bars&pair=" + pair + "&minutes=" + period,
+    16000,
+  );
+  const price = history.value?.at(-1)?.close ?? 0;
   const [status, setStatus] = useState(""),
     [ohlc, setOhlc] = useState({
+      volume: 0,
       open: price,
       high: price,
       low: price,
@@ -94,6 +102,7 @@ export function TerminalChart({
     };
   }, [expanded]);
   useEffect(() => {
+    if (!history.value?.length) return;
     const rootStyle = getComputedStyle(host.current!);
     const surface = dark ? "#27292e" : "#ffffff",
       ink = dark ? "#e2e8f0" : "#172333",
@@ -129,8 +138,8 @@ export function TerminalChart({
     chartRef.current = chart;
     const priceFormat = {
       type: "price" as const,
-      precision: price < 1 ? 5 : 2,
-      minMove: price < 1 ? 0.00001 : 0.01,
+      precision: price >= 10000 ? 0 : price < 10 ? 6 : 2,
+      minMove: price >= 10000 ? 1 : price < 10 ? 0.000001 : 0.01,
     };
     const common = { priceFormat, upColor: "#30ba98", downColor: "#ec7389" };
     const main =
@@ -155,7 +164,10 @@ export function TerminalChart({
                 wickDownColor: "#ec7389",
                 borderVisible: false,
               });
-    const rows = sampleCandles(price, symbol, period),
+    const rows = history.value.map((r) => ({
+        ...r,
+        time: r.time as UTCTimestamp,
+      })),
       values = rows.map((row) => row.close);
     main.setData(
       kind === "line" || kind === "area"
@@ -209,6 +221,25 @@ export function TerminalChart({
         "#ee9657",
       );
     }
+    if (vwap) {
+      let weighted = 0,
+        size = 0,
+        day = -1;
+      line(
+        rows.flatMap((r) => {
+          const date = Math.floor(r.time / 86400);
+          if (period < 1440 && date !== day) {
+            weighted = 0;
+            size = 0;
+            day = date;
+          }
+          weighted += ((r.high + r.low + r.close) / 3) * r.volume;
+          size += r.volume;
+          return size ? [{ time: r.time, value: weighted / size }] : [];
+        }),
+        "#2cabc8",
+      );
+    }
     if (volume) {
       const bars = chart.addSeries(HistogramSeries, {
         priceScaleId: "volume",
@@ -222,7 +253,7 @@ export function TerminalChart({
       bars.setData(
         rows.map((row) => ({
           time: row.time,
-          value: Math.abs(row.close - row.open) * 1000,
+          value: row.volume,
           color: row.close >= row.open ? "#30ba9866" : "#ec738966",
         })),
       );
@@ -348,7 +379,11 @@ export function TerminalChart({
     const key = symbol + "-" + period;
     if (view.current.key === key && view.current.range)
       chart.timeScale().setVisibleLogicalRange(view.current.range);
-    else chart.timeScale().fitContent();
+    else
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(-1, rows.length - 95),
+        to: rows.length + 4,
+      });
     return () => {
       view.current = { key, range: chart.timeScale().getVisibleLogicalRange() };
       chartRef.current = null;
@@ -370,6 +405,8 @@ export function TerminalChart({
     log,
     crosshair,
     drawings,
+    history.value,
+    vwap,
     t,
   ]);
   function zoom(factor: number) {
@@ -406,6 +443,7 @@ export function TerminalChart({
               className={period === p ? "on" : ""}
               onClick={() => {
                 start.current = null;
+                selectTool("cursor");
                 setPeriod(p);
               }}
             >
@@ -479,22 +517,47 @@ export function TerminalChart({
         >
           MACD
         </button>
+        <button
+          title={period < 1440 ? "Session VWAP · UTC" : "VWAP · loaded range"}
+          aria-pressed={vwap}
+          onClick={() => showVwap(!vwap)}
+        >
+          VWAP
+        </button>
         <button aria-pressed={volume} onClick={() => setVolume(!volume)}>
           {t("حجم", "Vol")}
         </button>
       </div>
       <div className="chart-ohlc" dir="ltr">
-        <strong>{symbol}</strong>
-        {(["open", "high", "low", "close"] as const).map((key, i) => (
-          <span key={key}>
-            {["O", "H", "L", "C"][i]}{" "}
-            <b className={ohlc.close >= ohlc.open ? "up" : "down"}>
-              {ohlc[key].toLocaleString("en-US", {
-                maximumFractionDigits: price < 1 ? 5 : 2,
-              })}
-            </b>
+        <strong>{pair.replace(/^TON/, "GRAM")}</strong>
+        {!history.value ? (
+          <span>
+            {history.failed
+              ? t("دادهٔ نمودار در دسترس نیست", "Chart unavailable")
+              : t("دریافت کندل‌ها…", "Loading candles…")}
           </span>
-        ))}
+        ) : (
+          <>
+            {(["open", "high", "low", "close"] as const).map((key, i) => (
+              <span key={key}>
+                {["O", "H", "L", "C"][i]}{" "}
+                <b className={ohlc.close >= ohlc.open ? "up" : "down"}>
+                  {ohlc[key].toLocaleString("en-US", {
+                    maximumFractionDigits: price < 10 ? 6 : 2,
+                  })}
+                </b>
+              </span>
+            ))}
+            <span>
+              Vol{" "}
+              <b>
+                {ohlc.volume.toLocaleString("en-US", {
+                  maximumFractionDigits: 4,
+                })}
+              </b>
+            </span>
+          </>
+        )}
       </div>
       <div className="chart-stage">
         <div

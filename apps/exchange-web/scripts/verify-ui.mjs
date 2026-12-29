@@ -56,10 +56,18 @@ try {
   await page.locator('a[href="#home"]').click();
   await click("Theme");
   await page.getByLabel("Quantity").fill("0.01");
+  await expect(
+    page.getByRole("button", { name: "Review buy ETH", exact: true }),
+  ).toBeDisabled();
+  await page.getByLabel("Order network").selectOption("ethereum");
   await click("Review buy ETH");
   await confirm();
   await page.locator('a[href="#trade"]').click();
   await page.getByRole("button", { name: "5m", exact: true }).click();
+  await page
+    .locator(".chart-canvas canvas")
+    .first()
+    .waitFor({ timeout: 15000 });
   await page.getByRole("button", { name: "Line chart", exact: true }).click();
   await page.getByRole("button", { name: "MA 20", exact: true }).click();
   await page.getByRole("button", { name: "Candles", exact: true }).click();
@@ -87,7 +95,9 @@ try {
   await page
     .locator(".chart-stage .chart-canvas")
     .click({ position: { x: 110, y: 140 } });
-  await expect(page.getByText("Choose the second point.",{exact:true})).toBeVisible();
+  await expect(
+    page.getByText("Choose the second point.", { exact: true }),
+  ).toBeVisible();
   await page.waitForTimeout(500);
   await page
     .locator(".chart-stage .chart-canvas")
@@ -107,6 +117,9 @@ try {
     .getByRole("button", { name: "Save chart image", exact: true })
     .click();
   expect((await download).suggestedFilename()).toBe("ETH-chart.png");
+  await click("Market depth");
+  await expect(page.locator(".depth-plot svg")).toBeVisible();
+  await click("Price");
   await click("Recent trades");
   await expect(page.locator(".recent-trade")).toHaveCount(16);
   await click("Order book");
@@ -146,6 +159,7 @@ try {
     fullPage: true,
   });
   await page.setViewportSize({ width: 1440, height: 950 });
+  await page.getByLabel("Order network").selectOption("ethereum");
   await click("Limit");
   await page.getByLabel("Limit price").fill("1000");
   await page.getByLabel("Quantity").fill("1");

@@ -1,5 +1,5 @@
 ﻿"use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
   ChartNoAxesCombined,
@@ -41,6 +41,7 @@ import {
   networks,
 } from "./model";
 import { Line } from "./charts";
+import { useFeed, Level, Snapshot, units } from "./feed";
 import { Trade } from "./trade";
 import { Actions, Action } from "./actions";
 import { NetworkPicker } from "./network-picker";
@@ -69,7 +70,7 @@ export default function Exchange() {
     [dark, theme] = useState(true),
     [page, set] = useState(0),
     [drawer, menu] = useState(false);
-  const t = (fa: string, eng: string) => (en ? eng : fa);
+  const t = useCallback((fa: string, eng: string) => (en ? eng : fa), [en]);
   const [hidden, hide] = useState(false),
     [range, period] = useState(1),
     [fiat, currency] = useState(true);
@@ -77,6 +78,7 @@ export default function Exchange() {
     [query, search] = useState(""),
     [favorites, star] = useState(["ETH", "USDT"]),
     [zero, toggle] = useState(false);
+  const summary = useFeed<Snapshot>(signedOut ? "" : "prices");
   const [network, setNetwork] = useState("");
   const [depositAsset, setDepositAsset] = useState<string>();
   const tradable = assets.filter(
@@ -85,6 +87,19 @@ export default function Exchange() {
   const [symbol, select] = useState("ETH"),
     [quote, settle] = useState("TMN"),
     [book, update] = useState(initial);
+  const pair = symbol + quote;
+  const tradePage = !signedOut && [0, 2, 3].includes(page);
+  const trades = useFeed<(Level & { buy: boolean; time: string })[]>(
+    tradePage ? "trades&pair=" + pair : "",
+  );
+  const feed = { ...summary, value: summary.value && { ...summary.value } };
+  if (tradePage && feed.value?.[pair]) {
+    const latest = trades.value?.[0];
+    if (latest) {
+      feed.value[pair] = { ...feed.value[pair], last: latest.price };
+      feed.at = Date.parse(latest.time);
+    } else delete feed.value[pair];
+  }
   const [modal, open] = useState<Action>(),
     [pending, review] = useState<Order>(),
     [mfa, enable] = useState(false),
@@ -129,6 +144,7 @@ export default function Exchange() {
       search("");
       tab(0);
       window.scrollTo(0, 0);
+      document.querySelector("main")?.scrollTo(0, 0);
     }
     route();
     lang(localStorage.exchangeLang === "en");
@@ -179,13 +195,24 @@ export default function Exchange() {
     message(s);
   }
   const total = (id: string) => (book.funds[id] ?? 0n) + reserved(book, id);
+  const valued =
+    assets.every((a) => !total(a.id) || feed.value?.[a.id + "TMN"]) &&
+    !!feed.value?.USDTTMN;
   const worth = ["TMN", ...assets.map((a) => a.id)].reduce(
-    (v, id) => v + (total(id) * base(id)) / unit,
+    (v, id) =>
+      v +
+      (total(id) *
+        (id === "TMN" ? unit : units(feed.value?.[id + "TMN"]?.last))) /
+        unit,
     0n,
   );
   const home = page === 0,
     wallet = page === 4;
   const list = tradable
+    .map((a) => ({
+      ...a,
+      change: feed.value?.[a.id + (fiat ? "TMN" : "USDT")]?.change ?? 0,
+    }))
     .filter(
       (a) =>
         (!wallet || !zero || total(a.id) > 0n) &&
@@ -198,12 +225,15 @@ export default function Exchange() {
     return (
       <div className={"shell signed-out " + (dark ? "dark" : "light")}>
         <section className="card">
-          <div className="brand" dir="ltr">
+          <div className="brand" dir={en ? "ltr" : "rtl"}>
             <span className="brand-symbol">
               <img src="/brand/symbol.png" alt="" />
             </span>
-            <span className="brand-wordmark">
-              <img src="/brand/wordmark.png" alt="Walwel" />
+            <span className="exchange-logo" dir="ltr">
+              <span className="brand-wordmark">
+                <img src="/brand/wordmark.png" alt="Walwel" />
+              </span>
+              <span>EXCHANGE</span>
             </span>
           </div>
           <h1>{t("نشست پیش‌نمایش پایان یافت", "Preview session ended")}</h1>
@@ -229,12 +259,15 @@ export default function Exchange() {
         />
       )}
       <aside className={drawer ? "show" : ""}>
-        <div className="brand" dir="ltr">
+        <div className="brand" dir={en ? "ltr" : "rtl"}>
           <span className="brand-symbol">
             <img src="/brand/symbol.png" alt="" />
           </span>
-          <span className="brand-wordmark">
-            <img src="/brand/wordmark.png" alt="Walwel" />
+          <span className="exchange-logo" dir="ltr">
+            <span className="brand-wordmark">
+              <img src="/brand/wordmark.png" alt="Walwel" />
+            </span>
+            <span>EXCHANGE</span>
           </span>
         </div>
         <button className="wallet-personal" onClick={() => go(10)}>
@@ -390,7 +423,15 @@ export default function Exchange() {
                   <b dir="ltr">
                     {hidden
                       ? "••••••"
-                      : fmt(fiat ? worth : worth / 85000n, fiat ? 0 : 2)}
+                      : valued
+                        ? fmt(
+                            fiat
+                              ? worth
+                              : (worth * unit) /
+                                  units(feed.value?.USDTTMN.last),
+                            fiat ? 0 : 2,
+                          )
+                        : "—"}
                   </b>
                   <button onClick={() => currency(!fiat)}>
                     {money}
@@ -566,7 +607,16 @@ export default function Exchange() {
                           </button>
                         </div>
                         <b dir="ltr">
-                          {fmt(rate(a.id, fiat ? "TMN" : "USDT"))}
+                          {!fiat && a.id === "USDT"
+                            ? "1"
+                            : feed.value?.[a.id + (fiat ? "TMN" : "USDT")]
+                              ? fmt(
+                                  units(
+                                    feed.value[a.id + (fiat ? "TMN" : "USDT")]
+                                      .last,
+                                  ),
+                                )
+                              : "—"}
                         </b>
                         <b dir="ltr" className={a.change < 0 ? "down" : "up"}>
                           {a.change > 0 ? "+" : ""}
@@ -597,6 +647,8 @@ export default function Exchange() {
                   page + "-" + network + "-" + symbol + "-" + book.orders.length
                 }
                 network={network}
+                feed={feed}
+                trades={trades}
                 tradable={tradable}
                 t={t}
                 symbol={symbol}
@@ -682,7 +734,13 @@ export default function Exchange() {
         </article>
       </main>
       {page === 2 && (
-        <PriceTicker items={tradable} quote={quote} t={t} choose={choose} />
+        <PriceTicker
+          prices={feed.value}
+          items={tradable}
+          quote={quote}
+          t={t}
+          choose={choose}
+        />
       )}
       {modal && (
         <Actions
