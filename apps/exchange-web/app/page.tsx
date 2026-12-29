@@ -25,6 +25,7 @@ import {
   Headphones,
   Languages,
   UserRound,
+  LogOut,
 } from "lucide-react";
 import {
   assets,
@@ -63,6 +64,7 @@ const pages = [
   "security",
 ];
 export default function Exchange() {
+  const [signedOut, setSignedOut] = useState(false);
   const [en, lang] = useState(false),
     [dark, theme] = useState(true),
     [page, set] = useState(0),
@@ -135,6 +137,9 @@ export default function Exchange() {
     return () => window.removeEventListener("hashchange", route);
   }, []);
   useEffect(() => {
+    document.documentElement.dataset.exchangeTheme = dark ? "dark" : "light";
+  }, [dark]);
+  useEffect(() => {
     document.documentElement.dir = en ? "ltr" : "rtl";
     document.documentElement.lang = en ? "en" : "fa";
   }, [en]);
@@ -189,6 +194,25 @@ export default function Exchange() {
     )
     .sort((a, b) => (filter === 2 && !wallet ? b.change - a.change : 0));
   const money = fiat ? t("تومان", "TMN") : "USDT";
+  if (signedOut)
+    return (
+      <div className={"shell signed-out " + (dark ? "dark" : "light")}>
+        <section className="card">
+          <div className="brand" dir="ltr">
+            <span className="brand-symbol">
+              <img src="/brand/symbol.png" alt="" />
+            </span>
+            <span className="brand-wordmark">
+              <img src="/brand/wordmark.png" alt="Walwel" />
+            </span>
+          </div>
+          <h1>{t("نشست پیش‌نمایش پایان یافت", "Preview session ended")}</h1>
+          <button className="primary" onClick={() => window.location.reload()}>
+            {t("ورود مجدد", "Enter again")}
+          </button>
+        </section>
+      </div>
+    );
   return (
     <div
       className={
@@ -206,10 +230,12 @@ export default function Exchange() {
       )}
       <aside className={drawer ? "show" : ""}>
         <div className="brand" dir="ltr">
-          <img src="/icon.svg" alt="" />
-          <div>
-            WALWEL<small>EXCHANGE</small>
-          </div>
+          <span className="brand-symbol">
+            <img src="/brand/symbol.png" alt="" />
+          </span>
+          <span className="brand-wordmark">
+            <img src="/brand/wordmark.png" alt="Walwel" />
+          </span>
         </div>
         <button className="wallet-personal" onClick={() => go(10)}>
           <strong>O</strong>
@@ -252,14 +278,19 @@ export default function Exchange() {
             );
           })}
         </nav>
-        <button className="profile" onClick={() => go(10)}>
-          <strong>OM</strong>
-          <div>
-            {t("حساب آزمایشی", "Demo account")}
-            <small dir="ltr">ID 100248</small>
-          </div>
-          <ShieldCheck />
-        </button>
+        <div className="sidebar-bottom">
+          <button
+            className="sign-out"
+            onClick={() => {
+              menu(false);
+              open(undefined);
+              setSignedOut(true);
+            }}
+          >
+            <LogOut size={18} />
+            {t("خروج", "Sign out")}
+          </button>
+        </div>
       </aside>
       <main>
         <header>

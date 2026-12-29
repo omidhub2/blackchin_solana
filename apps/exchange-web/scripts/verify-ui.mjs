@@ -218,6 +218,16 @@ try {
       ).toBeLessThanOrEqual(width);
     }
   }
+
+  await page.setViewportSize({ width: 1440, height: 950 });
+  await expect(page.locator("aside .brand-wordmark img")).toHaveAttribute(
+    "src",
+    "/brand/wordmark.png",
+  );
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Preview session ended" }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
   console.log("Exchange demo browser checks passed");
 } finally {
