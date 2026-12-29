@@ -1,47 +1,29 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import { X, ShieldCheck } from "lucide-react";
-import { assets, networks, Order, details, fmt, amount, Book } from "./model";
+import { networks, Order, details, fmt } from "./model";
 import type { Translate } from "./trade";
-export type Action = "deposit" | "withdraw" | "security" | "review" | "alerts";
+export type Action = "security" | "review" | "alerts";
 export function Actions({
   t,
   action,
   close,
   order,
-  book,
   mfa,
   enable,
   approve,
   alerts,
-  childrenByChain,
-  initialAsset,
-  preferredNetwork,
 }: {
   t: Translate;
-  initialAsset: string;
-  preferredNetwork: string;
   action: Action;
   close: () => void;
   order?: Order;
-  book: Book;
   mfa: boolean;
   enable: () => void;
   approve: (message: string) => void;
   alerts: string[];
-  childrenByChain: Record<string, string>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const chains = assets.find((asset) => asset.id === initialAsset)!.chains;
-  const [coin, set] = useState(initialAsset),
-    [chain, network] = useState(
-      chains.includes(preferredNetwork) ? preferredNetwork : chains[0],
-    ),
-    [sum, edit] = useState(""),
-    [code, enter] = useState(""),
-    [result, show] = useState("");
-  const bank = coin === "TMN",
-    deposit = action === "deposit",
-    transfer = deposit || action === "withdraw";
+  const [code, enter] = useState("");
   const [expiry] = useState(() => Date.now() + 30000),
     [left, tick] = useState(30);
   useEffect(() => {
@@ -53,8 +35,6 @@ export function Actions({
     return () => clearInterval(timer);
   }, [expiry]);
   const title = {
-    deposit: t("واریز", "Deposit"),
-    withdraw: t("برداشت", "Withdraw"),
     security: t("امنیت حساب", "Security"),
     review: t("بازبینی سفارش", "Review order"),
     alerts: t("اعلان‌ها", "Notifications"),
@@ -79,14 +59,7 @@ export function Actions({
       </label>
     </>
   );
-  const disabled =
-    code !== "DEMO" ||
-    (action === "review" && !left) ||
-    (transfer &&
-      (bank || !deposit) &&
-      (!amount(sum) ||
-        (!deposit && amount(sum) > (book.funds[coin] ?? 0n)) ||
-        (bank && amount(sum) % 100000000n !== 0n)));
+  const disabled = code !== "DEMO" || (action === "review" && !left);
   const d = order && details(order);
   return (
     <dialog ref={ref} onCancel={close} aria-label={title}>
@@ -135,17 +108,6 @@ export function Actions({
             · •••• 4821
           </p>
         </>
-      ) : result ? (
-        <>
-          <h3>{t("شناسهٔ آزمایشی واریز", "Demo deposit ID")}</h3>
-          <code>{result}</code>
-          <p>
-            {t(
-              "این شناسه آدرس واقعی نیست. وجه ارسال نکنید.",
-              "Invalid on chain. Do not send funds.",
-            )}
-          </p>
-        </>
       ) : (
         <>
           {action === "review" && order && d && (
@@ -187,93 +149,13 @@ export function Actions({
               </p>
             </>
           )}
-          {transfer && (
-            <>
-              <label>
-                {t("دارایی", "Asset")}
-                <select
-                  value={coin}
-                  onChange={(e) => {
-                    set(e.target.value);
-                    network(
-                      assets.find((a) => a.id === e.target.value)?.chains[0] ??
-                        "",
-                    );
-                    edit("");
-                  }}
-                >
-                  <option value="TMN">{t("تومان", "TMN")}</option>
-                  {assets.map((a) => (
-                    <option key={a.id}>{a.id}</option>
-                  ))}
-                </select>
-              </label>
-              {bank ? (
-                <p>
-                  {t(
-                    "حساب بانکی نمونهٔ تأییدشده",
-                    "Verified demo bank account",
-                  )}{" "}
-                  •••• 4821
-                </p>
-              ) : (
-                <label>
-                  {t("شبکه", "Network")}
-                  <select
-                    value={chain}
-                    onChange={(e) => network(e.target.value)}
-                  >
-                    {assets
-                      .find((a) => a.id === coin)!
-                      .chains.map((c) => (
-                        <option value={c} key={c}>
-                          {networks[c]}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-              )}
-              {(!deposit || bank) && (
-                <label>
-                  {t("مبلغ", "Amount")} ({coin})
-                  <input
-                    dir="ltr"
-                    inputMode="decimal"
-                    value={sum}
-                    onChange={(e) => edit(e.target.value)}
-                  />
-                </label>
-              )}
-              {!deposit && !bank && (
-                <p>
-                  {t("مقصد نمونه", "Sample recipient")} · DEMO-{chain}
-                </p>
-              )}
-              <p>
-                {t(
-                  "فقط پیش‌نمایش است. پول و موجودی تغییر نمی‌کند.",
-                  "Preview only. No funds or balances will change.",
-                )}
-              </p>
-            </>
-          )}
           {auth}
           <button
             className="primary wide"
             disabled={disabled}
             onClick={() => {
               if (action === "review" && Date.now() >= expiry) return;
-              if (deposit && !bank) {
-                childrenByChain[chain] ??=
-                  "DEMO-" + chain + "-" + crypto.randomUUID().slice(0, 8);
-                show(childrenByChain[chain]);
-                return;
-              }
-              approve(
-                title +
-                  " · " +
-                  (order && action === "review" ? order.asset : coin),
-              );
+              approve(title + " / " + (order?.asset ?? ""));
             }}
           >
             {t("تأیید آزمایشی", "Confirm simulation")}

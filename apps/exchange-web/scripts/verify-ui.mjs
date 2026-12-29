@@ -15,23 +15,45 @@ try {
     await page.locator("dialog .primary").click();
   };
   await page.screenshot({ path: "test-artifacts/home.png", fullPage: true });
-  await click("واریز");
+  await click("Language");
+  await page.locator('a[href="#deposit"]').click();
+  await click("Enable demo MFA");
   await expect(page.locator("dialog .primary")).toBeDisabled();
   await confirm();
-  async function deposit(coin, chain) {
-    await page.locator("dialog select").first().selectOption(coin);
-    await page.locator("dialog select").last().selectOption(chain);
-    await confirm();
-    const id = await page.locator("code").innerText();
-    await click("Close");
-    return id;
+  await click("Close");
+  await page.getByLabel("Amount").fill("100000");
+  await page.getByLabel("Source account").selectOption({ index: 1 });
+  await click("PAYA");
+  await page.getByLabel("Demo MFA").fill("DEMO");
+  await click("Confirm simulation");
+  await expect(page.locator(".transfer-history li")).toHaveCount(1);
+  await click("Crypto");
+  async function getId(coin, chain) {
+    await page.getByLabel("Asset").selectOption(coin);
+    await page.getByLabel("Network").selectOption(chain);
+    await page.getByLabel("Demo MFA").fill("DEMO");
+    await click("Get demo deposit ID");
+    return page.locator(".transfer-result code").innerText();
   }
-  const id = await deposit("USDT", "bsc");
-  await click("واریز");
-  expect(await deposit("BNB", "bsc")).toBe(id);
-  await click("واریز");
-  expect(await deposit("USDT", "ethereum")).not.toBe(id);
-  await click("Language");
+  const id = await getId("USDT", "bsc");
+  expect(await getId("BNB", "bsc")).toBe(id);
+  expect(await getId("USDT", "ethereum")).not.toBe(id);
+  await page.locator('a[href="#withdraw"]').click();
+  await page.getByLabel("Destination IBAN").selectOption({ index: 1 });
+  await page.getByLabel("Demo MFA").fill("DEMO");
+  await click("100,000,000");
+  await expect(
+    page.getByRole("button", { name: "Confirm simulation" }),
+  ).toBeDisabled();
+  await click("1,000,000");
+  await page.getByLabel("Demo MFA").fill("DEMO");
+  await click("Confirm simulation");
+  await expect(page.locator(".transfer-history li")).toHaveCount(1);
+  await page.screenshot({
+    path: "test-artifacts/withdraw.png",
+    fullPage: true,
+  });
+  await page.locator('a[href="#home"]').click();
   await click("Theme");
   await page.getByLabel("Quantity").fill("0.01");
   await click("Review buy ETH");
@@ -54,9 +76,9 @@ try {
     .locator(".asset-tile")
     .getByRole("button", { name: "Deposit" })
     .click();
-  await expect(page.locator("dialog select").first()).toHaveValue("USDT");
-  await expect(page.locator("dialog select").last()).toHaveValue("ton");
-  await click("Close");
+  await expect(page.getByLabel("Asset")).toHaveValue("USDT");
+  await expect(page.getByLabel("Network")).toHaveValue("ton");
+  await page.locator('a[href="#wallet"]').click();
   await page.getByLabel("Hide zero balances").uncheck();
   await page.screenshot({ path: "test-artifacts/wallet.png", fullPage: true });
   await page.locator('a[href="#trade"]').click();
@@ -72,7 +94,14 @@ try {
   await page.locator('.network-tile[data-chain=""]').click();
   for (const width of [375, 768, 1100]) {
     await page.setViewportSize({ width, height: 830 });
-    for (const route of ["trade", "wallet", "markets", "home"]) {
+    for (const route of [
+      "trade",
+      "wallet",
+      "markets",
+      "home",
+      "deposit",
+      "withdraw",
+    ]) {
       await page.evaluate((r) => (location.hash = r), route);
       await page.waitForTimeout(170);
       if (route === "home" && width === 375)

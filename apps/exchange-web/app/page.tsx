@@ -43,6 +43,7 @@ import { Trade } from "./trade";
 import { Actions, Action } from "./actions";
 import { NetworkPicker } from "./network-picker";
 import { AssetCards } from "./asset-cards";
+import { Transfers, type TransferRecord } from "./transfers";
 const pages = [
   "home",
   "markets",
@@ -52,6 +53,8 @@ const pages = [
   "orders",
   "invite",
   "help",
+  "deposit",
+  "withdraw",
 ];
 export default function Exchange() {
   const [en, lang] = useState(false),
@@ -67,7 +70,7 @@ export default function Exchange() {
     [favorites, star] = useState(["ETH", "USDT"]),
     [zero, toggle] = useState(false);
   const [network, setNetwork] = useState("");
-  const [depositAsset, setDepositAsset] = useState("USDT");
+  const [depositAsset, setDepositAsset] = useState<string>();
   const tradable = assets.filter(
     (asset) => !network || asset.chains.includes(network),
   );
@@ -78,6 +81,7 @@ export default function Exchange() {
     [pending, review] = useState<Order>(),
     [mfa, enable] = useState(false),
     [unread, badge] = useState(true);
+  const [transfers, setTransfers] = useState<TransferRecord[]>([]);
   const [alerts, notify] = useState<string[]>([]),
     [toast, message] = useState(""),
     childrenByChain = useRef<Record<string, string>>({});
@@ -90,6 +94,8 @@ export default function Exchange() {
     t("سفارش‌های من", "My orders"),
     t("دعوت دوستان", "Referrals"),
     t("پشتیبانی", "Support"),
+    t("\u0648\u0627\u0631\u06cc\u0632", "Deposit"),
+    t("\u0628\u0631\u062f\u0627\u0634\u062a", "Withdraw"),
   ];
   const icons = [
     LayoutDashboard,
@@ -100,6 +106,8 @@ export default function Exchange() {
     ClipboardList,
     Gift,
     Headphones,
+    ArrowDownLeft,
+    ArrowUpRight,
   ];
   useEffect(() => {
     function route() {
@@ -141,9 +149,9 @@ export default function Exchange() {
       candidates.find((asset) => asset.id !== "USDT")?.id ?? candidates[0].id,
     );
   }
-  function deposit(asset = "USDT") {
+  function deposit(asset?: string) {
     setDepositAsset(asset);
-    open("deposit");
+    go(8);
   }
   function tradeAsset(asset: string) {
     choose(asset);
@@ -187,27 +195,34 @@ export default function Exchange() {
           </div>
         </div>
         <nav>
-          {icons.map((Icon, i) => (
-            <div key={i}>
-              {[0, 4, 6].includes(i) && (
-                <small>
-                  {i === 0
-                    ? t("صرافی", "Exchange")
-                    : i === 4
-                      ? t("دارایی‌ها", "Assets")
-                      : t("بیشتر", "More")}
-                </small>
-              )}
-              <a
-                href={"#" + pages[i]}
-                onClick={() => menu(false)}
-                className={page === i ? "active" : ""}
-              >
-                <Icon />
-                {names[i]}
-              </a>
-            </div>
-          ))}
+          {[0, 1, 2, 3, 4, 8, 9, 5, 6, 7].map((i) => {
+            const Icon = icons[i];
+            return (
+              <div key={i}>
+                {[0, 4, 6].includes(i) && (
+                  <small>
+                    {i === 0
+                      ? t("صرافی", "Exchange")
+                      : i === 4
+                        ? t("دارایی‌ها", "Assets")
+                        : t("بیشتر", "More")}
+                  </small>
+                )}
+                <a
+                  href={"#" + pages[i]}
+                  onClick={() => {
+                    menu(false);
+                    if (i === 8) setDepositAsset(undefined);
+                  }}
+                  aria-current={page === i ? "page" : undefined}
+                  className={page === i ? "active" : ""}
+                >
+                  <Icon />
+                  {names[i]}
+                </a>
+              </div>
+            );
+          })}
         </nav>
         <button className="profile" onClick={() => open("security")}>
           <strong>OM</strong>
@@ -271,6 +286,21 @@ export default function Exchange() {
           </div>
         </header>
         <article>
+          {page >= 8 && (
+            <Transfers
+              key={page + ":" + (depositAsset ?? "")}
+              t={t}
+              mode={page === 8 ? "deposit" : "withdraw"}
+              initialAsset={page === 8 ? depositAsset : undefined}
+              preferredNetwork={network}
+              book={book}
+              mfa={mfa}
+              security={() => open("security")}
+              issued={childrenByChain.current}
+              history={transfers}
+              record={(item) => setTransfers((items) => [item, ...items])}
+            />
+          )}
           {(home || wallet) && (
             <section className="card portfolio">
               <div className="summary">
@@ -306,7 +336,7 @@ export default function Exchange() {
                     <ArrowDownLeft />
                     {t("واریز", "Deposit")}
                   </button>
-                  <button onClick={() => open("withdraw")}>
+                  <button onClick={() => go(9)}>
                     <ArrowUpRight />
                     {t("برداشت", "Withdraw")}
                   </button>
@@ -605,12 +635,9 @@ export default function Exchange() {
       </main>
       {modal && (
         <Actions
-          initialAsset={modal === "deposit" ? depositAsset : "USDT"}
-          preferredNetwork={network}
           action={modal}
           close={() => open(undefined)}
           order={pending}
-          book={book}
           t={t}
           alerts={[
             ...alerts,
@@ -618,7 +645,6 @@ export default function Exchange() {
           ]}
           mfa={mfa}
           enable={() => enable(true)}
-          childrenByChain={childrenByChain.current}
           approve={(s) => {
             if (modal === "review" && pending) update(submit(book, pending));
             log(s);
