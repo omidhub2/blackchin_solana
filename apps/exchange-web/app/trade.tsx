@@ -2,6 +2,7 @@
 import { ArrowLeftRight } from "lucide-react";
 import {
   assets,
+  networks,
   amount,
   fmt,
   rate,
@@ -23,8 +24,12 @@ export function Trade({
   dark,
   quote,
   setQuote,
+  network,
+  tradable,
 }: {
   t: Translate;
+  network: string;
+  tradable: typeof assets;
   symbol: string;
   choose: (s: string) => void;
   book: Book;
@@ -43,6 +48,7 @@ export function Trade({
   const order: Order = {
     id: "",
     asset: symbol,
+    network,
     quote,
     buy,
     qty: amount(input),
@@ -50,7 +56,7 @@ export function Trade({
     limit,
     status: limit && (buy ? px < market : px > market) ? "open" : "filled",
   };
-  if (order.status === "filled") order.price = market;
+  if (px > 0n && order.status === "filled") order.price = market;
   const d = details(order),
     balance = book.funds[d.from] ?? 0n;
   function reset() {
@@ -65,6 +71,12 @@ export function Trade({
           : t("خرید و فروش سریع", "Quick trade")}
         <ArrowLeftRight size={19} />
       </h2>
+      {network && (
+        <div className="trade-network">
+          <img src={"/networks/" + network + "-mainnet.png"} alt="" />
+          {networks[network]}
+        </div>
+      )}
       <div className="sides">
         {[true, false].map((v) => (
           <button
@@ -135,7 +147,7 @@ export function Trade({
               reset();
             }}
           >
-            {assets
+            {tradable
               .filter((a) => a.id !== quote)
               .map((a) => (
                 <option key={a.id}>{a.id}</option>

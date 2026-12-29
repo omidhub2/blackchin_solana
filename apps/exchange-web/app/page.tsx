@@ -36,10 +36,13 @@ import {
   reserved,
   rate,
   Order,
+  networks,
 } from "./model";
 import { Line } from "./charts";
 import { Trade } from "./trade";
 import { Actions, Action } from "./actions";
+import { NetworkPicker } from "./network-picker";
+import { AssetCards } from "./asset-cards";
 const pages = [
   "home",
   "markets",
@@ -63,6 +66,11 @@ export default function Exchange() {
     [query, search] = useState(""),
     [favorites, star] = useState(["ETH", "USDT"]),
     [zero, toggle] = useState(false);
+  const [network, setNetwork] = useState("");
+  const [depositAsset, setDepositAsset] = useState("USDT");
+  const tradable = assets.filter(
+    (asset) => !network || asset.chains.includes(network),
+  );
   const [symbol, select] = useState("ETH"),
     [quote, settle] = useState("TMN"),
     [book, update] = useState(initial);
@@ -124,6 +132,23 @@ export default function Exchange() {
     select(s);
     if (s === "USDT") settle("TMN");
   }
+  function chooseNetwork(id: string) {
+    setNetwork(id);
+    if (!id || assets.find((asset) => asset.id === symbol)?.chains.includes(id))
+      return;
+    const candidates = assets.filter((asset) => asset.chains.includes(id));
+    choose(
+      candidates.find((asset) => asset.id !== "USDT")?.id ?? candidates[0].id,
+    );
+  }
+  function deposit(asset = "USDT") {
+    setDepositAsset(asset);
+    open("deposit");
+  }
+  function tradeAsset(asset: string) {
+    choose(asset);
+    go(2);
+  }
   function log(s: string) {
     notify((a) => [s, ...a]);
     badge(true);
@@ -136,7 +161,7 @@ export default function Exchange() {
   );
   const home = page === 0,
     wallet = page === 4;
-  const list = assets
+  const list = tradable
     .filter(
       (a) =>
         (!wallet || !zero || total(a.id) > 0n) &&
@@ -277,7 +302,7 @@ export default function Exchange() {
                   {t("تغییر در بازه انتخابی", "Period change")}
                 </div>
                 <div className="actions">
-                  <button className="primary" onClick={() => open("deposit")}>
+                  <button className="primary" onClick={() => deposit()}>
                     <ArrowDownLeft />
                     {t("واریز", "Deposit")}
                   </button>
@@ -326,6 +351,9 @@ export default function Exchange() {
                 </div>
               </div>
             </section>
+          )}
+          {page <= 4 && (
+            <NetworkPicker selected={network} onSelect={chooseNetwork} t={t} />
           )}
           <div className={home ? "split" : page === 3 ? "conversion" : ""}>
             {(home || wallet || page === 1) && (
@@ -378,84 +406,65 @@ export default function Exchange() {
                   </div>
                 </div>
                 {wallet && (
-                  <p>
+                  <p className="fiat-balance">
                     {t("موجودی تومان", "Toman balance")}{" "}
                     <bdi>{hidden ? "••••" : fmt(total("TMN"))} TMN</bdi> ·{" "}
                     {t("رزرو", "Reserved")}{" "}
                     {hidden ? "••••" : fmt(reserved(book, "TMN"))}
                   </p>
                 )}
-                <div className="market head">
-                  <span>{t("نام ارز", "Asset")}</span>
-                  <button disabled={wallet} onClick={() => currency(!fiat)}>
-                    {wallet
-                      ? t("آزاد", "Available")
-                      : t("قیمت", "Price") + " (" + money + ")"}{" "}
-                    {!wallet && <ArrowLeftRight size={14} />}
-                  </button>
-                  <span>
-                    {wallet
-                      ? t("رزرو", "Reserved")
-                      : t("تغییر ۲۴س", "24h change")}
-                  </span>
-                  <span>{wallet ? money : t("روند هفتگی", "7d trend")}</span>
-                  <span />
-                </div>
-                {list.slice(0, home ? 6 : undefined).map((a) => (
-                  <div key={a.id} className="market">
-                    <div className="row">
-                      {!wallet && (
-                        <button
-                          aria-label={"Star " + a.id}
-                          onClick={() =>
-                            star(
-                              favorites.includes(a.id)
-                                ? favorites.filter((x) => x !== a.id)
-                                : [...favorites, a.id],
-                            )
-                          }
-                        >
-                          <Star
-                            size={16}
-                            className={favorites.includes(a.id) ? "gold" : ""}
-                          />
-                        </button>
-                      )}
-                      <img src={a.icon} alt="" />
-                      <button
-                        className="coin"
-                        onClick={() => {
-                          choose(a.id);
-                          go(2);
-                        }}
-                      >
-                        {t(a.fa, a.en)}
-                        <small>{a.id}</small>
+                {wallet ? (
+                  <AssetCards
+                    list={list}
+                    book={book}
+                    hidden={hidden}
+                    fiat={fiat}
+                    t={t}
+                    trade={tradeAsset}
+                    deposit={deposit}
+                  />
+                ) : (
+                  <>
+                    <div className="market head">
+                      <span>{t("نام ارز", "Asset")}</span>
+                      <button onClick={() => currency(!fiat)}>
+                        {t("قیمت", "Price") + " (" + money + ")"}{" "}
+                        <ArrowLeftRight size={14} />
                       </button>
+                      <span>{t("تغییر ۲۴س", "24h change")}</span>
+                      <span>{t("روند هفتگی", "7d trend")}</span>
+                      <span />
                     </div>
-                    <b dir="ltr">
-                      {wallet
-                        ? hidden
-                          ? "••••"
-                          : fmt(book.funds[a.id] ?? 0n)
-                        : fmt(rate(a.id, fiat ? "TMN" : "USDT"))}
-                    </b>
-                    {wallet ? (
-                      <>
-                        <b>{hidden ? "••••" : fmt(reserved(book, a.id))}</b>
-                        <b>
-                          {hidden
-                            ? "••••"
-                            : fmt(
-                                (total(a.id) *
-                                  rate(a.id, fiat ? "TMN" : "USDT")) /
-                                  unit,
-                                2,
-                              )}
+                    {list.slice(0, home ? 6 : undefined).map((a) => (
+                      <div key={a.id} className="market">
+                        <div className="row">
+                          <button
+                            aria-label={"Star " + a.id}
+                            onClick={() =>
+                              star(
+                                favorites.includes(a.id)
+                                  ? favorites.filter((x) => x !== a.id)
+                                  : [...favorites, a.id],
+                              )
+                            }
+                          >
+                            <Star
+                              size={16}
+                              className={favorites.includes(a.id) ? "gold" : ""}
+                            />
+                          </button>
+                          <img src={a.icon} alt="" />
+                          <button
+                            className="coin"
+                            onClick={() => tradeAsset(a.id)}
+                          >
+                            {t(a.fa, a.en)}
+                            <small>{a.id}</small>
+                          </button>
+                        </div>
+                        <b dir="ltr">
+                          {fmt(rate(a.id, fiat ? "TMN" : "USDT"))}
                         </b>
-                      </>
-                    ) : (
-                      <>
                         <b dir="ltr" className={a.change < 0 ? "down" : "up"}>
                           {a.change > 0 ? "+" : ""}
                           {a.change}%
@@ -464,19 +473,16 @@ export default function Exchange() {
                           seed={assets.indexOf(a) + 2}
                           down={a.change < 0}
                         />
-                      </>
-                    )}
-                    <button
-                      className="link"
-                      onClick={() => {
-                        choose(a.id);
-                        go(2);
-                      }}
-                    >
-                      {t("معامله", "Trade")}
-                    </button>
-                  </div>
-                ))}
+                        <button
+                          className="link"
+                          onClick={() => tradeAsset(a.id)}
+                        >
+                          {t("معامله", "Trade")}
+                        </button>
+                      </div>
+                    ))}
+                  </>
+                )}
                 {!list.length && (
                   <p>{t("ارزی پیدا نشد", "No matching assets")}</p>
                 )}
@@ -484,7 +490,11 @@ export default function Exchange() {
             )}
             {[0, 2, 3].includes(page) && (
               <Trade
-                key={page + "-" + symbol + "-" + book.orders.length}
+                key={
+                  page + "-" + network + "-" + symbol + "-" + book.orders.length
+                }
+                network={network}
+                tradable={tradable}
                 t={t}
                 symbol={symbol}
                 choose={choose}
@@ -514,6 +524,7 @@ export default function Exchange() {
                   <bdi>
                     {fmt(o.qty)} {o.asset} × {fmt(o.price)} {o.quote}
                   </bdi>
+                  {o.network && <small>{networks[o.network]}</small>}
                   <span>
                     {o.status === "filled"
                       ? t("انجام شد", "Filled")
@@ -594,6 +605,8 @@ export default function Exchange() {
       </main>
       {modal && (
         <Actions
+          initialAsset={modal === "deposit" ? depositAsset : "USDT"}
+          preferredNetwork={network}
           action={modal}
           close={() => open(undefined)}
           order={pending}

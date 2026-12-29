@@ -45,6 +45,31 @@ try {
   await click("Cancel");
   await expect(page.locator(".order")).toHaveCount(2);
   await page.screenshot({ path: "test-artifacts/trade.png", fullPage: true });
+  await page.locator('a[href="#wallet"]').click();
+  await page.locator('.network-tile[data-chain="ton"]').click();
+  await expect(page.locator(".asset-tile")).toHaveCount(2);
+  await page.getByLabel("Hide zero balances").check();
+  await expect(page.locator(".asset-tile")).toHaveCount(1);
+  await page
+    .locator(".asset-tile")
+    .getByRole("button", { name: "Deposit" })
+    .click();
+  await expect(page.locator("dialog select").first()).toHaveValue("USDT");
+  await expect(page.locator("dialog select").last()).toHaveValue("ton");
+  await click("Close");
+  await page.getByLabel("Hide zero balances").uncheck();
+  await page.screenshot({ path: "test-artifacts/wallet.png", fullPage: true });
+  await page.locator('a[href="#trade"]').click();
+  await expect(page.getByLabel("Asset")).toHaveValue("TON");
+  await expect(page.getByLabel("Asset").locator("option")).toHaveCount(2);
+  await page.getByLabel("Quantity").fill("0.1");
+  await click("Review buy TON");
+  await expect(
+    page.getByRole("dialog").getByText("TON", { exact: true }),
+  ).toBeVisible();
+  await confirm();
+  await expect(page.locator(".order").first()).toContainText("TON");
+  await page.locator('.network-tile[data-chain=""]').click();
   for (const width of [375, 768, 1100]) {
     await page.setViewportSize({ width, height: 830 });
     for (const route of ["trade", "wallet", "markets", "home"]) {

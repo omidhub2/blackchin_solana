@@ -14,8 +14,12 @@ export function Actions({
   approve,
   alerts,
   childrenByChain,
+  initialAsset,
+  preferredNetwork,
 }: {
   t: Translate;
+  initialAsset: string;
+  preferredNetwork: string;
   action: Action;
   close: () => void;
   order?: Order;
@@ -27,8 +31,11 @@ export function Actions({
   childrenByChain: Record<string, string>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [coin, set] = useState("USDT"),
-    [chain, network] = useState("bsc"),
+  const chains = assets.find((asset) => asset.id === initialAsset)!.chains;
+  const [coin, set] = useState(initialAsset),
+    [chain, network] = useState(
+      chains.includes(preferredNetwork) ? preferredNetwork : chains[0],
+    ),
     [sum, edit] = useState(""),
     [code, enter] = useState(""),
     [result, show] = useState("");
@@ -143,6 +150,7 @@ export function Actions({
         <>
           {action === "review" && order && d && (
             <>
+              {order.network && <p>{networks[order.network]}</p>}
               <h3 dir="ltr">
                 {fmt(order.qty)} {order.asset} × {fmt(order.price)}{" "}
                 {order.quote}

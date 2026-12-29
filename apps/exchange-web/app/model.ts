@@ -81,6 +81,7 @@ export const base = (id: string) =>
   id === "TMN" ? unit : amount(assets.find((a) => a.id === id)!.price) * 85000n;
 export const rate = (id: string, q: string) => (base(id) * unit) / base(q);
 export type Order = {
+  network?: string;
   id: string;
   asset: string;
   quote: string;
