@@ -92,6 +92,59 @@ try {
   await confirm();
   await expect(page.locator(".order").first()).toContainText("TON");
   await page.locator('.network-tile[data-chain=""]').click();
+  await page.locator('a[href="#profile"]').click();
+  await page.getByLabel("Display name").fill("Demo trader");
+  await click("Save changes");
+  await expect(page.locator(".account-banner h2")).toHaveText("Demo trader");
+  await page
+    .locator(".account-tabs")
+    .getByRole("button", { name: "Verification", exact: true })
+    .click();
+  await page.getByRole("checkbox").check();
+  await click("Continue");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "sample.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4 demo"),
+  });
+  await click("Continue");
+  await click("Submit demo verification");
+  await expect(page.locator(".verification-status")).toContainText("pending");
+  await page.locator('a[href="#security"]').click();
+  await page
+    .getByRole("button", { name: "Manage", exact: true })
+    .nth(1)
+    .click();
+  await page.getByLabel("Security confirmation").fill("DEMO");
+  await click("Confirm");
+  await expect(page.getByText("WALWEL-DEMO", { exact: true })).toBeVisible();
+  await page.screenshot({
+    path: "test-artifacts/security.png",
+    fullPage: true,
+  });
+  await page.locator('a[href="#help"]').click();
+  await click("New ticket");
+  await page
+    .getByLabel("Subject", { exact: true })
+    .fill("Deposit confirmation");
+  await page
+    .getByLabel("Message", { exact: true })
+    .fill("Sample transfer needs checking.");
+  await click("Create demo ticket");
+  await expect(page.locator(".ticket-message")).toHaveCount(1);
+  await page
+    .getByLabel("Message", { exact: true })
+    .fill("Additional sample detail.");
+  await click("Send message");
+  await expect(page.locator(".ticket-message")).toHaveCount(2);
+  await click("Close ticket");
+  await expect(page.getByLabel("Message", { exact: true })).toHaveCount(0);
+  await click("Reopen ticket");
+  await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "test-artifacts/ticket.png", fullPage: true });
+  await click("Ticket list");
+  await page.getByLabel("Search tickets").fill("Deposit");
+  await expect(page.locator(".ticket-list li")).toHaveCount(1);
   for (const width of [375, 768, 1100]) {
     await page.setViewportSize({ width, height: 830 });
     for (const route of [
@@ -101,6 +154,9 @@ try {
       "home",
       "deposit",
       "withdraw",
+      "profile",
+      "security",
+      "help",
     ]) {
       await page.evaluate((r) => (location.hash = r), route);
       await page.waitForTimeout(170);

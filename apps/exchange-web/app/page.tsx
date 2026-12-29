@@ -24,6 +24,7 @@ import {
   Gift,
   Headphones,
   Languages,
+  UserRound,
 } from "lucide-react";
 import {
   assets,
@@ -44,6 +45,8 @@ import { Actions, Action } from "./actions";
 import { NetworkPicker } from "./network-picker";
 import { AssetCards } from "./asset-cards";
 import { Transfers, type TransferRecord } from "./transfers";
+import { Account, initialAccount } from "./account";
+import { Tickets, type SupportTicket } from "./tickets";
 const pages = [
   "home",
   "markets",
@@ -55,6 +58,8 @@ const pages = [
   "help",
   "deposit",
   "withdraw",
+  "profile",
+  "security",
 ];
 export default function Exchange() {
   const [en, lang] = useState(false),
@@ -81,6 +86,8 @@ export default function Exchange() {
     [pending, review] = useState<Order>(),
     [mfa, enable] = useState(false),
     [unread, badge] = useState(true);
+  const [account, setAccount] = useState(initialAccount);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [transfers, setTransfers] = useState<TransferRecord[]>([]);
   const [alerts, notify] = useState<string[]>([]),
     [toast, message] = useState(""),
@@ -97,6 +104,7 @@ export default function Exchange() {
     t("\u0648\u0627\u0631\u06cc\u0632", "Deposit"),
     t("\u0628\u0631\u062f\u0627\u0634\u062a", "Withdraw"),
   ];
+  names.push(t("پروفایل", "Profile"), t("امنیت", "Security"));
   const icons = [
     LayoutDashboard,
     ChartNoAxesCombined,
@@ -108,6 +116,8 @@ export default function Exchange() {
     Headphones,
     ArrowDownLeft,
     ArrowUpRight,
+    UserRound,
+    ShieldCheck,
   ];
   useEffect(() => {
     function route() {
@@ -194,16 +204,16 @@ export default function Exchange() {
             WALWEL<small>EXCHANGE</small>
           </div>
         </div>
-        <button className="wallet-personal" onClick={() => open("security")}>
+        <button className="wallet-personal" onClick={() => go(10)}>
           <strong>O</strong>
           <div>
             <strong>{t("حساب شخصی", "Personal account")}</strong>
-            <small>Omidhub</small>
+            <small>{account.displayName}</small>
           </div>
           <ShieldCheck size={16} />
         </button>
         <nav>
-          {[0, 1, 2, 3, 4, 8, 9, 5, 6, 7].map((i) => {
+          {[0, 1, 2, 3, 4, 8, 9, 5, 10, 11, 6, 7].map((i) => {
             const Icon = icons[i];
             return (
               <div key={i}>
@@ -235,7 +245,7 @@ export default function Exchange() {
             );
           })}
         </nav>
-        <button className="profile" onClick={() => open("security")}>
+        <button className="profile" onClick={() => go(10)}>
           <strong>OM</strong>
           <div>
             {t("حساب آزمایشی", "Demo account")}
@@ -290,14 +300,28 @@ export default function Exchange() {
             <button
               aria-label="Security"
               className={mfa ? "up" : ""}
-              onClick={() => open("security")}
+              onClick={() => go(11)}
             >
               <ShieldCheck />
             </button>
           </div>
         </header>
         <article>
-          {page >= 8 && (
+          {(page === 10 || page === 11) && (
+            <Account
+              t={t}
+              security={page === 11}
+              account={account}
+              update={setAccount}
+              mfa={mfa}
+              enableMfa={() => open("security")}
+              notice={message}
+            />
+          )}
+          {page === 7 && (
+            <Tickets t={t} tickets={tickets} update={setTickets} />
+          )}
+          {(page === 8 || page === 9) && (
             <Transfers
               key={page + ":" + (depositAsset ?? "")}
               t={t}
@@ -609,31 +633,6 @@ export default function Exchange() {
               >
                 DEMO-100248 · {t("کپی", "Copy")}
               </button>
-            </section>
-          )}
-          {page === 7 && (
-            <section className="card">
-              <h2>{names[7]}</h2>
-              <details>
-                <summary>{t("چگونه معامله کنم؟", "How to trade?")}</summary>
-                <p>
-                  {t(
-                    "در صفحه معامله آنلاین مقدار را وارد و خرید یا فروش را بررسی کنید. فقط از عبارت DEMO استفاده کنید.",
-                    "Select a market and review your order. Use DEMO only.",
-                  )}
-                </p>
-              </details>
-              <details>
-                <summary>
-                  {t("آیا واریز واقعی است؟", "Are deposits live?")}
-                </summary>
-                <p>
-                  {t(
-                    "خیر. با بارگذاری مجدد، حساب نمونه بازنشانی می‌شود.",
-                    "No. Refresh resets this simulation.",
-                  )}
-                </p>
-              </details>
             </section>
           )}
           <footer>

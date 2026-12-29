@@ -1244,3 +1244,298 @@ aside > nav {
     padding: 18px;
   }
 }
+
+.account-banner,
+.ticket-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.account-banner h2,
+.ticket-banner h2 {
+  margin: 0 0 5px;
+}
+.account-avatar {
+  background: var(--tint);
+  color: var(--cyan);
+  width: 66px;
+  height: 66px;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+}
+.verification-status {
+  margin-inline-start: auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: var(--soft);
+  color: var(--muted);
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.account-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.account-form,
+.account-side {
+  display: grid;
+  gap: 18px;
+}
+.account-form h2 {
+  margin: 0;
+}
+.account-form label {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+.account-form label.row {
+  display: flex;
+}
+.account-form input:not([type="checkbox"]),
+.account-form select,
+.account-form textarea {
+  width: 100%;
+  min-height: 46px;
+}
+.account-form textarea {
+  font: inherit;
+  background: var(--input);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 13px;
+  border-radius: 12px;
+  resize: vertical;
+}
+.account-form .primary {
+  justify-self: start;
+}
+.account-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+.account-side > svg {
+  color: var(--accent);
+}
+.account-side p {
+  line-height: 1.8;
+  margin: 0;
+}
+.account-summary {
+  margin: 0;
+}
+.account-summary div {
+  display: flex;
+  justify-content: space-between;
+  gap: 15px;
+  flex-wrap: wrap;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.account-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.verification-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  gap: 8px;
+}
+.verification-steps li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 10px;
+  border-bottom: 2px solid var(--line);
+}
+.verification-steps li[aria-current] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.verification-steps li > span {
+  min-width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  border-radius: 50%;
+}
+.document-drop {
+  border: 1px dashed var(--line);
+  padding: 24px;
+  border-radius: 15px;
+  background: var(--input);
+  overflow-wrap: anywhere;
+}
+.verification-complete,
+.account-empty {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding: 30px 12px;
+  gap: 12px;
+}
+.verification-complete > svg,
+.account-empty > svg {
+  color: var(--cyan);
+}
+.security-card {
+  display: grid;
+  gap: 12px;
+}
+.security-row,
+.session-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 15px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.security-row:last-child,
+.session-row:last-child {
+  border-bottom: 0;
+}
+.security-row > div,
+.session-row > div {
+  flex: 1;
+  min-width: 150px;
+}
+.security-row h3 {
+  margin: 0 0 5px;
+  font-size: 16px;
+}
+.security-row p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.security-icon {
+  min-width: 47px;
+  height: 47px;
+  display: grid;
+  place-items: center;
+  background: var(--tint);
+  color: var(--cyan);
+  border-radius: 15px;
+}
+.secondary {
+  min-height: 44px;
+  padding: 10px 16px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.security-editor {
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+.ticket-banner > div {
+  flex: 1;
+}
+.ticket-banner p {
+  margin: 0;
+}
+.ticket-attachment > span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.ticket-conversation {
+  display: grid;
+  gap: 20px;
+}
+.ticket-messages {
+  display: grid;
+  gap: 12px;
+}
+.ticket-message {
+  width: min(100%, 700px);
+  margin: 0;
+  background: var(--soft);
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  display: grid;
+  gap: 10px;
+}
+.ticket-message p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.ticket-message time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ticket-conversation > .secondary {
+  justify-self: start;
+}
+.ticket-list {
+  list-style: none;
+  padding: 0;
+  margin: 20px 0 0;
+}
+.ticket-list li {
+  border-top: 1px solid var(--line);
+}
+.ticket-list button {
+  width: 100%;
+  display: flex;
+  gap: 14px;
+  padding: 18px 0;
+  text-align: start;
+}
+.ticket-list button > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ticket-list small {
+  margin-top: 6px;
+}
+.ticket-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+}
+.ticket-filters .tabs span {
+  background: var(--soft);
+  border-radius: 5px;
+  padding: 0 5px;
+}
+input[type="file"] {
+  max-width: 100%;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .account-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .account-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .verification-steps li {
+    padding: 6px 0;
+    gap: 5px;
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+}
