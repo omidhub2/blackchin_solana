@@ -47,6 +47,7 @@ import { AssetCards } from "./asset-cards";
 import { Transfers, type TransferRecord } from "./transfers";
 import { Account, initialAccount } from "./account";
 import { Tickets, type SupportTicket } from "./tickets";
+import { PriceTicker } from "./price-ticker";
 const pages = [
   "home",
   "markets",
@@ -649,6 +650,9 @@ export default function Exchange() {
           </footer>
         </article>
       </main>
+      {page === 2 && (
+        <PriceTicker items={tradable} quote={quote} t={t} choose={choose} />
+      )}
       {modal && (
         <Actions
           action={modal}

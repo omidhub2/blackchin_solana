@@ -81,6 +81,31 @@ try {
     .click();
   await page.locator(".professional-depth button.down").first().click();
   await expect(page.getByLabel("Limit price")).not.toHaveValue("");
+
+  await page.setViewportSize({ width: 1680, height: 1000 });
+  const positions = await Promise.all(
+    [
+      ".chart-panel",
+      ".professional-depth",
+      ".professional-terminal > .trade",
+    ].map((selector) => page.locator(selector).boundingBox()),
+  );
+  expect(positions[0].x + positions[0].width).toBeLessThanOrEqual(
+    positions[1].x,
+  );
+  expect(positions[1].x + positions[1].width).toBeLessThanOrEqual(
+    positions[2].x,
+  );
+  await page.getByRole("button", { name: "Pause ticker", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Play ticker", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Play ticker", exact: true }).click();
+  await page.screenshot({
+    path: "test-artifacts/trading-layout.png",
+    fullPage: true,
+  });
+  await page.setViewportSize({ width: 1440, height: 950 });
   await click("Limit");
   await page.getByLabel("Limit price").fill("1000");
   await page.getByLabel("Quantity").fill("1");

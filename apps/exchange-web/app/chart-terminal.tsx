@@ -56,7 +56,7 @@ export function TerminalChart({
   }, [expanded]);
   useEffect(() => {
     const chart = createChart(host.current!, {
-      height: expanded ? Math.max(300, window.innerHeight - 180) : 430,
+      height: expanded ? Math.max(300, window.innerHeight - 180) : 540,
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },

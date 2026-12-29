@@ -352,28 +352,6 @@ export function Trade({
         )}
       </section>
       {form}
-      <section className="card market-watch">
-        <h2>{t("دیده‌بان بازار", "Market watch")}</h2>
-        <div>
-          {tradable.map((asset) => (
-            <button
-              key={asset.id}
-              aria-pressed={asset.id === symbol}
-              onClick={() => choose(asset.id)}
-            >
-              <img src={asset.icon} alt="" />
-              <strong>{asset.id}</strong>
-              <bdi>
-                {fmt(rate(asset.id, quote === asset.id ? "TMN" : quote), 2)}
-              </bdi>
-              <span className={asset.change < 0 ? "down" : "up"}>
-                {asset.change > 0 ? "+" : ""}
-                {asset.change}%
-              </span>
-            </button>
-          ))}
-        </div>
-      </section>
     </div>
   );
 }
