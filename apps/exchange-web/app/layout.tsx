@@ -1,4 +1,3 @@
-import "@fontsource-variable/vazirmatn";
 import "./styles.css";
 export const metadata = {
   title: "Walwel Exchange | صرافی وال‌ول",

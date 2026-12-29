@@ -4,8 +4,12 @@
 body {
   margin: 0;
   font:
-    15px "Vazirmatn Variable",
-    Tahoma,
+    14px Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Arial,
     sans-serif;
 }
 .shell {
@@ -46,7 +50,6 @@ body {
   min-height: 100dvh;
   color-scheme: dark;
   font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
 }
 .shell.light {
   --ink: #172333;
@@ -122,7 +125,7 @@ button,
 a {
   padding: 0;
   text-decoration: none;
-  font-weight: 550;
+  font-weight: 600;
   justify-content: center;
 }
 button:hover,
@@ -338,7 +341,7 @@ dialog {
   gap: 9px;
 }
 .value b {
-  font: 700 clamp(28px, 2.7vw, 46px) Arial;
+  font: 700 clamp(28px, 2.7vw, 46px) var(--font-ui);
   letter-spacing: -1px;
 }
 .value button {
@@ -512,7 +515,7 @@ dialog label {
 }
 .field input,
 .field strong {
-  font: 600 19px Arial;
+  font: 600 19px var(--font-ui);
   flex: 1;
   overflow: auto;
 }
@@ -548,7 +551,7 @@ option {
   position: relative;
   width: 100%;
   padding: 5px;
-  font: 14px Arial;
+  font: 14px var(--font-ui);
 }
 .depth i {
   background: currentColor;
@@ -883,7 +886,7 @@ footer {
 }
 .asset-amount {
   font-size: 21px;
-  font-weight: 720;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .asset-networks {
@@ -1622,11 +1625,11 @@ input[type="file"] {
   object-fit: contain;
 }
 .market-pair strong {
-  font: 700 16px Arial;
+  font: 700 16px var(--font-ui);
   display: block;
 }
 .market-last bdi {
-  font: 650 22px Arial;
+  font: 650 22px var(--font-ui);
   color: var(--accent);
 }
 .market-overview small {
@@ -1687,7 +1690,7 @@ input[type="file"] {
   gap: 8px;
   align-items: baseline;
   padding: 12px;
-  font: 11px Arial;
+  font: 11px var(--font-ui);
   color: var(--muted);
   min-height: 44px;
 }
@@ -1740,7 +1743,7 @@ input[type="file"] {
   gap: 5px;
   text-align: end;
   direction: ltr;
-  font: 11px Arial;
+  font: 11px var(--font-ui);
   width: 100%;
   padding: 7px 4px;
   position: relative;
@@ -1763,14 +1766,14 @@ input[type="file"] {
   padding: 13px 4px;
   margin: 8px 0;
   color: var(--accent);
-  font: 600 18px Arial;
+  font: 600 18px var(--font-ui);
 }
 .book-ratio {
   display: flex;
   justify-content: space-between;
   background: linear-gradient(to right, #30ba9822 54%, #ec738922 54%);
   padding: 9px;
-  font: 11px Arial;
+  font: 11px var(--font-ui);
   border-radius: 7px;
   margin-top: 12px;
 }
@@ -1887,7 +1890,7 @@ input[type="file"] {
   padding: 8px 20px;
   white-space: nowrap;
   border-inline-end: 1px solid var(--line);
-  font: 11px Arial;
+  font: 11px var(--font-ui);
 }
 .ticker-group img {
   width: 19px;
@@ -1990,4 +1993,153 @@ input[type="file"] {
 }
 .signed-out h1 {
   font-size: 23px;
+}
+
+:root {
+  --font-ui:
+    Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Arial,
+    sans-serif;
+}
+[dir="rtl"] {
+  --font-ui: Tahoma, "Segoe UI", Arial, sans-serif;
+}
+body {
+  font-family: var(--font-ui);
+}
+h1,
+h2,
+h3 {
+  font-weight: 600;
+}
+[dir="rtl"] h1,
+[dir="rtl"] h2,
+[dir="rtl"] h3 {
+  letter-spacing: normal;
+}
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+.primary,
+.secondary {
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 13px;
+  min-height: 48px;
+}
+.primary:disabled,
+.secondary:disabled {
+  opacity: 0.42;
+}
+.chart-stage {
+  display: flex;
+  direction: ltr;
+  align-items: stretch;
+  min-width: 0;
+}
+.chart-stage .chart-canvas {
+  flex: 1;
+  min-width: 0;
+}
+.drawing-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 4px;
+  border-inline-end: 1px solid var(--line);
+}
+.drawing-tools button {
+  width: 32px;
+  min-height: 36px;
+  border-radius: 7px;
+  color: var(--ink);
+}
+.chart-toolbar .tabs button,
+.chart-tools button,
+.chart-indicators button,
+.chart-settings button {
+  font: 500 12px var(--font-ui);
+  min-height: 36px;
+  color: var(--ink);
+}
+.chart-tools button,
+.chart-indicators button,
+.chart-settings button {
+  padding: 7px 9px;
+  border-radius: 7px;
+}
+.chart-indicators,
+.chart-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.chart-settings {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+.chart-settings > span {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.terminal-chart button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.terminal-chart button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.chart-ohlc {
+  font: 12px var(--font-ui);
+  line-height: 1.6;
+  color: var(--muted);
+}
+.chart-ohlc b {
+  font-weight: 500;
+}
+.chart-credit {
+  font: 11px var(--font-ui);
+  line-height: 1.6;
+}
+.drawing-status {
+  padding: 9px 14px;
+  font-size: 12px;
+  color: var(--accent);
+  margin: 0;
+}
+.professional-depth .book-columns {
+  font: 12px var(--font-ui);
+  overflow-wrap: anywhere;
+}
+.market-overview small,
+.network-title,
+.trading-workspace .network-title {
+  font-size: 12px;
+}
+.market-overview bdi,
+.book-mid {
+  font-weight: 600;
+}
+.chart-tools button:focus-visible,
+.drawing-tools button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .chart-tools {
+    gap: 2px;
+  }
+  .drawing-tools {
+    padding: 5px 2px;
+  }
+  .drawing-tools button {
+    width: 28px;
+  }
 }

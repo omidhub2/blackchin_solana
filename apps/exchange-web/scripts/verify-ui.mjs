@@ -67,6 +67,46 @@ try {
   await expect(page.locator(".chart-expanded")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".chart-expanded")).toHaveCount(0);
+
+  for (const indicator of ["EMA 50", "BB 20", "RSI 14", "MACD"]) {
+    await page.getByRole("button", { name: indicator, exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: indicator, exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
+  await page
+    .getByRole("button", { name: "Horizontal line", exact: true })
+    .click();
+  await page
+    .locator(".chart-stage .chart-canvas")
+    .click({ position: { x: 120, y: 140 } });
+  await expect(
+    page.getByRole("button", { name: "Undo drawing", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Trend line", exact: true }).click();
+  await page
+    .locator(".chart-stage .chart-canvas")
+    .click({ position: { x: 110, y: 140 } });
+  await expect(page.getByText("Choose the second point.",{exact:true})).toBeVisible();
+  await page.waitForTimeout(500);
+  await page
+    .locator(".chart-stage .chart-canvas")
+    .click({ position: { x: 200, y: 170 } });
+  await expect(page.locator(".chart-settings")).toContainText("2 drawings");
+  await page.getByRole("button", { name: "Undo drawing", exact: true }).click();
+  await expect(page.locator(".chart-settings")).toContainText("1 drawings");
+  await page
+    .getByRole("button", { name: "Clear drawings", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Undo drawing", exact: true }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Chart cursor", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Save chart image", exact: true })
+    .click();
+  expect((await download).suggestedFilename()).toBe("ETH-chart.png");
   await click("Recent trades");
   await expect(page.locator(".recent-trade")).toHaveCount(16);
   await click("Order book");
