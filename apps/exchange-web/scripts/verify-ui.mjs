@@ -59,6 +59,28 @@ try {
   await click("Review buy ETH");
   await confirm();
   await page.locator('a[href="#trade"]').click();
+  await page.getByRole("button", { name: "5m", exact: true }).click();
+  await page.getByRole("button", { name: "Line chart", exact: true }).click();
+  await page.getByRole("button", { name: "MA 20", exact: true }).click();
+  await page.getByRole("button", { name: "Candles", exact: true }).click();
+  await page.getByRole("button", { name: "Expand chart", exact: true }).click();
+  await expect(page.locator(".chart-expanded")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".chart-expanded")).toHaveCount(0);
+  await click("Recent trades");
+  await expect(page.locator(".recent-trade")).toHaveCount(16);
+  await click("Order book");
+  await page
+    .locator(".book-filter")
+    .getByRole("button", { name: "Bids", exact: true })
+    .click();
+  await expect(page.locator(".professional-depth button.down")).toHaveCount(0);
+  await page
+    .locator(".book-filter")
+    .getByRole("button", { name: "Both", exact: true })
+    .click();
+  await page.locator(".professional-depth button.down").first().click();
+  await expect(page.getByLabel("Limit price")).not.toHaveValue("");
   await click("Limit");
   await page.getByLabel("Limit price").fill("1000");
   await page.getByLabel("Quantity").fill("1");

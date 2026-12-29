@@ -12,7 +12,7 @@ import {
   Book,
   Order,
 } from "./model";
-import { Candles } from "./charts";
+import { TerminalChart } from "./chart-terminal";
 export type Translate = (fa: string, en: string) => string;
 export function Trade({
   t,
@@ -39,6 +39,9 @@ export function Trade({
   quote: string;
   setQuote: (s: string) => void;
 }) {
+  const [bookTab, setBookTab] = useState("book");
+  const [bookSide, setBookSide] = useState("both");
+  const activeAsset = assets.find((asset) => asset.id === symbol)!;
   const [buy, side] = useState(true),
     [limit, mode] = useState(false),
     [input, edit] = useState(""),
@@ -215,48 +218,162 @@ export function Trade({
     </section>
   );
   if (!full) return form;
+
   return (
-    <div className="terminal">
-      <section className="card">
-        <h2>
-          <b dir="ltr">
-            {symbol} / {quote}
-          </b>
-          <span dir="ltr">{fmt(market)}</span>
-        </h2>
-        <Candles price={Number(market) / 1e8} symbol={symbol} dark={dark} />
-        <small>
-          TradingView Lightweight Charts™ ·{" "}
-          {t("داده‌های نمونه", "Sample data")}
-        </small>
-      </section>
-      <section className="card depth">
-        <h2>{t("دفتر سفارش‌ها", "Order book")}</h2>
-        <div className="between small">
-          {t("قیمت", "Price")}
-          <span>{t("مقدار", "Size")}</span>
+    <div className="terminal professional-terminal">
+      <section className="card market-overview">
+        <div className="market-pair">
+          <img src={activeAsset.icon} alt="" />
+          <div>
+            <strong dir="ltr">
+              {symbol} / {quote}
+            </strong>
+            <small>{t(activeAsset.fa, activeAsset.en)}</small>
+          </div>
         </div>
-        {Array.from({ length: 13 }, (_, i) => {
-          const p = (market * BigInt(10000 + 6 - i)) / 10000n;
-          return i === 6 ? (
-            <h3 key={i}>{fmt(market)}</h3>
-          ) : (
-            <button
-              key={i}
-              className={"between " + (i < 6 ? "down" : "up")}
-              onClick={() => {
-                mode(true);
-                price(raw(p));
-              }}
-            >
-              <i style={{ width: 15 + ((i * 47) % 85) + "%" }} />
-              {fmt(p)}
-              <b>{((((i * 37) % 24) + 2) / 11).toFixed(3)}</b>
-            </button>
-          );
-        })}
+        <div className="market-last">
+          <bdi>{fmt(market)}</bdi>
+          <small>{quote}</small>
+        </div>
+        <div>
+          <small>{t("تغییر ۲۴ ساعت", "24h change")}</small>
+          <bdi className={activeAsset.change < 0 ? "down" : "up"}>
+            {activeAsset.change > 0 ? "+" : ""}
+            {activeAsset.change}%
+          </bdi>
+        </div>
+        <div>
+          <small>{t("بیشترین", "24h high")}</small>
+          <bdi>{fmt((market * 104n) / 100n)}</bdi>
+        </div>
+        <div>
+          <small>{t("کمترین", "24h low")}</small>
+          <bdi>{fmt((market * 96n) / 100n)}</bdi>
+        </div>
+        <span className="demo">{t("بازار آزمایشی", "Demo market")}</span>
+      </section>
+      <section className="card chart-panel">
+        <TerminalChart
+          price={Number(market) / 1e8}
+          symbol={symbol}
+          dark={dark}
+          t={t}
+        />
+      </section>
+      <section className="card depth professional-depth">
+        <div className="tabs depth-tabs">
+          <button
+            className={bookTab === "book" ? "on" : ""}
+            onClick={() => setBookTab("book")}
+          >
+            {t("دفتر سفارش‌ها", "Order book")}
+          </button>
+          <button
+            className={bookTab === "trades" ? "on" : ""}
+            onClick={() => setBookTab("trades")}
+          >
+            {t("معاملات اخیر", "Recent trades")}
+          </button>
+        </div>
+        {bookTab === "book" ? (
+          <>
+            <div className="book-filter" dir="ltr">
+              {["both", "bids", "asks"].map((value) => (
+                <button
+                  key={value}
+                  aria-pressed={bookSide === value}
+                  onClick={() => setBookSide(value)}
+                >
+                  {value === "both"
+                    ? t("همه", "Both")
+                    : value === "bids"
+                      ? t("خرید", "Bids")
+                      : t("فروش", "Asks")}
+                </button>
+              ))}
+            </div>
+            <div className="book-columns small">
+              <span>{t("قیمت", "Price")}</span>
+              <span>{t("مقدار", "Size")}</span>
+              <span>{t("جمع", "Total")}</span>
+            </div>
+            {Array.from({ length: 17 }, (_, i) => {
+              if (i === 8)
+                return (
+                  <div key={i} className="book-mid">
+                    <bdi>{fmt(market)}</bdi>
+                    <small>{quote}</small>
+                  </div>
+                );
+              const ask = i < 8;
+              if ((bookSide === "bids" && ask) || (bookSide === "asks" && !ask))
+                return null;
+              const p = (market * BigInt(10000 + 8 - i)) / 10000n;
+              const size = (BigInt(((i * 37) % 24) + 2) * unit) / 11n;
+              return (
+                <button
+                  key={i}
+                  className={"book-columns " + (ask ? "down" : "up")}
+                  onClick={() => {
+                    mode(true);
+                    price(raw(p));
+                  }}
+                  aria-label={"Use price " + raw(p)}
+                >
+                  <i style={{ width: 20 + ((i * 47) % 80) + "%" }} />
+                  <span>{fmt(p, 2)}</span>
+                  <b>{fmt(size, 3)}</b>
+                  <b>{fmt((p * size) / unit, 2)}</b>
+                </button>
+              );
+            })}
+            <div className="book-ratio">
+              <span>Buy 54%</span>
+              <span>46% Sell</span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="book-columns small">
+              <span>{t("قیمت", "Price")}</span>
+              <span>{t("مقدار", "Size")}</span>
+              <span>{t("ردیف", "Row")}</span>
+            </div>
+            {Array.from({ length: 16 }, (_, i) => (
+              <div key={i} className="book-columns recent-trade" dir="ltr">
+                <span className={i % 3 ? "up" : "down"}>
+                  {fmt((market * BigInt(10000 - (i % 5))) / 10000n, 2)}
+                </span>
+                <span>{((i + 2) / 17).toFixed(3)}</span>
+                <small>#{16 - i}</small>
+              </div>
+            ))}
+          </>
+        )}
       </section>
       {form}
+      <section className="card market-watch">
+        <h2>{t("دیده‌بان بازار", "Market watch")}</h2>
+        <div>
+          {tradable.map((asset) => (
+            <button
+              key={asset.id}
+              aria-pressed={asset.id === symbol}
+              onClick={() => choose(asset.id)}
+            >
+              <img src={asset.icon} alt="" />
+              <strong>{asset.id}</strong>
+              <bdi>
+                {fmt(rate(asset.id, quote === asset.id ? "TMN" : quote), 2)}
+              </bdi>
+              <span className={asset.change < 0 ? "down" : "up"}>
+                {asset.change > 0 ? "+" : ""}
+                {asset.change}%
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

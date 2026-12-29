@@ -189,7 +189,13 @@ export default function Exchange() {
     .sort((a, b) => (filter === 2 && !wallet ? b.change - a.change : 0));
   const money = fiat ? t("تومان", "TMN") : "USDT";
   return (
-    <div className={"shell " + (dark ? "dark" : "light")}>
+    <div
+      className={
+        "shell " +
+        (dark ? "dark" : "light") +
+        (page === 2 ? " trading-workspace" : "")
+      }
+    >
       {drawer && (
         <button
           aria-label="Close menu"
