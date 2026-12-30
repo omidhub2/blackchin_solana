@@ -1,12 +1,14 @@
 import Fastify from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { fail, hash, publicUser } from './auth.mjs';
-export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = false, development = false }) {
+export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = false, development = false, application = "walwel" }) {
+    if(!['walwel','exchange'].includes(application))throw new Error('Unknown account application');
+    const apiPrefix='/api/'+application;
     const parsed = new URL(origin);
     if (parsed.origin !== origin || (!development && parsed.protocol !== 'https:'))
         throw new Error('Exact HTTPS Walwel origin required');
     const app = Fastify({ logger: false, bodyLimit: 8192, requestTimeout: 90000, trustProxy: address => address === '127.0.0.1' || address === '::1' });
-    const cookie = development ? 'walwel_dev_session' : '__Host-walwel-session';
+    const cookie = development ? application+'_dev_session' : '__Host-'+application+'-session';
     function token(req) { const value = (req.headers.cookie ?? '').split(';').map(x => x.trim()).find(x => x.startsWith(cookie + '=')); return value?.slice(cookie.length + 1); }
     async function rate(key, max = 12) {
         const result = await db.query(`INSERT INTO walwel_rate_limits(key,count,expires_at) VALUES($1,1,now()+interval '10 minutes')
@@ -40,7 +42,7 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
         const known = Number.isInteger(error.statusCode) && error.statusCode >= 400 && error.statusCode < 500;
         reply.code(known ? error.statusCode : 503).send({ error: known ? error.code : 'SERVICE_UNAVAILABLE', message: known ? error.message : 'This service is temporarily unavailable. Check pending requests before retrying.' });
     });
-    const route = (method, url, handler) => app.route({ method, url: '/api/walwel' + url, handler: async (req, reply) => {
+    const route = (method, url, handler) => app.route({ method, url: apiPrefix + url, handler: async (req, reply) => {
         if (!url.startsWith('/auth/') && url !== '/health') {
             // Legacy requests without a network keep their original configured runtime.
             // Explicit selections are never silently routed to Solana.

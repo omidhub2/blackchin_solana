@@ -32,7 +32,7 @@ export default function LiveExchange(){
  const [dialog,setDialog]=useState<'receive'|'send'|'child'|null>(null),[totp,setTotp]=useState(''),[operation,setOperation]=useState<Operation>(),[asset,setAsset]=useState(''),[to,setTo]=useState(''),[amount,setAmount]=useState(''),[estimate,setEstimate]=useState<Record<string,string>>();
  const csrfRef=useRef(''),generation=useRef(0);const networkId=network+'-mainnet';
  const request=useCallback(async(path:string,body?:unknown)=>{
- const response=await fetch('/api/walwel'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json','X-CSRF-Token':csrfRef.current})},body:body===undefined?undefined:JSON.stringify(body)});
+ const response=await fetch('/api/exchange'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json','X-CSRF-Token':csrfRef.current})},body:body===undefined?undefined:JSON.stringify(body)});
  let data;try{data=await response.json()}catch{throw Error('اتصال به سرویس ولت برقرار نیست.')}
  if(!response.ok){if(response.status===401)setUser(null);throw Error(data.message||'درخواست انجام نشد. پیش از تکرار، وضعیت آن را بررسی کنید.')}
  return data;

@@ -11,11 +11,11 @@ docker start walwel-exchange-local-db
 node scripts/start-exchange-local-auth.mjs
 ```
 
-The account service binds port 3102 for the landing origin and port 3104 for the Exchange origin. Each accepts only its exact configured Origin. Both use the same users, encrypted MFA secrets, rate limits, audit records and HttpOnly sessions. No Origin is rewritten to bypass authentication checks.
+The account service binds port 3152 for the landing origin and port 3154 for the Exchange origin. Each accepts only its exact configured Origin. Both use the same users, encrypted MFA secrets, rate limits, audit records and HttpOnly sessions. No Origin is rewritten to bypass authentication checks.
 
 Local generated credentials and encryption material live under the git-ignored `build/exchange-local/`. Back up that folder together with the database. Do not publish it. Do not delete `auth.json` while retaining the database, since it is needed to decrypt enrolled MFA secrets.
 
-Exchange `.env.local` uses `WALWEL_API_URL=http://127.0.0.1:3104`. The landing application proxies `/api/walwel` to loopback port 3102. Run each application's existing build/start commands after restarting the account service.
+Exchange `.env.local` uses `EXCHANGE_API_URL=http://127.0.0.1:3154`. The landing application proxies `/api/exchange` to loopback port 3152. Run each application's existing build/start commands after restarting the account service.
 
 Registration creates the user, displays the recovery phrase once, requires confirmation that it was saved, and then opens Exchange for Authenticator enrollment. Subsequent login uses email, password and a fresh Authenticator code. No SMS service is used.
 

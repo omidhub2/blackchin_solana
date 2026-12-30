@@ -30,6 +30,7 @@ def main():
     enabled=Path('/etc/nginx/sites-enabled/walwel').resolve(strict=True)
     if enabled!=nginx.resolve(strict=True):
         raise SystemExit('Unexpected Walwel nginx file. No changes applied.')
+    probe('http://127.0.0.1:3152/api/exchange/auth/session')
     original=nginx.read_text()
     if 'listen 9443 ssl;' not in original or original.count('location / {')!=1:
         raise SystemExit('Unexpected existing Walwel routing. No changes applied.')
@@ -92,6 +93,7 @@ WantedBy=multi-user.target
     if marker in original:
         original=re.sub(r'    # BEGIN WALWEL CUSTOMER WEB.*?    # END WALWEL CUSTOMER WEB\n','',original,flags=re.S)
     snippet='''    # BEGIN WALWEL CUSTOMER WEB
+    location /api/exchange/ { proxy_pass http://127.0.0.1:3152; proxy_set_header Host $http_host; proxy_set_header Origin $http_origin; proxy_set_header X-Forwarded-For $remote_addr; }
     location /site { proxy_pass http://127.0.0.1:3200; proxy_set_header Host $http_host; proxy_set_header X-Forwarded-Proto https; }
     location /exchange { proxy_pass http://127.0.0.1:3110; proxy_set_header Host $http_host; proxy_set_header X-Forwarded-Proto https; }
     location /assets/ { proxy_pass http://127.0.0.1:3200/site/assets/; proxy_set_header Host $http_host; }
@@ -126,7 +128,7 @@ WantedBy=multi-user.target
     print('Customer web verified over HTTPS. Existing wallet and core routes preserved.')
     print('Website https://91.239.211.189:9443/site')
     print('Exchange https://91.239.211.189:9443/exchange')
-    print('Existing VPS Walwel accounts are used. No local users, keys or payments imported.')
+    print('Independent Exchange account API is used. No local users, keys or payments imported.')
 
 if __name__=='__main__':main()
 

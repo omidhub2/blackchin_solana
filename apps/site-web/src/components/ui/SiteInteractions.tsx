@@ -57,7 +57,7 @@ export function SiteInteractions() {
     let authBusy=false,csrf="",activationCode="";
     const exchangeUrl=process.env.NEXT_PUBLIC_EXCHANGE_URL||"http://localhost:3110/";
     async function authRequest(path:string,body:unknown){
-      const res=await fetch("/api/walwel"+path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify(body)});
+      const res=await fetch("/api/exchange"+path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify(body)});
       let data;try{data=await res.json()}catch{throw Error("سرویس حساب کاربری در دسترس نیست.")}
       if(!res.ok)throw Error(data.message||"درخواست انجام نشد.");
       if(data.csrf)csrf=data.csrf;

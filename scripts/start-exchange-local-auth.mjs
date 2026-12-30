@@ -28,8 +28,8 @@ const auth=createWalwelAuth({db,cipher,pepper:config.pepper});
 const unavailable=()=>{throw fail('Custody is not connected to this local account service.','LOCAL_CUSTODY_UNAVAILABLE',503)};
 const wallets=new Proxy({},{get:()=>unavailable});
 const apps=[];
-for(const [port,origin] of [[3102,'http://localhost:3200'],[3104,'http://localhost:3110']]){
- const app=createWalwelApp({db,auth,wallets,origin,development:true,signupEnabled:true});
+for(const [port,origin] of [[3152,'http://localhost:3200'],[3154,'http://localhost:3110']]){
+ const app=createWalwelApp({db,auth,wallets,origin,development:true,signupEnabled:true,application:"exchange"});
  await app.listen({host:'127.0.0.1',port});apps.push(app);
 }
 console.log('Local PostgreSQL accounts active. Landing and Exchange share accounts, sessions and MFA. Custody is disconnected.');

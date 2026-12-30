@@ -20,6 +20,6 @@ grep -q 'walwelAuthDialog' "$release/site-probe.html"
 grep -q '/site/_next/' "$release/site-probe.html"
 grep -q '/exchange/_next/' "$release/exchange-probe.html"
 curl -fsS http://127.0.0.1:3201/site/assets/f2271accb667737b.svg > /dev/null
-curl -fsS http://127.0.0.1:3102/api/walwel/auth/session | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("user") is None; print("Existing VPS account API reachable; signupEnabled="+str(d.get("signupEnabled")))'
+curl -fsS http://127.0.0.1:3152/api/exchange/auth/session | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("user") is None; print("Independent Exchange account API reachable; signupEnabled="+str(d.get("signupEnabled")))'
 printf 'Linux staging verified: site, Exchange, bundled static paths and logo. No live account or payment created.\n'
 

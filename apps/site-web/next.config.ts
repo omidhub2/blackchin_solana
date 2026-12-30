@@ -4,7 +4,7 @@ const config: NextConfig = {
   experimental:{cpus:1},
   poweredByHeader: false,
   async redirects(){return process.env.FRONT_BASE_PATH?[]:[{source:"/",has:[{type:"host" as const,value:"127.0.0.1"}],destination:"http://localhost:3200/",permanent:false}]},
-  async rewrites(){return [{source:"/api/walwel/:path*",destination:"http://127.0.0.1:3102/api/walwel/:path*"}]},
+  async rewrites(){return [{source:"/api/exchange/:path*",destination:"http://127.0.0.1:3152/api/exchange/:path*"}]},
   output: "standalone",
   async headers() {
     return [
