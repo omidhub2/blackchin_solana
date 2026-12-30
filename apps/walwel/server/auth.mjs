@@ -9,7 +9,7 @@ const safe = (a, b) => { const x = Buffer.from(a ?? ''), y = Buffer.from(b ?? ''
 export function emailOf(value) { if (typeof value !== 'string' || value.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()))
     throw fail('Enter a valid email address.'); return value.trim().toLowerCase(); }
 export function publicUser(row) { return { id: row.id, email: row.email, name: row.display_name, status: row.status, mfaEnabled: row.status === 'active' }; }
-export function createWalwelAuth({ db, cipher, pepper, now = () => Date.now() }) {
+export function createWalwelAuth({ db, cipher, pepper, allowPasswordLoginWithoutMfa = false, now = () => Date.now() }) {
     if (typeof pepper !== 'string' || pepper.length < 32)
         throw new Error('Dedicated recovery pepper required');
     const recoveryHash = (id, phrase) => createHmac('sha256', pepper).update(id + ':' + String(phrase).trim().toLowerCase().split(/\s+/).join(' ')).digest('hex');
@@ -104,8 +104,12 @@ export function createWalwelAuth({ db, cipher, pepper, now = () => Date.now() })
             email = emailOf(email);
             const row = (await db.query('SELECT * FROM walwel_users WHERE email=$1', [email])).rows[0];
             const valid = await verifyPassword(typeof password === 'string' && password.length <= 256 ? password : '', row?.password_hash ?? await hashPassword('walwel-invalid-login-placeholder'));
-            if (!row || !valid || row.status !== 'active')
+            if (!row || !valid || !(['active',...(allowPasswordLoginWithoutMfa?['pending_backup','pending_mfa']:[])].includes(row.status)))
                 throw fail('Invalid sign-in details or account not activated.', 'INVALID_LOGIN', 401);
+            if(allowPasswordLoginWithoutMfa&&['pending_backup','pending_mfa'].includes(row.status)){
+                await audit(row.id,'account.login',{mfaEnrollmentPending:true});return issue(row,false);
+            }
+            if(allowPasswordLoginWithoutMfa&&!totp)throw fail('Enter your Authenticator code.','MFA_REQUIRED',401);
             await consumeMfa(db, row, totp);
             await audit(row.id, 'account.login');
             return issue(row, true);

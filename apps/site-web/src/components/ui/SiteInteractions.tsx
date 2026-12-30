@@ -59,7 +59,7 @@ export function SiteInteractions() {
     async function authRequest(path:string,body:unknown){
       const res=await fetch("/api/exchange"+path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify(body)});
       let data;try{data=await res.json()}catch{throw Error("سرویس حساب کاربری در دسترس نیست.")}
-      if(!res.ok)throw Error(data.message||"درخواست انجام نشد.");
+      if(!res.ok){const messages:Record<string,string>={WEAK_PASSWORD:"رمز عبور باید بین ۱۲ و ۲۵۶ کاراکتر باشد.",MFA_REQUIRED:"Authenticator این حساب فعال است؛ کد شش‌رقمی آن را وارد کنید.",INVALID_MFA:"کد Authenticator معتبر نیست.",INVALID_LOGIN:"ایمیل یا رمز عبور صحیح نیست.",REGISTRATION_FAILED:"ساخت حساب انجام نشد. اگر قبلاً ثبت‌نام کرده‌اید وارد شوید.",RATE_LIMITED:"تعداد تلاش‌ها زیاد است؛ کمی بعد دوباره امتحان کنید."};throw Error(messages[data.error]||data.message||"درخواست انجام نشد.")}
       if(data.csrf)csrf=data.csrf;
       return data;
     }
@@ -132,6 +132,7 @@ export function SiteInteractions() {
       $("[data-password-field]").hidden = recovery;
       password.disabled = recovery;
       password.required = !recovery;
+      password.minLength=register?12:1;
       password.autocomplete = register ? "new-password" : "current-password";
       $("[data-auth-recovery]").hidden = register || recovery;
       $("[data-auth-back]").hidden = !recovery;
@@ -291,6 +292,7 @@ export function SiteInteractions() {
       };
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized))
         error(email, "waEmailError", "ایمیل معتبر وارد کنید.");
+      if(mode==="register"&&(password.value.length<12||password.value.length>256))error(password,"waPasswordError","رمز عبور باید بین ۱۲ و ۲۵۶ کاراکتر باشد.");
       if (mode !== "recovery" && !password.value)
         error(password, "waPasswordError", "رمز عبور را وارد کنید.");
       if (mode === "register" && confirm.value !== password.value)
@@ -313,7 +315,7 @@ export function SiteInteractions() {
       if(mode==="recovery"){status.textContent="برای بازیابی حساب از عبارت بازیابی ذخیره‌شده در ولت استفاده کنید.";status.hidden=false;return}
       const name=$<HTMLInputElement>("#waName").value.trim(),totp=$<HTMLInputElement>("#waTotp").value;
       if(mode==="register"&&!name){status.textContent="نام خود را وارد کنید.";status.hidden=false;return}
-      if(mode==="login"&&!/^[0-9]{6}$/.test(totp)){status.textContent="کد شش‌رقمی Authenticator را وارد کنید.";status.hidden=false;return}
+      if(mode==="login"&&totp&&!/^[0-9]{6}$/.test(totp)){status.textContent="کد شش‌رقمی Authenticator را وارد کنید.";status.hidden=false;return}
       authBusy=true;const submit=form.querySelector<HTMLButtonElement>('[type=submit]')!;submit.disabled=true;
       try{
         const data=await authRequest("/auth/"+mode,{email:normalized,password:password.value,...(mode==="register"?{name}:{totp})});

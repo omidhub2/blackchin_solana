@@ -178,6 +178,7 @@ export function ReferenceOverlays() {
                   aria-live="polite"
                 ></span>
               </div>
+              <p data-register-only="" hidden className="wa-password-hint">رمز عبور باید حداقل ۱۲ کاراکتر داشته باشد.</p>
               <div className="wa-field" data-password-field="">
                 <label htmlFor="waPassword">
                   {"رمز عبور "}
@@ -200,6 +201,7 @@ export function ReferenceOverlays() {
                   </span>
                   <input
                     id="waPassword"
+                    maxLength={256}
                     type="password"
                     autoComplete="current-password"
                     placeholder="رمز عبور خود را وارد کنید"
@@ -288,7 +290,7 @@ export function ReferenceOverlays() {
                   aria-live="polite"
                 ></span>
               </div>
-              <div className="wa-field" data-login-mfa=""><label htmlFor="waTotp">کد Authenticator</label><div className="wa-input-wrap"><input id="waTotp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}"/></div></div>
+              <div className="wa-field" data-login-mfa=""><label htmlFor="waTotp">کد Authenticator (اگر فعال کرده‌اید)</label><div className="wa-input-wrap"><input id="waTotp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}"/></div></div>
               <div className="wa-options">
                 <button
                   className="wa-text-button"

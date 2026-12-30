@@ -25,7 +25,7 @@ try{
 }finally{await owner.end()}
 const db=new pg.Pool({host:'127.0.0.1',port:5434,database:'walwel_exchange_local',user:'walwel_exchange_runtime',password:config.password,max:5});
 const cipher=createCipher(createEnvKeyProvider({ENCRYPTION_KEY:config.key}));
-const auth=createWalwelAuth({db,cipher,pepper:config.pepper});
+const auth=createWalwelAuth({db,cipher,allowPasswordLoginWithoutMfa:true,pepper:config.pepper});
 const unavailable=()=>{throw fail('Custody is not connected to this local account service.','LOCAL_CUSTODY_UNAVAILABLE',503)};
 const wallets=new Proxy({},{get:()=>unavailable});
 const apps=[];

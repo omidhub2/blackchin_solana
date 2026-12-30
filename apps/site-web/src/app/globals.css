@@ -15368,3 +15368,5 @@ html:has(.site-launch){overflow:hidden}
 .site-launch-progress>span{display:block;width:100%;height:100%;background:#40bc96;transform-origin:left;animation:site-launch-fill 1s ease-out both}
 @keyframes site-launch-fill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @media(prefers-reduced-motion:reduce){.site-launch-progress>span{animation:none}}
+
+.header .nav-links>a{font-size:14px}.wa-password-hint{font-size:12px;line-height:1.8;color:var(--muted,var(--text))}
