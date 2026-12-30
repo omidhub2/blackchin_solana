@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import {SiteLaunch} from "@/components/ui/SiteLaunch";
 export const metadata: Metadata = {
   title: "وال‌ول | خرید و فروش ارز دیجیتال",
   description:
@@ -23,7 +24,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body>{children}</body>
+      <body><SiteLaunch>{children}</SiteLaunch></body>
     </html>
   );
 }
