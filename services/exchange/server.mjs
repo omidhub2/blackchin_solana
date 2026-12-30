@@ -1,3 +1,4 @@
+import {createExchangeSupport} from './support.mjs';
 import fs from 'node:fs/promises';
 import pg from 'pg';
 import {createWalwelAuth,fail} from '../../apps/walwel/server/auth.mjs';
@@ -23,8 +24,10 @@ if(config.coreApiKey){
  coreConnected=true;
 }
 const wallets=createExchangeChildren({db,auth,core,config});
-const app=createWalwelApp({db,auth,wallets,origin:config.origin,signupEnabled:true,application:'exchange'});
-app.get('/api/exchange/readiness',async()=>({accountsReady:true,automaticDepositAddress:true,unenrolledPasswordLogin:true,coreConnected,childCreationEnabled:coreConnected&&Object.keys(config.roots??{}).length>0,configuredNetworks:Object.keys(config.roots??{}),withdrawalsEnabled:false,ordersEnabled:false}));
+const supportReady=!!(await db.query("SELECT to_regclass('public.exchange_support_tickets') AS name")).rows[0].name;
+const support=supportReady?createExchangeSupport({db}):null;
+const app=createWalwelApp({db,auth,wallets,origin:config.origin,signupEnabled:true,application:'exchange',support});
+app.get('/api/exchange/readiness',async()=>({accountsReady:true,supportReady,automaticDepositAddress:true,unenrolledPasswordLogin:true,coreConnected,childCreationEnabled:coreConnected&&Object.keys(config.roots??{}).length>0,configuredNetworks:Object.keys(config.roots??{}),withdrawalsEnabled:false,ordersEnabled:false}));
 await app.listen({host:'127.0.0.1',port:3152});
 console.log('Independent Exchange account API ready. No wallet data imported or payment submitted.');
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,async()=>{await app.close();await db.end();process.exit(0)});

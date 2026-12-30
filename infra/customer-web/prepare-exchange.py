@@ -51,13 +51,14 @@ def main():
     if not history:
         if sql('blackchin_exchange',"SELECT count(*) FROM pg_tables WHERE schemaname='public'")!='0':raise SystemExit('Non-empty unmanaged Exchange database. Stop without adopting it.')
         sql('blackchin_exchange','SET ROLE exchange_owner; CREATE TABLE exchange_schema_migrations(version text PRIMARY KEY,checksum text NOT NULL);')
-    for version,name in [('accounts','apps/walwel/server/schema.sql'),('networks','apps/walwel/server/002_multichain.sql'),('children','services/exchange/children.sql')]:
+    for version,name in [('accounts','apps/walwel/server/schema.sql'),('networks','apps/walwel/server/002_multichain.sql'),('children','services/exchange/children.sql'),('support_v1','services/exchange/support.sql')]:
         body=(release/name).read_text().replace('TO walwel_runtime','TO exchange_api')
         checksum=hashlib.sha256(body.encode()).hexdigest()
         existing=sql('blackchin_exchange',"SELECT checksum FROM exchange_schema_migrations WHERE version='"+version+"'")
         if existing and existing!=checksum:raise SystemExit('Exchange migration checksum mismatch.')
         if not existing:sql('blackchin_exchange',"BEGIN; SET ROLE exchange_owner; "+body+"\nINSERT INTO exchange_schema_migrations VALUES('"+version+"','"+checksum+"'); COMMIT;")
     sql('blackchin_exchange','GRANT USAGE ON SCHEMA public TO exchange_api; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO exchange_api; REVOKE ALL ON exchange_schema_migrations FROM exchange_api; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO exchange_api;')
+    sql('blackchin_exchange','REVOKE DELETE ON exchange_support_tickets FROM exchange_api; REVOKE UPDATE,DELETE ON exchange_support_messages FROM exchange_api;')
     metadata=env('/etc/walwel/api.env')
     tenant=metadata.get('WALWEL_TENANT_ID')
     if not tenant or not re.fullmatch(r'[1-9][0-9]*',tenant):raise SystemExit('Existing tenant ID configuration missing.')

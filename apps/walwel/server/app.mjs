@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { fail, hash, publicUser } from './auth.mjs';
-export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = false, development = false, application = "walwel" }) {
+export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = false, development = false, application = "walwel", support = null }) {
     if(!['walwel','exchange'].includes(application))throw new Error('Unknown account application');
     const apiPrefix='/api/'+application;
     const parsed = new URL(origin);
@@ -73,6 +73,16 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
     route('POST', '/auth/mfa/setup', async (req) => auth.setupMfa(await session(req, false)));
     route('POST', '/auth/mfa/verify', async (req, reply) => { const user = await session(req, false); await rate('enroll:' + user.id, 8); return loginResult(reply, await auth.verifyEnrollment(user, req.body?.totp)); });
     route('POST', '/auth/logout', async (req, reply) => { await session(req, false); await auth.logout(token(req)); reply.header('Set-Cookie', `${cookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${development ? '' : '; Secure'}`); return { ok: true }; });
+    if(application==='exchange'){
+        route('GET','/support/status',async req=>{await session(req,false);return {enabled:!!support,attachmentsEnabled:false,staffReplyEnabled:false};});
+        if(support){
+            route('GET','/support/tickets',async req=>support.list(await session(req,false),req.query??{}));
+            route('GET','/support/tickets/:id',async req=>support.thread(await session(req,false),req.params.id,req.query??{}));
+            route('POST','/support/tickets',async req=>{const user=await session(req,false);await rate('support-create:'+user.id,10);return support.create(user,req.body??{});});
+            route('POST','/support/tickets/:id/messages',async req=>{const user=await session(req,false);await rate('support-reply:'+user.id,30);return support.reply(user,req.params.id,req.body??{});});
+            route('POST','/support/tickets/:id/status',async req=>{const user=await session(req,false);await rate('support-status:'+user.id,30);return support.setStatus(user,req.params.id,req.body??{});});
+        }
+    }
     route('GET', '/wallets', async (req) => wallets.overview(await session(req),req.query?.networkId));
     route('GET', '/networks', async (req) => { await session(req); return wallets.networkCatalog(); });
     route('GET', '/assets', async req=>{const user=await session(req);if(!wallets.assets)throw fail('Asset selection is not activated.','NETWORK_EXECUTION_UNAVAILABLE',409);return wallets.assets(user,req.query?.networkId);});

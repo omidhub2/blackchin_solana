@@ -1,3 +1,4 @@
+import {createExchangeSupport} from '../services/exchange/support.mjs';
 import fs from 'node:fs/promises';
 import {randomBytes} from 'node:crypto';
 import pg from 'pg';
@@ -16,11 +17,13 @@ try{
  const exists=(await owner.query("SELECT to_regclass('public.walwel_users') AS name")).rows[0].name;
  if(!exists){await owner.query('BEGIN');try{await owner.query(await fs.readFile(new URL('../apps/walwel/server/schema.sql',import.meta.url),'utf8'));await owner.query('COMMIT')}catch(e){await owner.query('ROLLBACK');throw e}}
  if(!(await owner.query("SELECT to_regclass('public.exchange_child_requests') AS name")).rows[0].name)await owner.query(await fs.readFile(new URL('../services/exchange/children.sql',import.meta.url),'utf8'));
+ if(!(await owner.query("SELECT to_regclass('public.exchange_support_tickets') AS name")).rows[0].name)await owner.query(await fs.readFile(new URL('../services/exchange/support.sql',import.meta.url),'utf8'));
  const role=(await owner.query("SELECT 1 FROM pg_roles WHERE rolname='walwel_exchange_runtime'")).rowCount;
  if(!role)await owner.query(`CREATE ROLE walwel_exchange_runtime LOGIN PASSWORD '${config.password}'`);
  await owner.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
  await owner.query('GRANT USAGE ON SCHEMA public TO walwel_exchange_runtime');
  await owner.query('GRANT SELECT,INSERT,UPDATE,DELETE ON walwel_users,walwel_sessions,walwel_rate_limits,walwel_audit,exchange_child_requests,exchange_child_accounts TO walwel_exchange_runtime');
+ await owner.query('GRANT SELECT,INSERT,UPDATE ON exchange_support_tickets TO walwel_exchange_runtime; GRANT SELECT,INSERT ON exchange_support_messages TO walwel_exchange_runtime');
  await owner.query('GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO walwel_exchange_runtime');
 }finally{await owner.end()}
 const db=new pg.Pool({host:'127.0.0.1',port:5434,database:'walwel_exchange_local',user:'walwel_exchange_runtime',password:config.password,max:5});
@@ -30,7 +33,7 @@ const unavailable=()=>{throw fail('Custody is not connected to this local accoun
 const wallets=new Proxy({},{get:()=>unavailable});
 const apps=[];
 for(const [port,origin] of [[3152,'http://localhost:3200'],[3154,'http://localhost:3110']]){
- const app=createWalwelApp({db,auth,wallets,origin,development:true,signupEnabled:true,application:"exchange"});
+ const app=createWalwelApp({db,auth,wallets,origin,development:true,signupEnabled:true,application:"exchange",support:createExchangeSupport({db})});
  await app.listen({host:'127.0.0.1',port});apps.push(app);
 }
 console.log('Local PostgreSQL accounts active. Landing and Exchange share accounts, sessions and MFA. Custody is disconnected.');
