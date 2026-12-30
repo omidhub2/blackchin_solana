@@ -7,8 +7,9 @@ const atomic=value=>typeof value==='string'&&/^\d+$/.test(value);
 const decimal=(value,places)=>{const v=BigInt(value),scale=10n**BigInt(places);return String(v/scale)+(places?('.'+String(v%scale).padStart(places,'0')).replace(/\.?0+$/,''):'')};
 export function createExchangeChildren({db,auth,core,config}){
  const roots=config.roots??{};
+ const supported=['bsc-mainnet','ethereum-mainnet','polygon-mainnet','solana-mainnet','tron-mainnet','ton-mainnet'];
  const depositSessionGrant=Symbol('verified deposit session');
- function network(id='solana-mainnet'){const n=networkById(id);if(!['evm','solana','ton','tron'].includes(n.family))throw fail('Unsupported Exchange network');return n}
+ function network(id='solana-mainnet'){const n=networkById(id);if(!supported.includes(n.id))throw fail('Unsupported Exchange network');return n}
  const prefix=n=>n.family==='solana'?'':'/networks/'+n.id;
  async function owned(user,id,networkId){const row=(await db.query('SELECT * FROM exchange_child_accounts WHERE id=$1 AND user_id=$2',[id,user.id])).rows[0];if(!row||networkId&&row.network_id!==networkId)throw fail('Account not found.','NOT_FOUND',404);return row}
  const mapped=row=>({id:row.id,rootId:row.network_id,label:'Exchange · existing core HD',address:row.address,index:Number(row.account_index),kind:'hd_child',networkId:row.network_id});
@@ -39,7 +40,7 @@ export function createExchangeChildren({db,auth,core,config}){
  }
  const adapter={
   assertNetworkSelection:network,
-  networkCatalog:async()=>({items:Object.keys(roots).map(id=>({...network(id),runtimeAvailable:true,withdrawalsEnabled:false})),currentNetworkId:Object.keys(roots)[0]}),
+  networkCatalog:async()=>({items:supported.map(id=>({...network(id),runtimeAvailable:!!roots[id],rootConfigured:!!roots[id],withdrawalsEnabled:false})),currentNetworkId:supported.find(id=>roots[id])??supported[0]}),
   overview:async(user,id)=>{const n=network(id);return {roots:roots[n.id]?[{id:n.id,label:'Existing core HD',state:'active'}]:[],accounts:(await db.query('SELECT * FROM exchange_child_accounts WHERE user_id=$1 AND network_id=$2',[user.id,n.id])).rows.map(mapped),executionEnabled:!!roots[n.id]};},
   createRoot:async()=>{throw fail('Exchange does not create HD wallets.','HD_CREATION_NOT_SUPPORTED',409)},
   async createAccount(user,rootId,input,grant){
@@ -71,7 +72,7 @@ export function createExchangeChildren({db,auth,core,config}){
    if(operation.state==='completed')row=await getExisting();
    return {...operation,networkId:n.id,...(row?{account:mapped(row)}:{})};
   },
-  assets:async(user,id)=>({items:await metadata(network(id))}),
+  assets:async(user,id)=>({networkId:network(id).id,rootConfigured:!!roots[network(id).id],items:await metadata(network(id))}),
   async accountAssets(user,id,networkId){const row=await owned(user,id,networkId),n=network(row.network_id),items=await metadata(n),deadline=Date.now()+12000;for(let i=0;i<items.length;i+=2)await Promise.all(items.slice(i,i+2).map(async a=>{try{if(Date.now()>deadline)throw Error();
    const response=await core.request('GET',n.family==='solana'?'/wallets/'+row.address+(a.kind==='spl'?'/usdt-balance':'/balance'):prefix(n)+'/accounts/'+encodeURIComponent(row.core_account_id)+'/balance?assetId='+encodeURIComponent(a.id),{timeoutMs:5000});
    const value=n.family==='solana'&&a.kind==='native'?String(response.lamports):response.amountAtomic;

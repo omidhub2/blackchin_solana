@@ -74,6 +74,7 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
     route('POST', '/auth/mfa/verify', async (req, reply) => { const user = await session(req, false); await rate('enroll:' + user.id, 8); return loginResult(reply, await auth.verifyEnrollment(user, req.body?.totp)); });
     route('POST', '/auth/logout', async (req, reply) => { await session(req, false); await auth.logout(token(req)); reply.header('Set-Cookie', `${cookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${development ? '' : '; Secure'}`); return { ok: true }; });
     if(application==='exchange'){
+        route('GET','/orders',async req=>{await session(req,false);return {executionEnabled:false,historyAvailable:false,items:[]};});
         route('GET','/support/status',async req=>{await session(req,false);return {enabled:!!support,attachmentsEnabled:false,staffReplyEnabled:false};});
         if(support){
             route('GET','/support/tickets',async req=>support.list(await session(req,false),req.query??{}));

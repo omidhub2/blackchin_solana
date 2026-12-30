@@ -8,10 +8,14 @@ export function NetworkPicker({
   selected,
   onSelect,
   t,
+  availability,
+  assetCounts,
 }: {
   selected: NetworkFilter;
   onSelect: (network: NetworkFilter) => void;
   t: Translate;
+  availability?: Record<string,boolean>;
+  assetCounts?: Record<string,number>;
 }) {
   const options = [
     ["", t("همه شبکه‌ها", "All networks")],
@@ -39,12 +43,7 @@ export function NetworkPicker({
             </span>
           )}
           <span className="network-title">{name}</span>
-          <small>
-            {id
-              ? assets.filter((asset) => asset.chains.includes(id)).length
-              : assets.length}{" "}
-            {t("دارایی", "assets")}
-          </small>
+          <small>{id&&assetCounts?.[id]!==undefined?assetCounts[id]+' '+t('دارایی','assets'):id&&availability?.[id]!==undefined?availability[id]?t('HD متصل','HD connected'):t('نیاز به تنظیم HD','HD setup required'):(id?assets.filter(asset=>asset.chains.includes(id)).length:assets.length)+' '+t('دارایی','assets')}</small>
           {selected === id && (
             <span className="network-check" aria-hidden="true">
               <Check size={14} />

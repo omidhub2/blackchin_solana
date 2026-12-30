@@ -1,3 +1,4 @@
+import {OrdersPage} from './orders-page';
 import {SupportPage} from './support-page';
 import {AccountPage,ReferralPage} from './customer-pages';
 import {useEffect,useState} from 'react';
@@ -9,6 +10,7 @@ export function ExchangePanel({view,user,prices,network,choose,logout,request}:{
  if(view==='profile'||view==='security')return <AccountPage key={view} user={user} initial={view} logout={logout}/>;
  if(view==='invite')return <ReferralPage/>;
  if(view==='help')return <SupportPage request={request}/>;
+ if(view==='orders')return <OrdersPage request={request}/>;
  const text:Record<string,string>={orders:'سرویس ثبت و اجرای سفارش‌های خریدوفروش هنوز متصل نشده است. سفارش واقعی در این بخش ثبت نمی‌شود.',invite:'سرویس محاسبه و پرداخت پاداش دعوت هنوز فعال نشده است.',help:'سرویس ثبت و پیگیری تیکت هنوز متصل نشده است.'};
  return <section className="card live-login"><h2>{sections.find(s=>s[0]===view)?.[1]}</h2><p className="small">{text[view]}</p></section>;
 }
