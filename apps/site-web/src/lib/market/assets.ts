@@ -1,0 +1,66 @@
+export const marketAssets = [
+  {
+    symbol: "BTC",
+    name: "بیت‌کوین",
+    englishName: "Bitcoin",
+    referenceToman: 14218125778,
+    image: "/assets/8022fd53c251f18c.png",
+  },
+  {
+    symbol: "ETH",
+    name: "اتریوم",
+    englishName: "Ethereum",
+    referenceToman: 438988774,
+    image: "/assets/99bf2102cc13a51b.png",
+  },
+  {
+    symbol: "TRX",
+    name: "ترون",
+    englishName: "TRON",
+    referenceToman: 81701,
+    image: "/assets/91329e8a180b0fc7.png",
+  },
+  {
+    symbol: "BNB",
+    name: "بایننس کوین",
+    englishName: "BNB",
+    referenceToman: 133814856,
+    image: "/assets/7aef69406a4a5c74.png",
+  },
+  {
+    symbol: "POL",
+    name: "پالیگان",
+    englishName: "Polygon",
+    referenceToman: 18734,
+    image: "/assets/488e64ba671bc0fe.png",
+  },
+  {
+    symbol: "XRP",
+    name: "ریپل",
+    englishName: "XRP",
+    referenceToman: 232464,
+    image: "/assets/0875539d872ac020.png",
+  },
+  {
+    symbol: "USDC",
+    name: "یو‌اس‌دی‌سی",
+    englishName: "USDC",
+    referenceToman: 296493,
+    image: "/assets/7f9969d11eef1e08.png",
+  },
+  {
+    symbol: "ADA",
+    name: "کاردانو",
+    englishName: "Cardano",
+    referenceToman: 36956,
+    image: "/assets/c1257317f1853dd6.png",
+  },
+  {
+    symbol: "DOGE",
+    name: "دوج‌کوین",
+    englishName: "Dogecoin",
+    referenceToman: 14396,
+    image: "/assets/4a789f36f6ca12a6.png",
+  },
+] as const;
+export type Symbol = (typeof marketAssets)[number]["symbol"];

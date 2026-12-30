@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export NEXT_TELEMETRY_DISABLED=1
+export NODE_OPTIONS=--max-old-space-size=512
+export NEXT_PUBLIC_EXCHANGE_URL=/exchange
+export NEXT_PUBLIC_WALWEL_URL=/
+export NEXT_PUBLIC_WALWEL_APP_URL=/
+export WALWEL_API_URL=http://127.0.0.1:3102
+cd apps/site-web
+npm ci --no-audit --no-fund
+FRONT_BASE_PATH=/site npm run build
+cp -a public .next/standalone/
+mkdir -p .next/standalone/.next
+cp -a .next/static .next/standalone/.next/
+cd ../exchange-web
+npm ci --no-audit --no-fund
+EXCHANGE_BASE_PATH=/exchange npm run build
+printf 'Customer site and Exchange builds completed. No services or keys changed.\n'
