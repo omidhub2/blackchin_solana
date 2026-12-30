@@ -19,3 +19,9 @@ The Exchange wallet has no manual Add Child control. Deposit reuses the customer
 After staging and building the Linux artifacts, run `sudo python3 STAGING/infra/customer-web/update-deposit.py STAGING`. This retains previous releases and restores runtime paths if activation checks fail. It does not create an HD, Child or payment during deployment.
 
 Current scaling limitation: EVM, TRON and TON allocation resolution reads the core accounts list, currently capped at 500 entries per root. Roots approaching that size require a targeted or paginated core account lookup before onboarding more customers. An unresolved allocation remains pending rather than guessing an address or issuing another creation request. Solana uses a targeted account-index lookup.
+
+## Dedicated customer pages
+
+Deposit and withdrawal have separate network-scoped pages. Deposit allocation is requested explicitly and displays the owned address inline. Quick trade displays indicative live market conversions, expires stale quotes after 15 seconds, and does not submit orders. Profile and security show actual account/MFA state; KYC is an in-memory preview with no document upload, persistence or approval claim. Referral uses artwork from the main site and can share the public site URL; attribution, commission calculations and reward payouts are not connected.
+
+Build the staged Exchange and activate with `sudo python3 STAGING/infra/customer-web/update-pages.py STAGING`. This includes the automatic deposit runtime update, copies the referral artwork/public assets, preserves existing data and rolls runtime paths back if readiness or HTTPS probes fail. Banking, trading execution and withdrawals remain disabled. Run `node scripts/verify-customer-pages.mjs` in `apps/exchange-web` against the local production server on port 3114 for the mocked desktop/mobile journey checks.
