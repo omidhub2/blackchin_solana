@@ -1,7 +1,8 @@
-"use client";
+﻿"use client";
 import {useCallback,useEffect,useRef,useState, type FormEvent} from 'react';
 import {QRCodeSVG} from 'qrcode.react';
 import {Wallet,LogOut,ArrowDownLeft,ArrowUpRight,RefreshCw,Sun,Moon} from 'lucide-react';
+import {WalletOverview} from './wallet-overview';
 import {Trade} from './trade';
 import {useFeed,Snapshot,Level} from './feed';
 import {assets as catalog,amount as parseAmount,Book} from './model';
@@ -11,7 +12,7 @@ import {networks} from './model';
 type User={id:string;name:string;email:string;status:string;mfaEnabled:boolean};
 type Account={id:string;rootId:string;label:string;address:string;index:number;kind:string};
 type Root={id:string;state:string;label:string};
-type Asset={id:string;symbol:string;name:string;amount:string|null;amountAtomic:string|null;visible:boolean;transferSupported:boolean;error?:string};
+type Asset={contract?:string|null;id:string;symbol:string;name:string;amount:string|null;amountAtomic:string|null;visible:boolean;transferSupported:boolean;error?:string};
 type Overview={roots:Root[];accounts:Account[]};
 type Operation={id:string;state:string;code?:string;hash?:string;signature?:string};
 const translate=(fa:string,_en:string)=>fa;
@@ -23,6 +24,7 @@ export default function LiveExchange(){
  const [view,setView]=useState('wallet'),[symbol,setSymbol]=useState('ETH'),[quote,setQuote]=useState('TMN');
  const feed=useFeed<Snapshot>(user?'prices':'');const trades=useFeed<(Level&{buy:boolean,time:string})[]>(user&&view==='trade'?'trades&pair='+symbol+quote:'');
  const [dark,setDark]=useState(true),[network,setNetwork]=useState('bsc'),[overview,setOverview]=useState<Overview>(),[account,setAccount]=useState(''),[assets,setAssets]=useState<Asset[]>([]),[zero,setZero]=useState(true),[query,setQuery]=useState('');
+ const [assetsScope,setAssetsScope]=useState(''),[balanceLoading,setBalanceLoading]=useState(false);
  const [dialog,setDialog]=useState<'receive'|'send'|'child'|null>(null),[totp,setTotp]=useState(''),[operation,setOperation]=useState<Operation>(),[asset,setAsset]=useState(''),[to,setTo]=useState(''),[amount,setAmount]=useState(''),[estimate,setEstimate]=useState<Record<string,string>>();
  const csrfRef=useRef(''),generation=useRef(0);const networkId=network+'-mainnet';
  const request=useCallback(async(path:string,body?:unknown)=>{
@@ -43,8 +45,9 @@ export default function LiveExchange(){
  setOverview(result);setAccount(previous=>result.accounts.some(a=>a.id===previous)?previous:result.accounts[0]?.id??'');
  },[networkId,request]);
  useEffect(()=>{generation.current++;setOverview(undefined);setAccount('');setAssets([]);setDialog(null);setOperation(undefined);if(!user||user.status!=='active')return;refresh().catch(e=>setError(e.message));const timer=setInterval(()=>refresh().catch(()=>{}),20000);return()=>{generation.current++;clearInterval(timer)}},[user?.id,networkId,refresh]);
- useEffect(()=>{setAssets([]);if(!account||!user)return;let active=true;const load=()=>request('/accounts/'+encodeURIComponent(account)+'/assets?networkId='+networkId).then(data=>{if(active)setAssets(data.assets??data.items??[])}).catch(e=>{if(active)setError(e.message)});load();const timer=setInterval(load,15000);return()=>{active=false;clearInterval(timer)}},[account,networkId,user?.id,request]);
+ useEffect(()=>{setAssets([]);setAssetsScope('');setBalanceLoading(!!account);if(!account||!user)return;let active=true;const load=()=>request('/accounts/'+encodeURIComponent(account)+'/assets?networkId='+networkId).then(data=>{if(active){setAssets(data.assets??data.items??[]);setAssetsScope(networkId+'/'+account);setBalanceLoading(false)}}).catch(e=>{if(active){setError(e.message);setBalanceLoading(false)}});load();const timer=setInterval(load,15000);return()=>{active=false;clearInterval(timer)}},[account,networkId,user?.id,request]);
  useEffect(()=>{if(!operation||!['executing','processing','pending','awaiting_authority'].includes(operation.state))return;let active=true;const timer=setInterval(()=>request('/actions/'+encodeURIComponent(operation.id)+'?networkId='+networkId).then(data=>{if(active){setOperation(data);refresh().catch(()=>{})}}).catch(e=>{if(active)setError(e.message)}),3000);return()=>{active=false;clearInterval(timer)}},[operation?.id,operation?.state,networkId,request,refresh]);
+ const scopedAssets=assetsScope===networkId+'/'+account?assets:[];
  const marketBook:Book={funds:Object.fromEntries(assets.filter(a=>catalog.some(c=>c.id===a.symbol)).map(a=>[a.symbol,parseAmount(a.amount??'0')])),orders:[]};
  const selected=overview?.accounts.find(a=>a.id===account);
  const root=overview?.roots.find(r=>r.id===selected?.rootId)??overview?.roots.find(r=>r.state==='active');
@@ -62,15 +65,8 @@ export default function LiveExchange(){
  user.status!=='active'||!user.mfaEnabled?<section className="card live-login"><h2>فعال‌سازی حساب</h2>
  {user.status==='pending_backup'?recovery?.recoveryPhrase?<><p>عبارت بازیابی را در محل امن ذخیره کنید. این عبارت فقط یک‌بار نمایش داده می‌شود.</p><p dir="ltr">{recovery.recoveryPhrase.join(' ')}</p><label className="row"><input type="checkbox" checked={backed} onChange={e=>setBacked(e.target.checked)}/>عبارت بازیابی را ذخیره کردم</label><button className="primary" disabled={busy||!backed} onClick={()=>run(async()=>{await request('/auth/activate',{activationCode:recovery.activationCode,backupConfirmed:true});setRecovery(undefined);await session()})}>ادامه</button></>:<p>برای ادامهٔ فعال‌سازی از بازیابی حساب در ولت استفاده کنید.</p>:!enrollment?<button className="primary" disabled={busy} onClick={()=>run(async()=>setEnrollment(await request('/auth/mfa/setup',{})))}>راه‌اندازی Authenticator</button>:<><QRCodeSVG value={enrollment.uri} size={180}/><details><summary>کلید راه‌اندازی دستی</summary><code>{enrollment.secret}</code></details><form onSubmit={e=>{e.preventDefault();run(async()=>{applySession(await request('/auth/mfa/verify',{totp}));setEnrollment(undefined);setTotp('')})}}><label>کد Authenticator<input required pattern="[0-9]{6}" maxLength={6} inputMode="numeric" value={totp} onChange={e=>setTotp(e.target.value)}/></label><button className="primary" disabled={busy}>فعال‌سازی حساب</button></form></>}
  </section>:<>
- <NetworkPicker selected={network} onSelect={id=>{if(!id)return;setNetwork(id);const next=catalog.find(a=>a.id===symbol&&a.chains.includes(id))??catalog.find(a=>a.chains.includes(id));if(next){setSymbol(next.id);if(next.id==="USDT")setQuote("TMN")}}} t={translate}/>
- {view==="trade"?<Trade key={symbol+network} network={network} feed={feed} trades={trades} tradable={catalog.filter(a=>a.chains.includes(network))} symbol={catalog.find(a=>a.id===symbol)?.chains.includes(network)?symbol:catalog.find(a=>a.chains.includes(network))!.id} choose={s=>{setSymbol(s);if(s==="USDT")setQuote("TMN")}} book={marketBook} review={()=>{}} full dark={dark} quote={quote} setQuote={setQuote} t={translate} execution={false}/>:<section className="card"><div className="between"><h2>حساب‌های شما · {networks[network]}</h2><button disabled={busy} onClick={()=>run(refresh)}><RefreshCw size={17}/></button></div>
- <div className="live-account-controls"><select aria-label="Child account" value={account} onChange={e=>setAccount(e.target.value)}>{overview?.accounts.map(a=><option key={a.id} value={a.id}>{a.label} · Child {a.index}</option>)}</select><button className="primary" disabled={!root||root.state!=='active'||busy} onClick={()=>open('child')}>ایجاد Child برای واریز</button></div>
- {selected&&<code className="live-address" dir="ltr">{selected.address}</code>}
- {!overview?<p>دریافت حساب‌ها…</p>:!overview.accounts.length?<p>هنوز حسابی در این شبکه ندارید. <a href="/">HD را در ولت ایجاد کنید</a> تا Child به همان HD اضافه شود.</p>:null}
- <div className="between filters"><label className="row"><input type="checkbox" checked={zero} onChange={e=>setZero(e.target.checked)}/>فقط دارایی‌های دارای موجودی</label><input aria-label="Search asset" placeholder="جستجوی ارز" value={query} onChange={e=>setQuery(e.target.value)}/></div>
- <div className="balance-list asset-grid">{assets.filter(a=>(!zero||positive(a.amountAtomic))&&(a.symbol+' '+a.name).toLowerCase().includes(query.toLowerCase())).map(a=><section className="asset-tile balance-row" key={a.id}><div><strong>{a.symbol}</strong><small>{a.name}</small></div><div className="balance-total"><bdi>{a.amount??'در دسترس نیست'} {a.symbol}</bdi></div><div className="asset-actions"><button onClick={()=>open('receive')}><ArrowDownLeft size={16}/>واریز</button><button disabled={!a.transferSupported} onClick={()=>{open('send');setAsset(a.id)}}><ArrowUpRight size={16}/>برداشت</button></div></section>)}</div>
- {account&&!assets.some(a=>positive(a.amountAtomic))&&<p className="balance-empty">دارایی دارای موجودی یافت نشد. <button onClick={()=>open('receive')}>دریافت آدرس واریز</button></p>}
- </section>}</>}
+ <NetworkPicker selected={network} onSelect={id=>{if(!id)return;setOverview(undefined);setAccount('');setAssets([]);setNetwork(id);const next=catalog.find(a=>a.id===symbol&&a.chains.includes(id))??catalog.find(a=>a.chains.includes(id));if(next){setSymbol(next.id);if(next.id==="USDT")setQuote("TMN")}}} t={translate}/>
+ {view==="trade"?<Trade key={symbol+network} network={network} feed={feed} trades={trades} tradable={catalog.filter(a=>a.chains.includes(network))} symbol={catalog.find(a=>a.id===symbol)?.chains.includes(network)?symbol:catalog.find(a=>a.chains.includes(network))!.id} choose={s=>{setSymbol(s);if(s==="USDT")setQuote("TMN")}} book={marketBook} review={()=>{}} full dark={dark} quote={quote} setQuote={setQuote} t={translate} execution={false}/>:<WalletOverview key={networkId+'/'+account} network={network} accounts={overview?.accounts??[]} account={selected} assets={scopedAssets} loading={balanceLoading||(!overview&&!error)} hasRoot={!!root&&root.state==='active'} busy={busy} onAccount={setAccount} receive={()=>open('receive')} send={id=>{open('send');setAsset(id)}} child={()=>open('child')} refresh={()=>run(refresh)}/>}</>}
  {dialog&&<section role="dialog" aria-modal="true" className="live-dialog card"><div className="between"><h2>{dialog==='receive'?'واریز':dialog==='child'?'ساخت Child':'برداشت'}</h2><button disabled={busy} onClick={()=>setDialog(null)}>بستن</button></div>
  {dialog==='receive'&&selected&&<><p>{networks[network]} · Child {selected.index}</p><QRCodeSVG value={selected.address} size={180}/><code className="live-address" dir="ltr">{selected.address}</code><p>فقط دارایی‌های همین شبکه را به این آدرس بفرستید.</p></>}
  {operation&&<div role="status"><p>{operation.state}</p><code>{operation.id}</code><p>{operation.code}</p>{(operation.hash||operation.signature)&&<code>{operation.hash||operation.signature}</code>}<p>قبل از ایجاد درخواست جایگزین، وضعیت همین درخواست را بررسی کنید.</p></div>}
@@ -80,3 +76,4 @@ export default function LiveExchange(){
  </section>}
  </article></main></div></div>
 }
+
