@@ -4,6 +4,13 @@ from pathlib import Path
 from urllib.parse import urlparse,quote
 
 NETWORKS=('bsc-mainnet','ethereum-mainnet','polygon-mainnet','solana-mainnet','tron-mainnet','ton-mainnet')
+
+def sql_json(output):
+    # PostgreSQL json_agg can place physical newlines between composite rows.
+    # Parse the complete result, never just its first or penultimate line.
+    payload='\n'.join(line for line in output.splitlines() if line.strip() not in ('BEGIN','ROLLBACK','COMMIT'))
+    try:return json.loads(payload)
+    except json.JSONDecodeError:raise ValueError('Database metadata JSON was invalid. No metadata or credentials printed.') from None
 def owner_root_selection(report,rows,explicit=None):
     """Select only public root metadata for the operator-specified Wallet owner."""
     explicit=explicit or {};selected={}
@@ -50,7 +57,7 @@ def wallet_owner_roots(config,report,email,explicit=None):
         WHERE lower(u.email)=lower("""+literal+""") AND r.state='active' AND r.core_hd_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM walwel_accounts a WHERE a.root_id=r.id AND a.kind='hot')
       )r)); ROLLBACK;""")
-    data=json.loads(next(line for line in raw.splitlines() if line.startswith('{')))
+    data=sql_json(raw)
     if len(data['users'])!=1 or data['users'][0]['status']!='active':raise ValueError('The specified Wallet account was not found uniquely or is not active.')
     selected=owner_root_selection(report,data['roots'],explicit)
     for name,root in selected.items():
@@ -101,7 +108,7 @@ def plan_roots(report,overrides=None):
     return selected,unresolved
 def sql(database,query):
     if not re.fullmatch(r'[a-zA-Z0-9_]+',database):raise ValueError('Unexpected database name.')
-    result=subprocess.run([shutil.which('runuser') or '/usr/sbin/runuser','-u','postgres','--','psql','-X','-v','ON_ERROR_STOP=1','-At','-d',database],input=query,text=True,capture_output=True,check=True,cwd='/')
+    result=subprocess.run([shutil.which('runuser') or '/usr/sbin/runuser','-u','postgres','--','psql','-X','-q','-v','ON_ERROR_STOP=1','-At','-d',database],input=query,text=True,capture_output=True,check=True,cwd='/')
     return result.stdout.strip()
 def local_database_name(connection):
     """Accept certificate DNS names only when every resolved address is loopback."""
@@ -132,13 +139,13 @@ def inspect(config):
     identity=get(config,'/identity');tenant=str(config['coreTenantId'])
     if str(identity.get('tenantId'))!=tenant or identity.get('network')!='mainnet-beta':raise ValueError('Core tenant/Mainnet identity mismatch.')
     database=core_database()
-    solana=json.loads(sql(database,"""BEGIN READ ONLY; SELECT coalesce(json_agg(r),'[]'::json) FROM (
+    solana=sql_json(sql(database,"""BEGIN READ ONLY; SELECT coalesce(json_agg(r),'[]'::json) FROM (
       SELECT h.id::text AS id,h.label,h.network,h.status,h.custody_provider AS "custodyProvider",
       h.next_account_index AS "nextIndex",EXISTS(SELECT 1 FROM wallet_accounts a WHERE a.hd_wallet_id=h.id
       AND a.tenant_id=h.tenant_id AND a.account_index=0 AND a.status='active' AND a.wallet_type='hd_child') AS "hasChild0"
       FROM hd_wallets h WHERE h.tenant_id="""+tenant+""" AND h.network='mainnet-beta' AND h.status='active'
       AND NOT EXISTS(SELECT 1 FROM wallet_accounts a WHERE a.hd_wallet_id=h.id AND a.wallet_type='hot') ORDER BY h.id
-      )r; ROLLBACK;""").splitlines()[-2])
+      )r; ROLLBACK;"""))
     result=[]
     for network in NETWORKS:
         selected=str(config.get('roots',{}).get(network,''));candidates=[]

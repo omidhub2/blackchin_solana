@@ -1,8 +1,15 @@
 import json,unittest
 from unittest.mock import patch
-from exchange_networks import NETWORKS,plan_roots,owner_root_selection,permit_unused_owner_mappings,wallet_owner_roots,local_database_name
+from exchange_networks import NETWORKS,plan_roots,owner_root_selection,permit_unused_owner_mappings,wallet_owner_roots,local_database_name,sql_json
 
 class RootPlanTest(unittest.TestCase):
+    def test_postgres_multiline_metadata_uses_complete_json(self):
+        self.assertEqual(sql_json('BEGIN\n[{"id":"2"},\n {"id":"6"}]\nROLLBACK'),[{'id':'2'},{'id':'6'}])
+        self.assertEqual(sql_json('{"users":[{"id":"owner"}],"roots":[{"id":"a"},\n {"id":"b"}]}'),{'users':[{'id':'owner'}],'roots':[{'id':'a'},{'id':'b'}]})
+        self.assertEqual(sql_json('[]'),[])
+        for invalid in ['{} {}','{"id":"6"}]','BEGIN\n[\nROLLBACK']:
+            with self.assertRaisesRegex(ValueError,'Database metadata JSON was invalid'):sql_json(invalid)
+
     def test_local_tls_database_dns_identity(self):
         loopback=[(2,1,6,'',('127.0.0.1',5432))]
         with patch('exchange_networks.socket.getaddrinfo',return_value=loopback):
