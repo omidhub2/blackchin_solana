@@ -7,6 +7,7 @@ const atomic=value=>typeof value==='string'&&/^\d+$/.test(value);
 const decimal=(value,places)=>{const v=BigInt(value),scale=10n**BigInt(places);return String(v/scale)+(places?('.'+String(v%scale).padStart(places,'0')).replace(/\.?0+$/,''):'')};
 export function createExchangeChildren({db,auth,core,config}){
  const roots=config.roots??{};
+ const depositSessionGrant=Symbol('verified deposit session');
  function network(id='solana-mainnet'){const n=networkById(id);if(!['evm','solana','ton','tron'].includes(n.family))throw fail('Unsupported Exchange network');return n}
  const prefix=n=>n.family==='solana'?'':'/networks/'+n.id;
  async function owned(user,id,networkId){const row=(await db.query('SELECT * FROM exchange_child_accounts WHERE id=$1 AND user_id=$2',[id,user.id])).rows[0];if(!row||networkId&&row.network_id!==networkId)throw fail('Account not found.','NOT_FOUND',404);return row}
@@ -36,18 +37,18 @@ export function createExchangeChildren({db,auth,core,config}){
  async function metadata(n){if(n.family==='solana')return [{id:n.id+':native',symbol:'SOL',name:'Solana',kind:'native',decimals:9,visible:true,transferSupported:false},{id:n.id+':usdt',symbol:'USDT',name:'Tether USD',kind:'spl',decimals:6,contract:'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',visible:true,transferSupported:false}];
   return ((await core.request('GET',prefix(n)+'/assets',{timeoutMs:5000})).items??[]).filter(a=>a.enabled&&a.network_id===n.id&&typeof a.id==='string'&&a.id.startsWith(n.id+':')&&Number.isInteger(a.decimals)&&a.decimals>=0&&a.decimals<=36).map(a=>({id:a.id,symbol:a.symbol,name:a.symbol,kind:a.kind,decimals:a.decimals,contract:a.contract_address??a.master_address??null,visible:true,transferSupported:false}));
  }
- return {
+ const adapter={
   assertNetworkSelection:network,
   networkCatalog:async()=>({items:Object.keys(roots).map(id=>({...network(id),runtimeAvailable:true,withdrawalsEnabled:false})),currentNetworkId:Object.keys(roots)[0]}),
   overview:async(user,id)=>{const n=network(id);return {roots:roots[n.id]?[{id:n.id,label:'Existing core HD',state:'active'}]:[],accounts:(await db.query('SELECT * FROM exchange_child_accounts WHERE user_id=$1 AND network_id=$2',[user.id,n.id])).rows.map(mapped),executionEnabled:!!roots[n.id]};},
   createRoot:async()=>{throw fail('Exchange does not create HD wallets.','HD_CREATION_NOT_SUPPORTED',409)},
-  async createAccount(user,rootId,input){
+  async createAccount(user,rootId,input,grant){
    const n=network(input.networkId);if(rootId!==n.id||!roots[n.id])throw fail('Select the existing core HD first.','CORE_ROOT_NOT_CONFIGURED',409);
    const client=await db.connect();let request;
    try{await client.query('BEGIN');const current=(await client.query('SELECT status,auth_version FROM walwel_users WHERE id=$1 FOR UPDATE',[user.id])).rows[0];if(current?.status!=='active'||String(current.auth_version)!==String(user.auth_version))throw fail('Sign in again.','AUTH_CHANGED',409);
     request=(await client.query('SELECT * FROM exchange_child_requests WHERE user_id=$1 AND network_id=$2',[user.id,n.id])).rows[0];
     if(request){await client.query('COMMIT');return finish(user,request)}
-    await auth.consumeMfa(client,user,input.totp);request={id:randomUUID(),user_id:user.id,network_id:n.id,core_root_id:String(roots[n.id])};
+    if(grant!==depositSessionGrant||user.mfa_verified!==true)await auth.consumeMfa(client,user,input.totp);request={id:randomUUID(),user_id:user.id,network_id:n.id,core_root_id:String(roots[n.id])};
     await client.query("INSERT INTO exchange_child_requests(id,user_id,network_id,core_root_id,state) VALUES($1,$2,$3,$4,'requesting')",[request.id,user.id,n.id,request.core_root_id]);await client.query('COMMIT');
    }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}
    // Exactly one POST. An uncertain response is never retried or attributed by a guessed index.
@@ -59,6 +60,16 @@ export function createExchangeChildren({db,auth,core,config}){
     await db.query("UPDATE exchange_child_requests SET state='processing',account_index=$2,operation_id=$3,updated_at=now() WHERE id=$1",[request.id,index,operation]);
     return finish(user,{...request,state:'processing',account_index:index});
    }catch{await db.query("UPDATE exchange_child_requests SET state=CASE WHEN state='requesting' THEN 'uncertain' ELSE state END,updated_at=now() WHERE id=$1",[request.id]);return {id:request.id,state:'uncertain',code:'CHECK_ORIGINAL_CHILD_REQUEST'}}
+  },
+  async depositAddress(user,input){
+   if(user.status!=='active'||user.mfa_verified!==true)throw fail('Activate Authenticator before requesting a deposit address.','ACTIVATION_REQUIRED',403);
+   const n=network(input.networkId);
+   const getExisting=async()=>(await db.query('SELECT * FROM exchange_child_accounts WHERE user_id=$1 AND network_id=$2',[user.id,n.id])).rows[0];
+   let row=await getExisting();
+   if(row)return {state:'completed',networkId:n.id,account:mapped(row)};
+   const operation=await adapter.createAccount(user,n.id,input,depositSessionGrant);
+   if(operation.state==='completed')row=await getExisting();
+   return {...operation,networkId:n.id,...(row?{account:mapped(row)}:{})};
   },
   assets:async(user,id)=>({items:await metadata(network(id))}),
   async accountAssets(user,id,networkId){const row=await owned(user,id,networkId),n=network(row.network_id),items=await metadata(n),deadline=Date.now()+12000;for(let i=0;i<items.length;i+=2)await Promise.all(items.slice(i,i+2).map(async a=>{try{if(Date.now()>deadline)throw Error();
@@ -72,4 +83,5 @@ export function createExchangeChildren({db,auth,core,config}){
   prepare:async()=>{throw fail('Exchange withdrawals are not activated.','EXCHANGE_WITHDRAWALS_DISABLED',409)},
   confirm:async()=>{throw fail('Exchange withdrawals are not activated.','EXCHANGE_WITHDRAWALS_DISABLED',409)},
  };
+ return adapter;
 }

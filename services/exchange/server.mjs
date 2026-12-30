@@ -24,7 +24,7 @@ if(config.coreApiKey){
 }
 const wallets=createExchangeChildren({db,auth,core,config});
 const app=createWalwelApp({db,auth,wallets,origin:config.origin,signupEnabled:true,application:'exchange'});
-app.get('/api/exchange/readiness',async()=>({accountsReady:true,unenrolledPasswordLogin:true,coreConnected,childCreationEnabled:coreConnected&&Object.keys(config.roots??{}).length>0,configuredNetworks:Object.keys(config.roots??{}),withdrawalsEnabled:false,ordersEnabled:false}));
+app.get('/api/exchange/readiness',async()=>({accountsReady:true,automaticDepositAddress:true,unenrolledPasswordLogin:true,coreConnected,childCreationEnabled:coreConnected&&Object.keys(config.roots??{}).length>0,configuredNetworks:Object.keys(config.roots??{}),withdrawalsEnabled:false,ordersEnabled:false}));
 await app.listen({host:'127.0.0.1',port:3152});
 console.log('Independent Exchange account API ready. No wallet data imported or payment submitted.');
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,async()=>{await app.close();await db.end();process.exit(0)});

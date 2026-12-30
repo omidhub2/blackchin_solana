@@ -19,9 +19,10 @@ test('Exchange permits entry before MFA enrollment, keeps financial guards and e
   await assert.rejects(strict.login({email,password}),{code:'INVALID_LOGIN'});
   await auth.activate(await auth.authenticate(registration.token),{activationCode:registration.activationCode,backupConfirmed:true});
   const pending=await auth.login({email,password});assert.equal(pending.user.status,'pending_mfa');
-  app=createWalwelApp({db,auth,wallets:{overview:async()=>{calls++;return {roots:[],accounts:[]}}},origin:'https://exchange.example.test',application:'exchange'});
+  app=createWalwelApp({db,auth,wallets:{depositAddress:async()=>{calls++;return {}},overview:async()=>{calls++;return {roots:[],accounts:[]}}},origin:'https://exchange.example.test',application:'exchange'});
   let response=await app.inject({url:'/api/exchange/wallets',headers:{cookie:'__Host-exchange-session='+pending.token}});
   assert.equal(response.statusCode,403);assert.equal(response.json().error,'ACTIVATION_REQUIRED');assert.equal(calls,0);
+  response=await app.inject({method:'POST',url:'/api/exchange/deposits/address',headers:{origin:'https://exchange.example.test','content-type':'application/json','x-csrf-token':pending.csrf,cookie:'__Host-exchange-session='+pending.token},payload:{}});assert.equal(response.statusCode,403);assert.equal(calls,0);
   const enrollment=await auth.setupMfa(await auth.authenticate(pending.token));
   const active=await auth.verifyEnrollment(await auth.authenticate(pending.token),totpCode(decodeTotpSecret(enrollment.secret),Math.floor(Date.now()/30000)));
   assert.equal(active.user.mfaEnabled,true);

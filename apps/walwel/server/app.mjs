@@ -78,6 +78,7 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
     route('GET', '/assets', async req=>{const user=await session(req);if(!wallets.assets)throw fail('Asset selection is not activated.','NETWORK_EXECUTION_UNAVAILABLE',409);return wallets.assets(user,req.query?.networkId);});
     route('POST', '/assets/visibility', async req=>{const user=await session(req);if(!wallets.setAssetVisibility)throw fail('Asset selection is not activated.','NETWORK_EXECUTION_UNAVAILABLE',409);return wallets.setAssetVisibility(user,req.body??{});});
     route('GET', '/accounts/:id/assets', async req=>{const user=await session(req);if(!wallets.accountAssets)throw fail('Asset selection is not activated.','NETWORK_EXECUTION_UNAVAILABLE',409);return wallets.accountAssets(user,req.params.id,req.query?.networkId);});
+    if(application==='exchange')route('POST','/deposits/address',async req=>{const user=await session(req);await rate('deposit-address:'+user.id,30);return wallets.depositAddress(user,req.body??{});});
     route('POST', '/wallets', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.createRoot(user, req.body ?? {}); });
     route('POST', '/wallets/:id/accounts', async (req) => { const user = await session(req); await rate('mfa:' + user.id, 10); return wallets.createAccount(user, req.params.id, req.body ?? {}); });
     route('GET', '/accounts/:id/activity', async (req) => wallets.activity(await session(req), req.params.id,req.query?.networkId));
