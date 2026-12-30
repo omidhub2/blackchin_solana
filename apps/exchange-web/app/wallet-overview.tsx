@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {QRCodeSVG} from 'qrcode.react';
 import {ArrowDownLeft,ArrowUpRight,Eye,EyeOff,Copy,Wallet} from 'lucide-react';
 import {assets as catalog,networks} from './model';
 type Account={id:string;rootId:string;label:string;address:string;index:number};
@@ -24,7 +25,7 @@ export function WalletOverview({network,accounts,account,assets,loading,hasRoot,
  {current&&<select className="overview-asset-select" aria-label="Balance asset" value={current.id} onChange={e=>setSelected(e.target.value)}>{assets.map(a=><option key={a.id} value={a.id}>{a.symbol} · {networks[network]}</option>)}</select>}
  <div className="overview-actions"><button disabled={busy} onClick={receive}><ArrowDownLeft size={19}/>واریز</button><button disabled={!account||!current?.transferSupported||loading} onClick={()=>current&&send(current.id)}><ArrowUpRight size={19}/>برداشت</button></div>
  </section><section className="card overview-context"><span className="eyebrow">هویت این موجودی</span><h3>{current?.symbol??'دارایی'} روی {networks[network]}</h3><dl><div><dt>شبکه</dt><dd>{networks[network]}</dd></div><div><dt>حساب</dt><dd>{account?'Child '+account.index:'—'}</dd></div><div><dt>ولت HD</dt><dd>{account?.label??'—'}</dd></div>{current&&<div><dt>نوع دارایی</dt><dd>{current.id.endsWith(':native')?'کوین اصلی شبکه':standards[network]}</dd></div>}</dl>
- {account&&<><div className="between"><small>آدرس همین حساب</small><button onClick={copy} aria-label="Copy account address"><Copy size={14}/>{copied?'کپی شد':'کپی'}</button></div><code dir="ltr">{account.address}</code></>}
+ {account&&<div className="overview-address-card"><div className="overview-address-qr"><QRCodeSVG value={account.address} size={128} marginSize={4} level="M" bgColor="#ffffff" fgColor="#000000" role="img" aria-label={'QR آدرس حساب در '+networks[network]} title={account.address}/></div><div className="overview-address-copy"><div className="between"><small>آدرس همین حساب</small><button onClick={copy} aria-label="Copy account address"><Copy size={14}/>{copied?'کپی شد':'کپی'}</button></div><code dir="ltr">{account.address}</code><small className="overview-address-network">{networks[network]} · Mainnet</small></div></div>}
  {current?.contract&&<details><summary>قرارداد توکن</summary><code dir="ltr">{current.contract}</code></details>}
  <p className="overview-note">USDT در شبکه‌های مختلف موجودی مستقل دارد. هنگام واریز، شبکهٔ مبدأ باید با شبکهٔ این آدرس یکسان باشد.</p>
  </section></div>

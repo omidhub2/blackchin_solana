@@ -2461,6 +2461,10 @@ body{height:100%;overflow:hidden;background:inherit;overscroll-behavior:none}
 .live-exchange aside nav a{font-size:14px;line-height:1.7}.activation-notice{margin:20px 0}.activation-notice p{font-size:13px;color:var(--muted);line-height:1.8}.activation-notice .primary{display:inline-flex;padding:10px 15px;font-size:13px}
 
 .overview-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+.overview-address-card{display:grid;grid-template-columns:128px minmax(0,1fr);align-items:center;gap:17px;padding:16px;border:1px solid var(--line);border-radius:15px;background:var(--input)}
+.overview-address-qr{width:128px;height:128px;overflow:hidden;border-radius:10px;background:#fff;line-height:0}.overview-address-qr svg{display:block;width:128px;height:128px}
+.overview-address-copy{min-width:0}.overview-address-copy>.between{gap:8px;align-items:center}.overview-address-copy>.between>small{font-size:11px}.overview-context .overview-address-copy code{margin:13px 0;font-size:12px;line-height:1.9;overflow-wrap:anywhere;word-break:break-all}.overview-address-copy .overview-address-network{font-size:10px;color:var(--muted);line-height:1.8}.overview-address-copy button{min-height:36px}
+@media(max-width:500px){.overview-address-card{grid-template-columns:minmax(0,1fr);gap:16px;padding:16px}.overview-address-qr{margin-inline:auto}.overview-address-copy{width:100%}.overview-address-copy>.between>small{font-size:12px}.overview-context .overview-address-copy code{font-size:12px}}
 
 /* Customer journeys share the wallet's surfaces, typography and accent tokens. */
 .cp-page{display:grid;gap:24px;margin-top:28px;min-width:0}
