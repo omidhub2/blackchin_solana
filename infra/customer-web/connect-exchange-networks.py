@@ -2,12 +2,13 @@
 """Connect existing tenant HDs only. Does not create HDs, children or payments."""
 import argparse,fcntl,json,os,re,shutil,subprocess,sys,time,urllib.request
 from pathlib import Path
-from exchange_networks import load_config,inspect,plan_roots
+from exchange_networks import load_config,inspect,plan_roots,wallet_owner_roots,permit_unused_owner_mappings
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('source');parser.add_argument('--activate',action='store_true')
     parser.add_argument('--root',action='append',default=[],metavar='NETWORK=EXISTING_HD_ID')
+    parser.add_argument('--wallet-owner-email',help='Use existing HDs of this explicitly selected Wallet account; authentication databases remain independent.')
     args=parser.parse_args()
     source=Path(args.source).resolve(strict=True)
     if source.parent!=Path('/home/blackchin') or not re.fullmatch(r'customer-web-\d{8}-\d{6}',source.name):raise ValueError('Unexpected staging path.')
@@ -23,6 +24,10 @@ def main():
         overrides[name]=root
     config_path=Path('/etc/blackchin-exchange/api.json')
     original=config_path.read_bytes();stat=config_path.stat();config=load_config();report=inspect(config)
+    original_report=json.loads(json.dumps(report))
+    if args.wallet_owner_email:
+        overrides=wallet_owner_roots(config,report,args.wallet_owner_email,overrides)
+        permit_unused_owner_mappings(report,overrides)
     selected,unresolved=plan_roots(report,overrides)
     if unresolved:
         print(json.dumps({'needsExistingRootSelection':unresolved},ensure_ascii=False,indent=2))
@@ -55,6 +60,11 @@ def main():
         if link.is_symlink():link.unlink()
         link.symlink_to(path);link.replace(backend)
     try:
+        if any(config.get('roots',{}).get(name) and str(config['roots'][name])!=root for name,root in selected.items()):
+            # Stop allocation before the final check, so a customer cannot create
+            # an address between the unused-root check and configuration swap.
+            subprocess.run(['systemctl','stop','blackchin-exchange-api'],check=True)
+            permit_unused_owner_mappings(original_report,selected)
         temporary.replace(config_path);point(target)
         subprocess.run(['systemctl','restart','blackchin-exchange-api'],check=True)
         ready=False

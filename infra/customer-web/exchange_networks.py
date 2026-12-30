@@ -4,6 +4,83 @@ from pathlib import Path
 from urllib.parse import urlparse,quote
 
 NETWORKS=('bsc-mainnet','ethereum-mainnet','polygon-mainnet','solana-mainnet','tron-mainnet','ton-mainnet')
+def owner_root_selection(report,rows,explicit=None):
+    """Select only public root metadata for the operator-specified Wallet owner."""
+    explicit=explicit or {};selected={}
+    for item in report['networks']:
+        name=item['networkId']
+        choices={str(row['coreRootId']):row for row in rows if
+            ('solana-mainnet' if row['network']=='mainnet-beta' else row['network'])==name and row.get('hasChild0')}
+        if name in explicit:
+            if explicit[name] not in choices:raise ValueError(name+': selected root does not belong to the specified Wallet owner.')
+            root=explicit[name]
+        elif len(choices)==1:root=next(iter(choices))
+        elif item.get('configuredRoot') in choices:root=item['configuredRoot']
+        else:
+            safe=[{'id':key,'label':value.get('label','')} for key,value in choices.items()]
+            raise ValueError(name+': expected one active HD with Child 0 for this Wallet owner; existing choices='+json.dumps(safe,ensure_ascii=False))
+        if not any(row['id']==root for row in item['choices']):raise ValueError(name+': Wallet root is not an active eligible HD of the configured core tenant.')
+        selected[name]=root
+    if any(name not in NETWORKS for name in explicit):raise ValueError('Unknown root override network.')
+    return selected
+
+def wallet_owner_roots(config,report,email,explicit=None):
+    # Email is an operator-supplied selector at setup time, never a login bridge.
+    email=email.strip().lower()
+    if len(email)>254 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email):raise ValueError('Invalid Wallet owner email.')
+    values={}
+    for line in Path('/etc/walwel/api.env').read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith('#') or '=' not in line:continue
+        key,value=line.split('=',1);key=key.strip()
+        if key in ('WALWEL_TENANT_ID','WALWEL_DATABASE_URL'):
+            if key in values:raise ValueError('Duplicate protected Wallet identity setting.')
+            values[key]=value.strip().strip('"').strip("'")
+    if str(values.get('WALWEL_TENANT_ID'))!=str(config['coreTenantId']):raise ValueError('Wallet and Exchange core tenants do not match.')
+    url=urlparse(values.get('WALWEL_DATABASE_URL',''))
+    if url.hostname not in ('127.0.0.1','localhost') or url.path!='/walwel':raise ValueError('Expected the existing local Wallet database.')
+    literal="convert_from(decode('"+email.encode().hex()+"','hex'),'UTF8')"
+    raw=sql('walwel',"""BEGIN READ ONLY; SELECT json_build_object(
+      'users',(SELECT coalesce(json_agg(json_build_object('id',u.id,'status',u.status)),'[]'::json)
+        FROM walwel_users u WHERE lower(u.email)=lower("""+literal+""")),
+      'roots',(SELECT coalesce(json_agg(r),'[]'::json) FROM (
+        SELECT r.network,r.core_hd_id::text AS "coreRootId",r.label,
+        EXISTS(SELECT 1 FROM walwel_accounts a WHERE a.root_id=r.id AND a.user_id=u.id AND a.account_index=0 AND a.kind='hd_child') AS "hasChild0",
+        (SELECT a.public_key FROM walwel_accounts a WHERE a.root_id=r.id AND a.user_id=u.id AND a.account_index=0 AND a.kind='hd_child') AS "child0Address"
+        FROM walwel_roots r JOIN walwel_users u ON u.id=r.user_id
+        WHERE lower(u.email)=lower("""+literal+""") AND r.state='active' AND r.core_hd_id IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM walwel_accounts a WHERE a.root_id=r.id AND a.kind='hot')
+      )r)); ROLLBACK;""")
+    data=json.loads(next(line for line in raw.splitlines() if line.startswith('{')))
+    if len(data['users'])!=1 or data['users'][0]['status']!='active':raise ValueError('The specified Wallet account was not found uniquely or is not active.')
+    selected=owner_root_selection(report,data['roots'],explicit)
+    for name,root in selected.items():
+        local=next(row for row in data['roots'] if str(row['coreRootId'])==root and ('solana-mainnet' if row['network']=='mainnet-beta' else row['network'])==name)
+        if name=='solana-mainnet':
+            child=get(config,'/hd-wallets/'+quote(root,safe='')+'/accounts/0')
+            if str(child.get('hdWalletId'))!=root or child.get('network')!='mainnet-beta' or child.get('status')!='active':raise ValueError('Solana Child 0 identity mismatch.')
+            address=child.get('publicKey')
+        else:
+            children=get(config,'/networks/'+name+'/accounts?rootId='+quote(root,safe='')).get('items',[])
+            child=next((row for row in children if row.get('root_id')==root and str(row.get('account_index'))=='0'),None)
+            if not child or child.get('network_id')!=name or str(child.get('tenant_id'))!=str(config['coreTenantId']) or child.get('status')!='active':raise ValueError(name+': Child 0 identity mismatch.')
+            address=child.get('address')
+        local_address=local['child0Address']
+        if not isinstance(address,str) or not isinstance(local_address,str):raise ValueError(name+': Child 0 address is missing.')
+        if name in ('bsc-mainnet','ethereum-mainnet','polygon-mainnet') or (name=='ton-mainnet' and re.fullmatch(r'-?\d+:[0-9a-fA-F]{64}',address) and re.fullmatch(r'-?\d+:[0-9a-fA-F]{64}',local_address)):
+            address=address.lower();local_address=local_address.lower()
+        if address!=local_address:raise ValueError(name+': Wallet and core Child 0 addresses do not match.')
+    return selected
+
+def permit_unused_owner_mappings(report,selected):
+    """Never silently switch the HD used by an existing Exchange customer address."""
+    for item in report['networks']:
+        name=item['networkId'];existing=item['configuredRoot']
+        if existing and existing!=selected[name]:
+            network_hex=name.encode().hex()
+            count=sql('blackchin_exchange',"SELECT (SELECT count(*) FROM exchange_child_accounts WHERE network_id=convert_from(decode('"+network_hex+"','hex'),'UTF8'))+(SELECT count(*) FROM exchange_child_requests WHERE network_id=convert_from(decode('"+network_hex+"','hex'),'UTF8'));")
+            if count!='0':raise ValueError(name+': existing Exchange customer addresses or requests use a different HD. They were preserved; review is required before changing that mapping.')
+            item['configuredRoot']=None;item['configuredRootValid']=False
+
 def plan_roots(report,overrides=None):
     overrides=overrides or {}
     if len(report['networks'])!=len(NETWORKS) or {item['networkId'] for item in report['networks']}!=set(NETWORKS):raise ValueError('Incomplete network inspection.')
