@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+if [ ! -d node_modules ]; then
+ core_runtime=$(systemctl show blackchin-api -p WorkingDirectory --value)
+ ln -s "$core_runtime/node_modules" node_modules
+fi
 export NEXT_TELEMETRY_DISABLED=1
 export NODE_OPTIONS=--max-old-space-size=512
 export NEXT_PUBLIC_EXCHANGE_URL=/exchange

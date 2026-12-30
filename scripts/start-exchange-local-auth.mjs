@@ -15,11 +15,12 @@ const owner=new pg.Pool({host:'127.0.0.1',port:5434,database:'walwel_exchange_lo
 try{
  const exists=(await owner.query("SELECT to_regclass('public.walwel_users') AS name")).rows[0].name;
  if(!exists){await owner.query('BEGIN');try{await owner.query(await fs.readFile(new URL('../apps/walwel/server/schema.sql',import.meta.url),'utf8'));await owner.query('COMMIT')}catch(e){await owner.query('ROLLBACK');throw e}}
+ if(!(await owner.query("SELECT to_regclass('public.exchange_child_requests') AS name")).rows[0].name)await owner.query(await fs.readFile(new URL('../services/exchange/children.sql',import.meta.url),'utf8'));
  const role=(await owner.query("SELECT 1 FROM pg_roles WHERE rolname='walwel_exchange_runtime'")).rowCount;
  if(!role)await owner.query(`CREATE ROLE walwel_exchange_runtime LOGIN PASSWORD '${config.password}'`);
  await owner.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
  await owner.query('GRANT USAGE ON SCHEMA public TO walwel_exchange_runtime');
- await owner.query('GRANT SELECT,INSERT,UPDATE,DELETE ON walwel_users,walwel_sessions,walwel_rate_limits,walwel_audit TO walwel_exchange_runtime');
+ await owner.query('GRANT SELECT,INSERT,UPDATE,DELETE ON walwel_users,walwel_sessions,walwel_rate_limits,walwel_audit,exchange_child_requests,exchange_child_accounts TO walwel_exchange_runtime');
  await owner.query('GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO walwel_exchange_runtime');
 }finally{await owner.end()}
 const db=new pg.Pool({host:'127.0.0.1',port:5434,database:'walwel_exchange_local',user:'walwel_exchange_runtime',password:config.password,max:5});

@@ -55,7 +55,7 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
         }
         return handler(req, reply);
     } });
-    route('GET', '/health', async () => { await db.query('SELECT 1'); return { ok: true, service: 'walwel',multichainEnabled:typeof wallets.accountAssets==='function' }; });
+    route('GET', '/health', async () => { await db.query('SELECT 1'); return { ok: true, service: application,multichainEnabled:typeof wallets.accountAssets==='function' }; });
     route('GET', '/auth/session', async (req) => {
         const user = await auth.authenticate(token(req));
         if (!user)
