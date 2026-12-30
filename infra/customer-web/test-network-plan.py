@@ -1,8 +1,20 @@
 import json,unittest
 from unittest.mock import patch
-from exchange_networks import NETWORKS,plan_roots,owner_root_selection,permit_unused_owner_mappings,wallet_owner_roots
+from exchange_networks import NETWORKS,plan_roots,owner_root_selection,permit_unused_owner_mappings,wallet_owner_roots,local_database_name
 
 class RootPlanTest(unittest.TestCase):
+    def test_local_tls_database_dns_identity(self):
+        loopback=[(2,1,6,'',('127.0.0.1',5432))]
+        with patch('exchange_networks.socket.getaddrinfo',return_value=loopback):
+            self.assertEqual(local_database_name('postgresql://runtime:private@certificate-host.example:5432/blackchin_core_local?sslmode=verify-full'),'blackchin_core_local')
+            for value in ['https://certificate-host.example/db','postgresql://certificate-host.example:5433/db','postgresql://certificate-host.example/invalid/name']:
+                with self.assertRaises(ValueError):local_database_name(value)
+        for addresses in [[],loopback+[(2,1,6,'',('203.0.113.1',5432))]]:
+            with patch('exchange_networks.socket.getaddrinfo',return_value=addresses):
+                with self.assertRaises(ValueError):local_database_name('postgresql://host/db')
+        with patch('exchange_networks.socket.getaddrinfo',side_effect=OSError('private resolver diagnostic')):
+            with self.assertRaisesRegex(ValueError,'^Running local core database identity is unavailable.$'):local_database_name('postgresql://host/db')
+
     def report(self):
         return {'networks':[{'networkId':name,'ready':True,'configuredRoot':name+'-existing' if name!='solana-mainnet' else None,'configuredRootValid':name!='solana-mainnet','choices':[{'id':name+'-existing'}] if name!='solana-mainnet' else [{'id':'2'},{'id':'6'}]} for name in NETWORKS]}
     def test_ambiguous_root_is_not_guessed(self):

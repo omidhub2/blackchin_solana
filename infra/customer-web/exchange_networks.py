@@ -1,5 +1,5 @@
 """Protected network metadata inspection. Never returns credentials or custody material."""
-import json,os,re,shutil,subprocess,urllib.request
+import ipaddress,json,os,re,shutil,socket,subprocess,urllib.request
 from pathlib import Path
 from urllib.parse import urlparse,quote
 
@@ -103,14 +103,23 @@ def sql(database,query):
     if not re.fullmatch(r'[a-zA-Z0-9_]+',database):raise ValueError('Unexpected database name.')
     result=subprocess.run([shutil.which('runuser') or '/usr/sbin/runuser','-u','postgres','--','psql','-X','-v','ON_ERROR_STOP=1','-At','-d',database],input=query,text=True,capture_output=True,check=True,cwd='/')
     return result.stdout.strip()
+def local_database_name(connection):
+    """Accept certificate DNS names only when every resolved address is loopback."""
+    try:
+        url=urlparse(connection)
+        database=url.path.lstrip('/')
+        if url.scheme not in ('postgres','postgresql') or not url.hostname or url.port not in (None,5432) or not re.fullmatch(r'[a-zA-Z0-9_]+',database):raise ValueError()
+        addresses=socket.getaddrinfo(url.hostname,5432,type=socket.SOCK_STREAM)
+        if not addresses or not all(ipaddress.ip_address(row[4][0]).is_loopback for row in addresses):raise ValueError()
+    except (ValueError,OSError):
+        raise ValueError('Running local core database identity is unavailable.') from None
+    return database
+
 def core_database():
     pid=subprocess.run(['systemctl','show','blackchin-api','-p','MainPID','--value'],text=True,capture_output=True,check=True).stdout.strip()
     if not pid.isdigit() or int(pid)<2:raise ValueError('Core API is not running.')
     values=dict(item.split(b'=',1) for item in Path('/proc/'+pid+'/environ').read_bytes().split(b'\0') if b'=' in item)
-    url=urlparse(values.get(b'DATABASE_URL',b'').decode())
-    database=url.path.lstrip('/')
-    if url.hostname not in ('127.0.0.1','localhost') or not re.fullmatch(r'[a-zA-Z0-9_]+',database):raise ValueError('Running local core database identity is unavailable.')
-    return database
+    return local_database_name(values.get(b'DATABASE_URL',b'').decode())
 def load_config():
     if os.geteuid()!=0:raise ValueError('Run with sudo to read protected Exchange configuration.')
     config=json.loads(Path('/etc/blackchin-exchange/api.json').read_text())
