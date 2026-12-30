@@ -36,7 +36,7 @@ export function SiteHeader() {
           <a href="https://walwel.net/news/">{"اخبار"}</a>
           <a href="https://walwel.net/analysis/">{"تحلیل‌ها"}</a>
           <a href="#market">{"قیمت ارز دیجیتال"}</a>
-          <a href={process.env.NEXT_PUBLIC_WALWEL_URL || "https://app.walwel.net/"}>{"کیف پول"}</a>
+          <a href={(process.env.NEXT_PUBLIC_EXCHANGE_URL || "http://localhost:3110/")+"#wallet"}>{"کیف پول"}</a>
           <a href="#about">{"درباره ما"}</a>
         </nav>
         <div className="nav-actions">

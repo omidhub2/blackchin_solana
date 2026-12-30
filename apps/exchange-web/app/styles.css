@@ -2455,3 +2455,5 @@ body{height:100%;overflow:hidden;background:inherit;overscroll-behavior:none}
 .overview-asset-row[data-selected=true] .overview-asset-identity strong{color:var(--accent)}
 @media(max-width:850px){.overview-layout{grid-template-columns:1fr}.overview-heading{align-items:start}.overview-heading h2{font-size:20px}}
 @media(max-width:480px){.overview-hero,.overview-context,.overview-assets{padding:20px}.overview-asset-row{grid-template-columns:minmax(0,1fr) auto;gap:12px}.overview-deposit{grid-column:2;justify-self:end}.overview-assets>.between{align-items:start;gap:10px;flex-wrap:wrap}.overview-actions button{font-size:12px;gap:4px}.overview-asset-identity small{font-size:11px}}
+
+.exchange-market-list>button{display:grid;grid-template-columns:1fr 1fr .5fr;align-items:center;width:100%;gap:14px;padding:20px 4px;border-bottom:1px solid var(--line);text-align:start}.exchange-market-list img{border-radius:50%}.live-exchange aside nav{margin-top:15px}.live-exchange aside>p{margin:20px 0;color:var(--muted)}
