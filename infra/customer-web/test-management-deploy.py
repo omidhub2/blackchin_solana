@@ -3,6 +3,12 @@ from pathlib import Path
 spec=importlib.util.spec_from_file_location('management_deploy',Path(__file__).with_name('deploy-management.py'))
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 class DiagnosticSafety(unittest.TestCase):
+ def test_enrollment_stage_and_code_are_allowlisted(self):
+  error=subprocess.CalledProcessError(1,['runuser'],stderr='{"enrollmentPhase":"insert_identity","errorCode":"23502","message":"private-value"}')
+  output=module.safe_failure(error)
+  self.assertIn('insert_identity',output);self.assertIn('23502',output);self.assertNotIn('private-value',output)
+  error.stderr='{"enrollmentPhase":"private-value","errorCode":"secret-data"}'
+  self.assertNotIn('private-value',module.safe_failure(error));self.assertNotIn('secret-data',module.safe_failure(error))
  def test_database_error_hides_stderr_and_command_secrets(self):
   module.PHASE='management_schema'
   error=subprocess.CalledProcessError(1,['psql','postgres://secret-value'],stderr='ERROR: permission denied; private-password-value')

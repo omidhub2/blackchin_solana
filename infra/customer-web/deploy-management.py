@@ -31,6 +31,13 @@ def safe_failure(error):
   message=(error.stderr or '').lower()
   for needle,label in [('generation expression is not immutable','POSTGRES_GENERATED_EXPRESSION'),('permission denied','PERMISSION_DENIED'),('already exists','OBJECT_ALREADY_EXISTS'),('syntax error','SQL_SYNTAX_ERROR'),('does not exist','OBJECT_MISSING'),('not-null constraint','NOT_NULL_CONSTRAINT'),('no space left','DISK_FULL')]:
    if needle in message:result['category']=label;break
+  for line in (error.stderr or '').splitlines():
+   try:detail=json.loads(line)
+   except (ValueError,TypeError):continue
+   if not isinstance(detail,dict):continue
+   if detail.get('enrollmentPhase') in ['connection','schema_check','input','lookup','password_hash','begin','insert_identity','insert_role','commit']:
+    result['enrollmentPhase']=detail['enrollmentPhase']
+    if re.fullmatch(r'[A-Z0-9_]{2,64}',str(detail.get('errorCode',''))):result['errorCode']=detail['errorCode']
  return json.dumps(result)
 
 def run(*args,**kw):return subprocess.run(args,check=True,text=True,capture_output=True,**kw)
@@ -86,9 +93,13 @@ def main():
  literal="convert_from(decode('"+email.encode().hex()+"','hex'),'UTF8')"
  phase('staff_enrollment')
  if sql('blackchin_management','SELECT count(*) FROM walwel_users WHERE email='+literal)=='0':
+  phase('enrollment_preflight')
+  run('/usr/sbin/runuser','-u','postgres','--','/usr/bin/node',str(backend/'services/exchange/enroll-management.mjs'),'--check',cwd='/')
+  phase('staff_password')
   first=getpass.getpass('New independent MANAGEMENT password (hidden, min 12 characters): ')
   second=getpass.getpass('Repeat MANAGEMENT password (hidden): ')
   if first!=second or len(first)<12 or len(first)>256:raise ValueError('Password confirmation failed; preserved prepared databases. Retry deployment.')
+  phase('staff_enrollment')
   run('/usr/sbin/runuser','-u','postgres','--','/usr/bin/node',str(backend/'services/exchange/enroll-management.mjs'),input=json.dumps({'email':email,'password':first}),cwd='/')
  phase('frontend_prepare')
  ui=base/'ui';ui.mkdir();shutil.copytree(source/'apps/management-web/.next',ui/'.next',ignore=shutil.ignore_patterns('cache'))
