@@ -4,6 +4,34 @@ import argparse,fcntl,getpass,json,os,pwd,re,secrets,shutil,subprocess,time,urll
 from pathlib import Path
 from urllib.parse import quote
 from exchange_networks import sql
+PHASE='preflight'
+def phase(value):
+ global PHASE
+ PHASE=value
+ print(json.dumps({'managementPhase':value}),flush=True)
+
+def diagnostic():
+ report={'configurationExists':Path('/etc/blackchin-management/api.json').is_file()}
+ report['storage']={}
+ for database in ['blackchin_management','blackchin_exchange']:
+  exists=sql('postgres',"SELECT count(*) FROM pg_database WHERE datname='"+database+"'")=='1'
+  if not exists:report['storage'][database]={'exists':False};continue
+  names=['walwel_users','management_staff'] if database=='blackchin_management' else ['exchange_admin_audit','exchange_verifications','exchange_referral_rules','exchange_referrals','exchange_commissions']
+  report['storage'][database]={'exists':True,'tables':{name:sql(database,"SELECT to_regclass('public."+name+"') IS NOT NULL")=='t' for name in names}}
+  if database=='blackchin_management' and report['storage'][database]['tables']['walwel_users']:report['staffIdentityCount']=int(sql(database,'SELECT count(*) FROM walwel_users'))
+ print(json.dumps(report))
+ print('Read-only diagnostic complete. No password, MFA, key or customer data printed; no service or data changed.')
+
+def safe_failure(error):
+ result={'phase':PHASE,'errorType':type(error).__name__}
+ if isinstance(error,OSError):result['errno']=error.errno
+ if isinstance(error,subprocess.CalledProcessError):
+  result['exitCode']=error.returncode
+  result['program']=Path(error.cmd[0]).name if isinstance(error.cmd,(list,tuple)) else 'command'
+  message=(error.stderr or '').lower()
+  for needle,label in [('generation expression is not immutable','POSTGRES_GENERATED_EXPRESSION'),('permission denied','PERMISSION_DENIED'),('already exists','OBJECT_ALREADY_EXISTS'),('syntax error','SQL_SYNTAX_ERROR'),('does not exist','OBJECT_MISSING'),('not-null constraint','NOT_NULL_CONSTRAINT'),('no space left','DISK_FULL')]:
+   if needle in message:result['category']=label;break
+ return json.dumps(result)
 
 def run(*args,**kw):return subprocess.run(args,check=True,text=True,capture_output=True,**kw)
 def write(path,value,uid=0,gid=0,mode=0o600):
@@ -13,8 +41,9 @@ def write(path,value,uid=0,gid=0,mode=0o600):
  os.chown(temp,uid,gid);os.chmod(temp,mode);temp.replace(path)
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('source');p.add_argument('--admin-email',required=True);p.add_argument('--activate',action='store_true');a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('source');p.add_argument('--admin-email',required=True);p.add_argument('--activate',action='store_true');p.add_argument('--diagnose',action='store_true');a=p.parse_args()
  if os.geteuid()!=0:raise ValueError('Run with sudo.')
+ if a.diagnose:diagnostic();return
  lock=open('/run/lock/blackchin-exchange-networks.lock','a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  source=Path(a.source).resolve(strict=True)
  if source.parent!=Path('/home/blackchin') or not re.fullmatch(r'customer-web-\d{8}-\d{6}',source.name):raise ValueError('Unexpected staging source.')
@@ -33,9 +62,11 @@ def main():
  print('Independent management deployment prepared: HTTPS 9444, API 3162, UI 3120; customer identities will not be copied.')
  if not a.activate:print('Check complete. Add --activate. A new independent staff password is entered only on the VPS.');return
  account='walwel-management'
+ phase('service_identity')
  try:identity=pwd.getpwnam(account)
  except KeyError:run('useradd','--system','--user-group','--no-create-home','--shell','/usr/sbin/nologin',account);identity=pwd.getpwnam(account)
  configPath=Path('/etc/blackchin-management/api.json')
+ phase('staff_storage')
  if configPath.exists():config=json.loads(configPath.read_text())
  else:
   password=secrets.token_hex(32)
@@ -46,17 +77,20 @@ def main():
   sql('blackchin_management',"CREATE TABLE management_staff(user_id uuid PRIMARY KEY REFERENCES walwel_users(id),role text NOT NULL CHECK(role IN('administrator','support','auditor')),active boolean NOT NULL DEFAULT true); REVOKE ALL ON management_staff FROM PUBLIC; GRANT SELECT ON management_staff TO management_auth;")
   config={'databaseUrl':'postgresql://management_auth:'+quote(password,safe='')+'@127.0.0.1/blackchin_management','encryptionKey':secrets.token_hex(32),'recoveryPepper':secrets.token_hex(32),'origin':'https://91.239.211.189:9444'}
  config['customer']=customer;write(configPath,json.dumps(config),0,identity.pw_gid,0o640)
+ phase('runtime_prepare')
  stamp=time.strftime('%Y%m%d-%H%M%S');base=Path('/opt/blackchin-management/releases')/stamp
  old=Path('/opt/blackchin-exchange/current').resolve(strict=True);backend=base/'runtime';shutil.copytree(old,backend,symlinks=True)
  for name in ['services/exchange/server.mjs','services/exchange/admin.mjs','services/exchange/management-server.mjs','services/exchange/management-reports.mjs','services/exchange/enroll-management.mjs','apps/walwel/server/app.mjs']:shutil.copy2(source/name,backend/name)
- sql('blackchin_exchange',(source/'services/exchange/admin.sql').read_text())
- sql('blackchin_exchange',(source/'services/exchange/management.sql').read_text())
+ phase('exchange_admin_schema');sql('blackchin_exchange',(source/'services/exchange/admin.sql').read_text())
+ phase('management_schema');sql('blackchin_exchange',(source/'services/exchange/management.sql').read_text())
  literal="convert_from(decode('"+email.encode().hex()+"','hex'),'UTF8')"
+ phase('staff_enrollment')
  if sql('blackchin_management','SELECT count(*) FROM walwel_users WHERE email='+literal)=='0':
   first=getpass.getpass('New independent MANAGEMENT password (hidden, min 12 characters): ')
   second=getpass.getpass('Repeat MANAGEMENT password (hidden): ')
   if first!=second or len(first)<12 or len(first)>256:raise ValueError('Password confirmation failed; preserved prepared databases. Retry deployment.')
   run('/usr/sbin/runuser','-u','postgres','--','/usr/bin/node',str(backend/'services/exchange/enroll-management.mjs'),input=json.dumps({'email':email,'password':first}),cwd='/')
+ phase('frontend_prepare')
  ui=base/'ui';ui.mkdir();shutil.copytree(source/'apps/management-web/.next',ui/'.next',ignore=shutil.ignore_patterns('cache'))
  for name in ['package.json','next.config.mjs']:shutil.copy2(source/'apps/management-web'/name,ui/name)
  currentUi=Path(run('systemctl','show','walwel-exchange','-p','WorkingDirectory','--value').stdout.strip())
@@ -69,6 +103,7 @@ def main():
  def service(name,cwd,command):
   write(Path('/etc/systemd/system')/(name+'.service'),'[Unit]\nAfter=network-online.target postgresql.service\n[Service]\nUser='+account+'\nGroup='+account+'\nWorkingDirectory='+str(cwd)+'\nExecStart='+command+'\nRestart=on-failure\nEnvironment=NODE_ENV=production\nEnvironment=NODE_OPTIONS=--max-old-space-size=512\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nUMask=0077\nLimitCORE=0\n'+('ReadWritePaths='+str(ui/'.next/cache')+'\n' if name==webUnit else '')+'[Install]\nWantedBy=multi-user.target\n',mode=0o644)
  try:
+  phase('independent_service_activation')
   service(apiUnit,backend,'/usr/bin/node services/exchange/management-server.mjs');service(webUnit,ui,'/usr/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3120')
   write(nginx,'server {\nlisten 9444 ssl;\nserver_name 91.239.211.189;\nssl_certificate '+certificate+';\nssl_certificate_key '+key+';\nclient_max_body_size 2m;\nadd_header X-Content-Type-Options nosniff always;\nadd_header X-Frame-Options DENY always;\nadd_header Referrer-Policy no-referrer always;\nlocation /api/management/ { proxy_pass http://127.0.0.1:3162; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto https; proxy_read_timeout 100s; }\nlocation / { proxy_pass http://127.0.0.1:3120; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto https; }\n}\n',mode=0o644)
   run('nginx','-t');run('systemctl','daemon-reload');run('systemctl','restart',apiUnit,webUnit)
@@ -96,6 +131,7 @@ def main():
  def pointCustomer(path):
   replacement=priorLink.with_name('current.management-new');replacement.symlink_to(path);replacement.replace(priorLink)
  try:
+  phase('customer_route_handoff')
   pointCustomer(backend);run('systemctl','restart','blackchin-exchange-api')
   customerReady=False
   for _ in range(35):
@@ -113,4 +149,4 @@ def main():
 if __name__=='__main__':
  try:main()
  except ValueError as e:raise SystemExit(str(e)) from None
- except Exception:raise SystemExit('Independent management deployment stopped. Prepared credentials/data retained; no private output printed.') from None
+ except Exception as error:raise SystemExit('Independent management deployment stopped: '+safe_failure(error)+'. Prepared credentials/data retained; no private output printed.') from None
