@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { fail, hash, publicUser } from './auth.mjs';
 export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = false, development = false, application = "walwel", support = null, admin = null }) {
-    if(!['walwel','exchange'].includes(application))throw new Error('Unknown account application');
+    if(!['walwel','exchange','management'].includes(application))throw new Error('Unknown account application');
     const apiPrefix='/api/'+application;
     const parsed = new URL(origin);
     if (parsed.origin !== origin || (!development && parsed.protocol !== 'https:'))
@@ -73,6 +73,7 @@ export function createWalwelApp({ db, auth, wallets, origin, signupEnabled = fal
     route('POST', '/auth/mfa/setup', async (req) => auth.setupMfa(await session(req, false)));
     route('POST', '/auth/mfa/verify', async (req, reply) => { const user = await session(req, false); await rate('enroll:' + user.id, 8); return loginResult(reply, await auth.verifyEnrollment(user, req.body?.totp)); });
     route('POST', '/auth/logout', async (req, reply) => { await session(req, false); await auth.logout(token(req)); reply.header('Set-Cookie', `${cookie}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${development ? '' : '; Secure'}`); return { ok: true }; });
+    if(application==='management'&&admin)admin({app,session,rate});
     if(application==='exchange'){
         if(admin)admin({app,session,rate});
         route('GET','/orders',async req=>{await session(req,false);return {executionEnabled:false,historyAvailable:false,items:[]};});

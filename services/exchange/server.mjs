@@ -29,7 +29,7 @@ const wallets=createExchangeChildren({db,auth,core,config});
 const supportReady=!!(await db.query("SELECT to_regclass('public.exchange_support_tickets') AS name")).rows[0].name;
 const support=supportReady?createExchangeSupport({db}):null;
 const adminReady=!!(await db.query("SELECT to_regclass('public.exchange_admins') AS name")).rows[0].name;
-const app=createWalwelApp({db,auth,wallets,origin:config.origin,signupEnabled:true,application:'exchange',support,admin:adminReady?context=>registerExchangeAdmin({...context,db,wallets,cipher}):null});
+const app=createWalwelApp({db,auth,wallets,origin:config.origin,signupEnabled:true,application:'exchange',support,admin:adminReady?context=>registerExchangeAdmin({...context,db,wallets,cipher,adminRoutes:false}):null});
 app.get('/api/exchange/readiness',async()=>({accountsReady:true,supportReady,automaticDepositAddress:true,unenrolledPasswordLogin:true,coreConnected,childCreationEnabled:coreConnected&&Object.keys(config.roots??{}).length>0,configuredNetworks:Object.keys(config.roots??{}),withdrawalsEnabled:false,ordersEnabled:false}));
 await app.listen({host:'127.0.0.1',port:3152});
 console.log('Independent Exchange account API ready. No wallet data imported or payment submitted.');

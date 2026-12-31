@@ -1,0 +1,1 @@
+import "@fontsource-variable/vazirmatn";import "./panel.css";export const metadata={title:"Walwel Management | مدیریت",robots:{index:false,follow:false}};export default function Layout({children}:{children:React.ReactNode}){return <html lang="fa" dir="rtl"><body>{children}</body></html>}

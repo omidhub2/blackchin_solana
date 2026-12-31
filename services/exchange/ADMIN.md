@@ -1,3 +1,5 @@
+> Superseded: administration now lives in `apps/management-web` on its own origin with independent staff identities. Do not use the legacy embedded installer. See `apps/management-web/README.md` and `infra/customer-web/deploy-management.py`.
+
 # Exchange administration
 
 URL: `/exchange/admin` (production). Uses the independent Exchange account cookie.

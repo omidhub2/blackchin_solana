@@ -8,7 +8,8 @@ export async function authorizeAdmin(db,user,write=false){
  if(!row||!['administrator','support','auditor'].includes(row.role)||write&&row.role==='auditor')throw fail('Administrative access required.','ADMIN_FORBIDDEN',403);
  return {...user,adminRole:row.role};
 }
-export function registerExchangeAdmin({app,session,rate,db,wallets,cipher}){
+export function registerExchangeAdmin({app,session,rate,db,wallets,cipher,customerRoutes=true,adminRoutes=true,prefix='/api/exchange/admin',authorize=authorizeAdmin,staffAudit=false}){
+ if(customerRoutes){
  app.get('/api/exchange/verification',async req=>{const user=await session(req,false);return {record:(await db.query('SELECT status,version,reason,updated_at FROM exchange_verifications WHERE user_id=$1',[user.id])).rows[0]??null}});
  app.route({method:'POST',url:'/api/exchange/verification',bodyLimit:1600000,handler:async req=>{
   const user=await session(req);await rate('verification:'+user.id,5);
@@ -25,10 +26,12 @@ export function registerExchangeAdmin({app,session,rate,db,wallets,cipher}){
    await audit(c,user,'verification.submitted',user.id);return {ok:true};
   });
  }});
+ }
  async function transaction(fn){const c=await db.connect();try{await c.query('BEGIN');const out=await fn(c);await c.query('COMMIT');return out}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}}
- const audit=(c,user,event,target,details={})=>c.query('INSERT INTO exchange_admin_audit(actor_id,event,target,details) VALUES($1,$2,$3,$4)',[user.id,event,target,JSON.stringify(details)]);
- const route=(method,path,handler)=>app.route({method,url:'/api/exchange/admin'+path,handler:async req=>{
-  const user=await authorizeAdmin(db,await session(req),method!=='GET');
+ const audit=(c,user,event,target,details={})=>c.query('INSERT INTO exchange_admin_audit('+ (staffAudit?'staff_actor':'actor_id') +',event,target,details) VALUES($1,$2,$3,$4)',[user.id,event,target,JSON.stringify(details)]);
+ if(!adminRoutes)return;
+ const route=(method,path,handler)=>app.route({method,url:prefix+path,handler:async req=>{
+  const user=await authorize(db,await session(req),method!=='GET');
   await rate('admin:'+user.id,method==='GET'?300:40);
   return handler(req,user);
  }});
@@ -94,5 +97,5 @@ export function registerExchangeAdmin({app,session,rate,db,wallets,cipher}){
   if(!uuid(req.params.id)||!['approved','rejected'].includes(req.body?.status)||!Number.isSafeInteger(req.body?.expectedVersion))throw bad();const reason=text(req.body.reason,5,500);
   return transaction(async c=>{const row=(await c.query('UPDATE exchange_verifications SET status=$2,reason=$3,version=version+1,updated_at=now() WHERE user_id=$1 AND status=\'submitted\' AND version=$4 AND evidence IS NOT NULL RETURNING user_id',[req.params.id,req.body.status,reason,req.body.expectedVersion])).rows[0];if(!row)throw fail('Refresh verification queue.','CONFLICT',409);await audit(c,user,'verification.reviewed',row.user_id,{status:req.body.status});return {ok:true}});
  });
- route('GET','/audit',async(req,user)=>{if(user.adminRole==='support')throw fail('Audit access required.','ADMIN_FORBIDDEN',403);return {items:(await db.query('SELECT id,actor_id,event,target,details,created_at FROM exchange_admin_audit ORDER BY id DESC LIMIT 30 OFFSET $1',[limitOffset(req)])).rows}});
+ route('GET','/audit',async(req,user)=>{if(user.adminRole==='support')throw fail('Audit access required.','ADMIN_FORBIDDEN',403);return {items:(await db.query('SELECT id,'+(staffAudit?'staff_actor':'actor_id')+' AS actor_id,event,target,details,created_at FROM exchange_admin_audit ORDER BY id DESC LIMIT 30 OFFSET $1',[limitOffset(req)])).rows}});
 }

@@ -5,6 +5,7 @@ from pathlib import Path
 from exchange_networks import sql
 
 def main():
+ raise ValueError("Embedded Exchange administration retired. Use deploy-management.py for independent staff login.")
  p=argparse.ArgumentParser();p.add_argument('source');p.add_argument('--admin-email',required=True);p.add_argument('--activate',action='store_true');a=p.parse_args()
  if os.geteuid()!=0:raise ValueError('Run with sudo.')
  lock=open('/run/lock/blackchin-exchange-networks.lock','a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
