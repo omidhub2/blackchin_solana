@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Independent staff origin, authentication database, API and UI. No customer identity imports."""
-import argparse,fcntl,getpass,json,os,pwd,re,secrets,shutil,subprocess,time,urllib.request
+import argparse,fcntl,getpass,json,os,pwd,re,secrets,shutil,signal,subprocess,sys,time,urllib.request
 from pathlib import Path
 from urllib.parse import quote
 from exchange_networks import sql
@@ -9,6 +9,43 @@ def phase(value):
  global PHASE
  PHASE=value
  print(json.dumps({'managementPhase':value}),flush=True)
+
+def lock_owner(path):
+ stat=path.stat()
+ for line in Path('/proc/locks').read_text().splitlines():
+  parts=line.split()
+  if len(parts)<6 or parts[1]!='FLOCK' or parts[3]!='WRITE':continue
+  try:major,minor,inode=parts[5].split(':')
+  except ValueError:continue
+  if (int(major,16),int(minor,16),int(inode))==(os.major(stat.st_dev),os.minor(stat.st_dev),stat.st_ino):return int(parts[4])
+ return None
+
+def acquire_deployment_lock(stream,source,resume=False):
+ try:fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB);return
+ except BlockingIOError:pass
+ owner=lock_owner(Path(stream.name))
+ if not resume:raise ValueError('Another installer holds the deployment lock'+(' (PID '+str(owner)+')' if owner else '')+'. Use its terminal; do not delete the lock file.')
+ if not owner:raise ValueError('Lock owner could not be verified; no process interrupted.')
+ process=Path('/proc')/str(owner)
+ args=process.joinpath('cmdline').read_bytes().split(b'\0')
+ expected=str(Path(source).resolve(strict=True)/'infra/customer-web/deploy-management.py').encode()
+ if expected not in args or b'--activate' not in args:raise ValueError('A different installer holds the lock; no process interrupted.')
+ if process.joinpath('task',str(owner),'children').read_text().strip():raise ValueError('Installer has an active child process; leave it running.')
+ call=process.joinpath('syscall').read_text().split()
+ # Linux x86_64 read(2): only interrupt an installer blocked on terminal input.
+ if not call or call[0]!='0':raise ValueError('Installer is not verified as waiting for terminal input; use its terminal.')
+ fd=int(call[1],0);terminal=os.readlink(process/'fd'/str(fd))
+ if terminal!='/dev/tty' and not re.fullmatch(r'/dev/pts/\d+',terminal):raise ValueError('Installer is not reading from a terminal; no process interrupted.')
+ # pidfd prevents accidentally signalling an unrelated process after PID reuse.
+ pidfd=os.pidfd_open(owner)
+ try:
+  if lock_owner(Path(stream.name))!=owner or process.joinpath('cmdline').read_bytes().split(b'\0')!=args:raise ValueError('Installer changed during verification; no process interrupted.')
+  signal.pidfd_send_signal(pidfd,signal.SIGINT)
+ finally:os.close(pidfd)
+ for _ in range(40):
+  try:fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB);print('Previous installer terminal wait cancelled. Deployment lock acquired; prepared data preserved.');return
+  except BlockingIOError:time.sleep(.25)
+ raise ValueError('Previous installer did not release its lock. No force-kill performed.')
 
 def diagnostic():
  report={'configurationExists':Path('/etc/blackchin-management/api.json').is_file()}
@@ -48,12 +85,13 @@ def write(path,value,uid=0,gid=0,mode=0o600):
  os.chown(temp,uid,gid);os.chmod(temp,mode);temp.replace(path)
 
 def main():
- p=argparse.ArgumentParser();p.add_argument('source');p.add_argument('--admin-email',required=True);p.add_argument('--activate',action='store_true');p.add_argument('--diagnose',action='store_true');a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('source');p.add_argument('--admin-email',required=True);p.add_argument('--activate',action='store_true');p.add_argument('--diagnose',action='store_true');p.add_argument('--resume-waiting',action='store_true');a=p.parse_args()
  if os.geteuid()!=0:raise ValueError('Run with sudo.')
  if a.diagnose:diagnostic();return
- lock=open('/run/lock/blackchin-exchange-networks.lock','a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  source=Path(a.source).resolve(strict=True)
  if source.parent!=Path('/home/blackchin') or not re.fullmatch(r'customer-web-\d{8}-\d{6}',source.name):raise ValueError('Unexpected staging source.')
+ phase('deployment_lock')
+ lock=open('/run/lock/blackchin-exchange-networks.lock','a');acquire_deployment_lock(lock,source,a.resume_waiting and a.activate)
  if not(source/'apps/management-web/.next/BUILD_ID').is_file():raise ValueError('Build independent management UI first.')
  if not(source/'apps/exchange-web/.next/BUILD_ID').is_file():raise ValueError('Build Exchange update first.')
  email=a.admin_email.strip().lower()

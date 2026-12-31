@@ -1,8 +1,21 @@
-import importlib.util,subprocess,unittest
+import importlib.util,subprocess,unittest,tempfile,sys
 from pathlib import Path
 spec=importlib.util.spec_from_file_location('management_deploy',Path(__file__).with_name('deploy-management.py'))
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 class DiagnosticSafety(unittest.TestCase):
+ def test_busy_lock_reports_real_owner_without_interrupting_it(self):
+  with tempfile.TemporaryDirectory() as folder:
+   path=Path(folder)/'deployment.lock'
+   process=subprocess.Popen([sys.executable,'-c',"import fcntl,sys; f=open(sys.argv[1],'a'); fcntl.flock(f,fcntl.LOCK_EX); print('ready',flush=True); sys.stdin.read()",str(path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+   try:
+    self.assertEqual(process.stdout.readline().strip(),'ready')
+    self.assertEqual(module.lock_owner(path),process.pid)
+    with path.open('a') as stream:
+     with self.assertRaisesRegex(ValueError,str(process.pid)):module.acquire_deployment_lock(stream,Path(folder))
+     with self.assertRaisesRegex(ValueError,'different installer'):module.acquire_deployment_lock(stream,Path(folder),True)
+    self.assertIsNone(process.poll())
+   finally:
+    process.communicate('',timeout=5)
  def test_enrollment_stage_and_code_are_allowlisted(self):
   error=subprocess.CalledProcessError(1,['runuser'],stderr='{"enrollmentPhase":"insert_identity","errorCode":"23502","message":"private-value"}')
   output=module.safe_failure(error)
